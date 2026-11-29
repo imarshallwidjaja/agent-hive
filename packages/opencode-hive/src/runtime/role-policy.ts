@@ -1,4 +1,4 @@
-import type { CustomAgentBase, ResolvedCustomAgentConfig } from 'hive-core';
+import { CUSTOM_AGENT_BASES, type CustomAgentBase, type ResolvedCustomAgentConfig } from 'hive-core';
 import type { RuntimeSubagentConfig } from '../agents/custom-agents.js';
 import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
 
@@ -23,10 +23,11 @@ export type RolePolicy = {
   permission: AgentPermission;
 };
 
-/** Specialist bases a primary may delegate to; also the bases custom agents can derive from. */
-export const ROUTING_BASES = [
-  'scout-researcher', 'forager-worker', 'forager-investigator', 'plan-reviewer', 'code-reviewer', 'simplicity-reviewer', 'approach-advisor', 'vulnerability-reviewer',
-] as const satisfies readonly CustomAgentBase[];
+/**
+ * Specialist bases a primary may delegate to. They are the bases custom agents can derive from, so this is the
+ * configuration's list itself rather than a copy that could drift from it.
+ */
+export const ROUTING_BASES = CUSTOM_AGENT_BASES;
 
 /** The helper bases Architect routes planning and investigation work to; its routing appendix lists these. */
 export const ARCHITECT_PLANNING_BASES = [

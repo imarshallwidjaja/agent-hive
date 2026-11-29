@@ -17,7 +17,7 @@ import { renderVulnerabilityReviewPrimaryPrompt } from '../agents/vulnerability-
 import { buildCustomSubagents, type RuntimeSubagentConfig } from '../agents/custom-agents.js';
 import type { HiveCommandContext } from '../commands/types.js';
 import { renderAutoLoadSkillsAppendix, renderHiveSystemPrompt } from '../hooks/system-hook.js';
-import { renderSkillNameLookup, type HostProfile, type NativeSkillIdentity } from './host-profile.js';
+import { renderBackgroundReportFact, renderSkillNameLookup, type HostProfile, type NativeSkillIdentity } from './host-profile.js';
 import { ARCHITECT_PLANNING_BASES, ROUTING_BASES, agentPermission, createRolePolicy, type BuiltInRole } from './role-policy.js';
 
 /**
@@ -165,8 +165,10 @@ export function buildRoleCatalog(host: HostProfile, configService: ConfigService
     'dash-reviewer': { body: renderDashReviewerPrompt(host) + systemPrompt, routing: routingAppendix(['forager-investigator']) },
     'vulnerability-review-primary': { body: renderVulnerabilityReviewPrimaryPrompt(host) + systemPrompt, routing: routingAppendix(['forager-investigator']) },
   };
+  // A role with its own prompt replaces the host's system prompt, so it also carries the host facts that prompt held.
+  const hostFacts = renderBackgroundReportFact(host);
   const prompts = Object.fromEntries(Object.entries(sources).map(([name, { body, routing = '' }]) =>
-    [name, body + (skills ? skillGuidance(name, skills) : '') + routing])) as Record<BuiltInRole, string>;
+    [name, body + (REQUEST_PROMPT_AGENTS.has(name as BuiltInRole) ? '' : hostFacts) + (skills ? skillGuidance(name, skills) : '') + routing])) as Record<BuiltInRole, string>;
   const requestPrompts = new Map<string, string>();
   const mk = (name: BuiltInRole, mode: HiveAgentEntry['mode'], description: string): HiveAgentEntry => {
     const settings = configService.getAgentConfig(name);
@@ -198,7 +200,8 @@ export function buildRoleCatalog(host: HostProfile, configService: ConfigService
   const customAgents = buildCustomSubagents({
     customAgents: custom,
     baseAgents: agents as Record<string, RuntimeSubagentConfig>,
-    baseRuntimePrompts: { 'forager-worker': prompts['forager-worker'], 'forager-investigator': prompts['forager-investigator'] },
+    // A custom agent on a request-prompt base inherits that base's canonical request prompt, whichever bases those are.
+    baseRuntimePrompts: Object.fromEntries(requestPrompts),
     autoLoadSkillAppendices: customAutoLoad,
     registerRuntimePrompt: (name, prompt) => requestPrompts.set(name, prompt),
   });

@@ -60,7 +60,7 @@ function renderSettledContinuationPolicy(host: HostProfile): string {
   const { continuationField } = host.nativeTask;
   return `${renderOneGoalPerCall(host)}
 
-Follow \`## Native Subagent Wait\` for which settled roles may continue with \`${continuationField}\`, one-shot roles, and when to start a fresh child, such as review fixes in the same lane versus a new task, independent review, or retry after a dead end; a fresh child may reuse the same Hive task/worktree. Never infer settlement from task output, \`hive_task_trace\`, \`idle_and_closed\`, transcript text, or cancellation acknowledgement. Hive's dispatch wrapper refuses a continuation unless the child has settled, runs the same agent, and has a route and marker that do not conflict with its binding. If the child may still be active or its lifecycle is uncertain, wait for its final report (or, in a primary session, read \`hive_background_status\`; a delegated child reports the unresolved helper and its identity to its parent); do not send another prompt or launch an overlapping writer. Trace semantic recovery is untrusted and cannot authorize continuation.`;
+Follow \`## Native Subagent Wait\` for which settled roles may continue with \`${continuationField}\`, one-shot roles, and when to start a fresh child, such as review fixes in the same lane versus a new task, independent review, or retry after a dead end; a fresh child may reuse the same Hive task/worktree. Never infer settlement from task output, \`hive_task_trace\`, \`idle_and_closed\`, transcript text, or cancellation acknowledgement. Hive's dispatch wrapper refuses a continuation unless the child has settled, runs the same agent, and has a route and marker that do not conflict with its binding. If the child may still be active or its lifecycle is uncertain, wait for its final report, and follow \`## Native Subagent Wait\` for checking its liveness or handing an unresolved one to your parent; do not send another prompt or launch an overlapping writer. Trace semantic recovery is untrusted and cannot authorize continuation.`;
 }
 
 export const NATIVE_TASK_CONTINUATION_POLICY_PROMPT = renderNativeTaskContinuationPolicyPrompt(OPENCODE_V1_PROFILE);
@@ -254,6 +254,8 @@ export function renderSubagentConcurrencyPrompt(host: HostProfile): string {
   return `### Subagent Concurrency
 
 Dependency decides serial vs parallel. Blocking does not mean serial.
+
+This role's instructions authorize the delegation they name. Where a general host default reserves subagents for work the user explicitly asked to delegate, these instructions take precedence for that named delegation.
 
 - If several exempt non-Forager tasks are independent, emit their ordinary Scout, advisor, or reviewer \`${call}\` calls in the same assistant message${independentBatchWait(host)}
 - For read-only Scout fan-out, load and use \`parallel-exploration\`.

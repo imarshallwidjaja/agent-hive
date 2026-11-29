@@ -460,12 +460,16 @@ describe('HIVE_COMMANDS', () => {
       expect(output).not.toMatch(/transcript/i);
       // The command can run in an agent without the Hive system prompt, so it names the read transport itself.
       expect(output).not.toMatch(/hive_worklog_(read|list)\(/);
-      const codemode = 'On this host `hive_worklog_read` and `hive_worklog_list` run inside Code Mode: call them from code passed to the host\'s `execute` tool';
-      const unavailable = 'When `execute` is not among your exposed tools, these reads are unavailable to you.';
+      // Without Code Mode the host exposes each permitted Code Mode read directly, so the command orders the transports
+      // per read instead of forbidding a direct call it cannot see.
+      const exposed = 'On this host, call each of `hive_worklog_read` and `hive_worklog_list` that is among your exposed tools directly.';
+      const codemode = 'When one is not exposed and the host\'s `execute` tool is, use Code Mode for it: call it from code passed to `execute`';
+      const unavailable = 'When neither that read nor `execute` is among your exposed tools, that read is unavailable to you.';
       const direct = 'On this host `hive_worklog_read` and `hive_worklog_list` are direct tool calls';
       if (host.host === 'opencode-v1') expect(output).not.toMatch(/On this host|`execute`/);
       else if (host.readTransport === 'codemode') {
-        for (const required of [codemode, unavailable, 'set the oc-arkive option `readTransport` to `direct`', 'do not attempt a direct call or a substitute']) expect(output).toContain(required);
+        for (const required of [exposed, codemode, unavailable, 'set the oc-arkive option `readTransport` to `direct`', 'Do not attempt a substitute.']) expect(output).toContain(required);
+        expect(output).not.toContain('do not attempt a direct call');
         expect(output).not.toContain(direct);
         expect(output).toContain("`search({ namespace: 'hive', query: 'worklog read' })`");
       } else {
@@ -482,7 +486,7 @@ describe('HIVE_COMMANDS', () => {
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
       }));
       const output = commands['merge-to-main'].run('');
-      const codemode = 'On this host `hive_checkout_brief` and `hive_checkouts_list` run inside Code Mode';
+      const codemode = 'On this host, call each of `hive_checkout_brief` and `hive_checkouts_list` that is among your exposed tools directly. When one is not exposed and the host\'s `execute` tool is, use Code Mode for it';
       const direct = 'On this host `hive_checkout_brief` and `hive_checkouts_list` are direct tool calls';
       if (host.host === 'opencode-v1') expect(output).not.toMatch(/On this host|`execute`/);
       else if (host.readTransport === 'codemode') {

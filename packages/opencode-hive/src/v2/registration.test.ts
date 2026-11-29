@@ -62,6 +62,7 @@ function createFakeHost(directory: string, options: Record<string, unknown> = {}
   const registration = { dispose: Effect.void };
   const sessionGets: string[] = [];
   let userConfig: UserAgentConfig = {};
+  let agentGetFails = false;
   const userSkills: UserSkill[] = [];
   const context = {
     location: { directory, project: { id: 'project', directory: projectDirectory, canonical: projectDirectory } },
@@ -71,6 +72,10 @@ function createFakeHost(directory: string, options: Record<string, unknown> = {}
     agent: {
       transform: (cb: any) => Effect.sync(() => { transforms.agent.push(cb); return registration; }),
       list: () => Effect.sync(() => ({ data: [...agents(userConfig).registry.values()] })),
+      get: ({ agentID }: { agentID: string }) => Effect.suspend(() => {
+        const agent = agentGetFails ? undefined : agents(userConfig).registry.get(agentID);
+        return agent ? Effect.succeed({ data: agent }) : Effect.fail(new Error(`unknown agent ${agentID}`));
+      }),
     },
     skill: {
       transform: (cb: any) => Effect.sync(() => { transforms.skill.push(cb); return registration; }),
@@ -172,8 +177,9 @@ function createFakeHost(directory: string, options: Record<string, unknown> = {}
   const before = (event: { tool: string; sessionID: string; agent: string; input?: unknown }) =>
     Effect.runPromiseExit(Effect.forEach(hooks.before, (hook) => hook({ messageID: 'm', id: 'c', input: {}, ...event }), { discard: true }));
   /** Runs the hooks for one model request (ordinary turn by default) and returns the resulting draft. */
-  const requestDraft = async (event: { sessionID: string; agent: string; system: string[]; tools?: string[]; options?: Record<string, unknown>; kind?: 'context' | 'compaction' | 'generate' }) => {
-    const draft = { sessionID: event.sessionID, agent: event.agent, system: event.system.map((text) => ({ type: 'text', text })), tools: Object.fromEntries((event.tools ?? ['execute', 'read']).map((name) => [name, { description: '', input: {} }])), messages: [], options: { ...event.options } };
+  // A system entry is a plain text part, or a part with metadata such as the host's project-instructions marker.
+  const requestDraft = async (event: { sessionID: string; agent: string; system: Array<string | { text: string; metadata: Record<string, unknown> }>; tools?: string[]; options?: Record<string, unknown>; kind?: 'context' | 'compaction' | 'generate' }) => {
+    const draft = { sessionID: event.sessionID, agent: event.agent, system: event.system.map((part) => typeof part === 'string' ? { type: 'text', text: part } : { type: 'text', ...part }), tools: Object.fromEntries((event.tools ?? ['execute', 'read']).map((name) => [name, { description: '', input: {} }])), messages: [], options: { ...event.options } };
     for (const hook of hooks[event.kind ?? 'context']) await Effect.runPromise(hook(draft));
     return draft;
   };
@@ -197,6 +203,8 @@ function createFakeHost(directory: string, options: Record<string, unknown> = {}
     context, sessions, prompts, switches, modelSwitches, sessionGets, agents, tools, toolCatalog, skills, commands, before, request, requestDraft, execute, executeWithAfter, prompt, instructionEntries,
     /** What `context.agent.list()` reports from now on: Hive's defaults with this user configuration applied. */
     useAgentConfig: (config: UserAgentConfig) => { userConfig = config; },
+    /** Makes `context.agent.get` fail, as an unreadable agent does. */
+    failAgentGets: (fails: boolean) => { agentGetFails = fails; },
     /** Adds a skill from a user-configured source; the host applies it after plugin transforms, so it wins on id. */
     addUserSkill: (skill: UserSkill) => { userSkills.push(skill); },
   };
@@ -1070,27 +1078,196 @@ describe('v2 native precedence and canonical instructions', () => {
     await expect(activate({}, { agents: { 'forager-worker': { variant: 'high' } } })).rejects.toThrow('agent_hive.json');
   });
 
-  it('diagnoses Code Mode reads that execute denial makes unreachable, and stays silent for direct reads', async () => {
-    const codemode = await activate();
-    const without = await codemode.request({ sessionID: 'child', agent: 'scout-researcher', system: ['x'], tools: ['read'] });
-    expect(without.some((text) => text.includes('## Hive Read Transport Setup') && text.includes('`readTransport` to `direct`'))).toBe(true);
-    // The notice names only the reads the role is granted; the guard still decides each call.
-    const notice = (parts: string[]) => parts.find((text) => text.includes('## Hive Read Transport Setup')) ?? '';
-    const scout = notice(without);
-    for (const read of ['hive_repositories_discover', 'hive_checkout_brief', 'hive_worklog_read']) expect(scout).toContain(`\`${read}\``);
-    expect(scout).not.toContain('hive_task_trace_content');
-    const investigator = notice(await codemode.request({ sessionID: 'child', agent: 'forager-investigator', system: ['x'], tools: ['read'] }));
-    expect(investigator).toContain('`hive_checkouts_list`');
-    for (const read of ['hive_task_trace_content', 'hive_repositories_discover']) expect(investigator).not.toContain(read);
-    expect(notice(await codemode.request({ sessionID: 'primary', agent: 'hive-helper', system: ['x'], tools: ['read'] }))).toContain('`hive_task_trace_content`');
-    const withExecute = await codemode.request({ sessionID: 'child', agent: 'scout-researcher', system: ['x'], tools: ['execute'] });
-    expect(withExecute.some((text) => text.includes('Read Transport Setup'))).toBe(false);
+  it('gives the setup notice only when no Code Mode read is reachable, and otherwise names each reachable read by its transport', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const notice = (parts: string[]) => parts.filter((text) => text.includes('## Hive Read Transport Setup'));
+      const guidance = (parts: string[]) => parts.find((text) => text.includes('## Hive Read Transport\n')) ?? '';
+      const codemode = await activate();
+      // Without `execute` and with no read left as a tool, the notice is all the request gets about its reads, and it
+      // names only the reads the role is granted; the guard still decides each call.
+      const without = await codemode.request({ sessionID: 'child', agent: 'scout-researcher', system: ['x'], tools: ['read'] });
+      expect(notice(without)).toHaveLength(1);
+      expect(notice(without)[0]).toContain('`readTransport` to `direct`');
+      expect(guidance(without)).toBe('');
+      expect(without.join('\n')).not.toContain('call them from code passed to `execute`');
+      for (const read of ['hive_repositories_discover', 'hive_checkout_brief', 'hive_worklog_read']) expect(notice(without)[0]).toContain(`\`${read}\``);
+      expect(notice(without)[0]).not.toContain('hive_task_trace_content');
+      const investigator = notice(await codemode.request({ sessionID: 'child', agent: 'forager-investigator', system: ['x'], tools: ['read'] }))[0];
+      expect(investigator).toContain('`hive_checkouts_list`');
+      for (const read of ['hive_task_trace_content', 'hive_repositories_discover']) expect(investigator).not.toContain(read);
+      expect(notice(await codemode.request({ sessionID: 'primary', agent: 'hive-helper', system: ['x'], tools: ['read'] }))[0]).toContain('`hive_task_trace_content`');
 
-    const direct = await activate({ readTransport: 'direct' });
-    const directParts = await direct.request({ sessionID: 'child', agent: 'scout-researcher', system: ['x'], tools: ['read', 'hive_repositories_status'] });
-    expect(directParts.some((text) => text.includes('Read Transport Setup'))).toBe(false);
-    expect(direct.tools().get('hive_repositories_status').options.codemode).toBe(false);
-    expect(directParts[1]).toContain('are direct tool calls');
+      // Without Code Mode the host exposes a permitted Code Mode read directly: a surviving read is a direct call, and
+      // the request is not told its reads are unreachable.
+      const surviving = await codemode.request({ sessionID: 'child', agent: 'code-reviewer', system: ['x'], tools: ['read', 'hive_worklog_read'] });
+      expect(notice(surviving)).toHaveLength(0);
+      expect(guidance(surviving)).toContain('Hive tools, including `hive_worklog_read`, are direct tool calls.');
+      expect(guidance(surviving)).not.toContain('call them from code passed to `execute`');
+
+      // With `execute`, the granted reads run nested in Code Mode, and only those the role holds are named.
+      const nested = await codemode.request({ sessionID: 'child', agent: 'code-reviewer', system: ['x'], tools: ['read', 'execute'] });
+      expect(notice(nested)).toHaveLength(0);
+      expect(guidance(nested)).toContain('call them from code passed to `execute`');
+      expect(guidance(nested)).toContain('`hive_worklog_read`');
+      for (const read of ['hive_repositories_discover', 'hive_task_trace_content']) expect(guidance(nested)).not.toContain(read);
+
+      const direct = await activate({ readTransport: 'direct' });
+      const directParts = await direct.request({ sessionID: 'child', agent: 'scout-researcher', system: ['x'], tools: ['read', 'hive_repositories_status'] });
+      expect(notice(directParts)).toHaveLength(0);
+      expect(direct.tools().get('hive_repositories_status').options.codemode).toBe(false);
+      expect(guidance(directParts)).toContain('including `hive_repositories_status`, are direct tool calls');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('v2 request-time host guidance', () => {
+  // Every tool a broad user allow rule can expose; pruning then leaves what the caller may run.
+  const EVERY_TOOL = [...HIVE_TOOL_NAMES.filter((name) => !(CODEMODE_READ_TOOLS as readonly string[]).includes(name)), 'read', 'edit', 'shell', 'execute', 'question', 'subagent', 'skill'];
+  const BUILT_IN_ROLES = Object.keys(createRolePolicy({}));
+  const CUSTOMS = {
+    'scout-docs': { baseAgent: 'scout-researcher', description: 'Docs scout' },
+    'forager-ui': { baseAgent: 'forager-worker', description: 'UI forager' },
+    'investigator-perf': { baseAgent: 'forager-investigator', description: 'Perf investigator' },
+    'reviewer-sec': { baseAgent: 'code-reviewer', description: 'Security reviewer' },
+  };
+  /** The request-time parts after the user system prompt, the canonical body and the skill guidance. */
+  const guidanceOf = async (host: Awaited<ReturnType<typeof activate>>, sessionID: string, agent: string, tools = EVERY_TOOL) =>
+    (await host.request({ sessionID, agent, system: ['USER SYSTEM'], tools })).slice(2).filter((text) => !text.includes('## Configured Auto-Load Skills')).join('\n');
+
+  it('keeps each role and custom agent canonical body once, after the user system prompt', async () => {
+    const host = await activate({}, { customAgents: CUSTOMS });
+    expect(BUILT_IN_ROLES).toHaveLength(15);
+    const everyAgent = [...BUILT_IN_ROLES, ...Object.keys(CUSTOMS)];
+    // The user configured each agent's own system prompt, which replaced the host prompt.
+    host.useAgentConfig({ agents: Object.fromEntries(everyAgent.map((agent) => [agent, { system: 'USER SYSTEM' }])) });
+    for (const agent of everyAgent) {
+      for (const sessionID of ['primary', 'child']) {
+        const parts = await host.request({ sessionID, agent, system: ['USER SYSTEM'], tools: EVERY_TOOL });
+        expect(parts[0], agent).toBe('USER SYSTEM');
+        const canonical = parts[1]!;
+        expect(parts.filter((text) => text.includes(canonical)), `${agent} ${sessionID}`).toHaveLength(1);
+        // Actionable host sections are added per request, outside the canonical body, at most once.
+        // Prose pointers name a section in backticks; a heading opens its own line.
+        for (const heading of ['## Native Subagent Wait', '## Background Shell Commands', '## Hive Read Transport', '## Compaction Checkpoint Recovery'].map((name) => `\n${name}\n`)) {
+          expect(canonical, `${agent} ${heading}`).not.toContain(heading);
+          expect(parts.join('\n').split(heading).length - 1, `${agent} ${sessionID} ${heading}`).toBeLessThanOrEqual(1);
+        }
+        // The user prompt replaced the host prompt, so every role, request-prompt roles included, states the fact once.
+        expect(parts.join('\n').split('## Background Reports').length - 1, `${agent} ${sessionID}`).toBe(1);
+      }
+    }
+  });
+
+  it('does not repeat a host section or the background report fact that the system text already holds', async () => {
+    const host = await activate();
+    const tools = ['subagent', 'shell', 'execute', 'hive_status', 'hive_background_status', 'hive_background_cancel'];
+    // A user prompt copied from an older Hive release, with the sections then built into every role body.
+    const older = ['## Native Subagent Wait', '## Hive Read Transport', '## Compaction Checkpoint Recovery'].map((heading) => `${heading}\n\nOLDER TEXT`).join('\n\n');
+    for (const agent of ['swarm-orchestrator', 'architect-planner']) {
+      const parts = await host.request({ sessionID: 'primary', agent, system: [older], tools });
+      const joined = parts.join('\n');
+      for (const heading of ['## Native Subagent Wait', '## Hive Read Transport', '## Compaction Checkpoint Recovery']) {
+        expect(joined.split(`${heading}\n`).length - 1, `${agent} ${heading}`).toBe(1);
+      }
+      // A section the user text lacks is still added.
+      expect(joined, agent).toContain('## Background Shell Commands');
+    }
+  });
+
+  it('adds the background report fact to a request-prompt role only when a user system prompt replaced the host prompt', async () => {
+    const host = await activate();
+    const facts = (parts: string[]) => parts.filter((text) => text.includes('## Background Reports')).length;
+    // Without a user `system`, the host prompt is in place and states the fact, so no account is added, whatever the
+    // host prompt or the project instructions say about the tag.
+    const hostPrompt = 'Background work is reported in user-role messages containing `<background-result>` XML.';
+    const instructions = { text: 'Project rule: never reproduce `<background-result>` XML in your own output.', metadata: { experimental: { instructions: [{ key: 'AGENTS.md', text: 'Project rule' }] } } };
+    for (const system of [[hostPrompt], ['HOST PROMPT'], ['HOST PROMPT', instructions]]) {
+      expect(facts(await host.request({ sessionID: 'child', agent: 'forager-worker', system, tools: ['read'] })), JSON.stringify(system)).toBe(0);
+    }
+    // A user `system` replaced the host prompt; mentioning the tag does not describe how reports arrive, so the account
+    // is added once, on ordinary turns and compactions alike.
+    const userPrompt = 'USER FORAGER PROMPT: never echo `<background-result>` tags.';
+    host.useAgentConfig({ agents: { 'forager-worker': { system: userPrompt } } });
+    const replaced = await host.request({ sessionID: 'child', agent: 'forager-worker', system: [userPrompt, instructions], tools: ['read'] });
+    expect(facts(replaced)).toBe(1);
+    const compaction = await host.request({ kind: 'compaction', sessionID: 'child', agent: 'forager-worker', system: [userPrompt, instructions], tools: ['read'] });
+    expect(compaction).toEqual(replaced);
+    // The host keeps its own prompt for an empty `system`, as its request builder and optimizer test truthiness.
+    host.useAgentConfig({ agents: { 'forager-worker': { system: '' } } });
+    expect(facts(await host.request({ sessionID: 'child', agent: 'forager-worker', system: [hostPrompt], tools: ['read'] }))).toBe(0);
+    host.useAgentConfig({ agents: { 'forager-worker': { system: userPrompt } } });
+    // An unreadable agent keeps the host prompt, which normally states the fact, so it adds no second account.
+    host.failAgentGets(true);
+    expect(facts(await host.request({ sessionID: 'child', agent: 'forager-worker', system: [userPrompt], tools: ['read'] }))).toBe(0);
+  });
+
+  it('names neither primary-only nor child-only actions when the session parent cannot be read', async () => {
+    const host = await activate();
+    for (const agent of ['architect-planner', 'swarm-orchestrator']) {
+      const text = await guidanceOf(host, 'unreadable', agent);
+      expect(text, agent).toContain('## Native Subagent Wait');
+      for (const absent of ['hive_background_status', 'hive_background_cancel', 'a primary does not call `hive_feature_select`', 'to your parent']) expect(text, `${agent} ${absent}`).not.toContain(absent);
+      expect(text, agent).not.toContain(SUBAGENT_CLARIFICATION_PROMPT.trim());
+    }
+  });
+
+  it('inherits the canonical system prompt or request prompt of the custom agent base', async () => {
+    const host = await activate({}, { customAgents: CUSTOMS });
+    const registry = host.agents().registry;
+    // A system-prompt base registers its whole prompt on the custom agent; a request-prompt base registers none.
+    for (const [custom, base] of [['scout-docs', 'scout-researcher'], ['reviewer-sec', 'code-reviewer']]) {
+      expect(registry.get(custom)!.system, custom).toBe(registry.get(base)!.system);
+      expect(registry.get(custom)!.system, custom).toContain('## Background Reports');
+    }
+    const canonical = async (agent: string) => (await host.request({ sessionID: 'child', agent, system: ['HOST PROMPT'], tools: ['read'] }))[1];
+    for (const [custom, base] of [['forager-ui', 'forager-worker'], ['investigator-perf', 'forager-investigator']]) {
+      expect(registry.get(custom)!.system, custom).toBeUndefined();
+      const inherited = await canonical(custom);
+      expect(inherited, custom).toBe(await canonical(base));
+      // Request-prompt roles keep the host prompt, which already describes background reports.
+      expect(inherited, custom).not.toContain('## Background Reports');
+    }
+  });
+
+  it('gives a terminal child no delegation, wait or live-child guidance, and shell safety where shell applies', async () => {
+    const host = await activate();
+    for (const agent of ['forager-worker', 'forager-investigator', 'scout-researcher', 'code-reviewer', 'hive-helper']) {
+      const text = await guidanceOf(host, 'child', agent);
+      for (const absent of ['## Native Subagent Wait', 'hive_background_status', 'hive_background_cancel', 'hive_feature_select']) expect(text, `${agent} ${absent}`).not.toContain(absent);
+      expect(text, agent).toContain('## Background Shell Commands');
+      expect(text, agent).toContain('## Compaction Checkpoint Recovery');
+    }
+    expect(await guidanceOf(host, 'child', 'forager-worker', ['read', 'execute'])).not.toContain('## Background Shell Commands');
+  });
+
+  it('gives a delegated Architect the wait and parent handoff without primary-only actions, and a primary the live child tools', async () => {
+    const host = await activate();
+    const child = await guidanceOf(host, 'child', 'architect-planner');
+    expect(child).toContain('## Native Subagent Wait');
+    // The request-time guidance states the unresolved-helper handoff once (in `## Native Subagent Wait`); the canonical
+    // body is excluded here, and the prompt tests pin that it only points to that section.
+    expect(child.split('report the unresolved helper and its identity to your parent').length - 1).toBe(1);
+    for (const absent of ['hive_background_status', 'hive_background_cancel', 'a primary does not call `hive_feature_select`']) expect(child, absent).not.toContain(absent);
+    for (const agent of ['architect-planner', 'swarm-orchestrator', 'hive-builder', 'dash-reviewer']) {
+      const primary = await guidanceOf(host, 'primary', agent);
+      expect(primary, agent).toContain('## Native Subagent Wait');
+      expect(primary, agent).toContain('Call `hive_background_status` only when');
+      expect(primary, agent).toContain('`hive_background_cancel` only to stop');
+      expect(primary, agent).toContain('a primary does not call `hive_feature_select` again only because earlier history was compacted');
+      expect(primary, agent).not.toContain('report the unresolved helper and its identity to your parent');
+    }
+    // A primary whose request lacks the subagent call and both live child tools is not told how to wait for children.
+    expect(await guidanceOf(host, 'primary', 'swarm-orchestrator', ['read', 'execute'])).not.toContain('## Native Subagent Wait');
+    // A primary that cannot launch but still holds a live child tool can check an existing child, without the
+    // continuation rule it could not act on.
+    const statusOnly = await guidanceOf(host, 'primary', 'swarm-orchestrator', ['read', 'execute', 'hive_background_status']);
+    expect(statusOnly).toContain('## Native Subagent Wait');
+    expect(statusOnly).toContain('Call `hive_background_status` only when');
+    expect(statusOnly).not.toContain('hive_background_cancel');
+    expect(statusOnly).not.toContain('may be continued with `sessionID`');
   });
 });
 

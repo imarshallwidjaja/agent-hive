@@ -12,7 +12,7 @@ import { prepareNativeHiveSkills, type PreparedNativeHiveSkills } from '../skill
 import { createHiveServices, type HiveServices } from '../runtime/hive-services.js';
 import { createHiveOperations } from '../runtime/hive-tools.js';
 import type { CouncilAgentDescriptor } from '../runtime/councils.js';
-import { CODEMODE_READ_TOOLS, createHostProfile, type HostProfile } from '../runtime/host-profile.js';
+import { CODEMODE_READ_TOOLS, createHostProfile, renderBackgroundReportFact, renderRequestGuidanceSections, type HostProfile } from '../runtime/host-profile.js';
 import { buildRoleCatalog, createCommandContext } from '../runtime/role-catalog.js';
 import type { HostCheckedHiveAgent, RoleCatalog, SkillLookups } from '../runtime/role-catalog.js';
 import {
@@ -282,12 +282,15 @@ type RequestShape = 'turn-prefixed' | 'auxiliary';
  * ordinary turns (`context`) and the public auxiliary requests that carry the agent (`compaction`, `generate`). An
  * agent the user gave its own system prompt keeps it, and the Hive instructions follow it; nothing the user wrote is
  * replaced. Skill guidance (the skill name lookup and auto-load names) is resolved against the live skill catalog on
- * each request. Turn-prefixed requests also get the subagent clarification rule in child sessions and, under the
- * `codemode` read transport, a plain notice for an agent whose permissions deny `execute`, whose Code Mode reads are
- * unavailable. Turn-prefixed requests also drop from `event.tools` every tool Hive refuses the caller for any input
+ * each request. Turn-prefixed requests first drop from `event.tools` every tool Hive refuses the caller for any input
  * (`isToolUnconditionallyDenied`), so a broad user allow rule does not ship refused schemas; a compaction drops the
- * same tools as the turn it summarizes, and the execution guards still decide each call. The title request names no
- * agent and is left alone. No request reads `.hive`: the session's route and
+ * same tools as the turn it summarizes, and the execution guards still decide each call. A Hive role's turn-prefixed
+ * request then gets the actionable host guidance its remaining tools support (`renderRequestGuidance`: subagent wait,
+ * background shell, read transport, compaction recovery), so a terminal role is never told to delegate and a child is
+ * never told to call a primary-only tool, and the background report fact when the agent's effective `system` (a user
+ * prompt) replaced the host prompt that states it. A section the system text already holds is not repeated. Under the `codemode`
+ * read transport an agent that reaches none of its Code Mode reads gets a plain notice instead of the read guidance. Child sessions also get the subagent clarification
+ * rule. The title request names no agent and is left alone. No request reads `.hive`: the session's route and
  * standing constraints reach it as a session instruction entry (`session-instructions.ts`).
  */
 function registerRequestPolicy(context: Plugin.Context, input: { host: HostProfile; roles: RoleCatalog; authority: HiveAuthority; skills: Effect.Effect<SkillLookups> }) {
@@ -311,14 +314,36 @@ function registerRequestPolicy(context: Plugin.Context, input: { host: HostProfi
     const guidance = roles.skillGuidance(agent, yield* skills, warnOnce).trim();
     if (guidance && !event.system.some((part) => 'text' in part && part.text.includes(guidance))) parts.push(guidance);
     if (shape === 'turn-prefixed') {
-      const child = yield* authority.isChild(event.sessionID).pipe(Effect.orElseSucceed(() => false));
+      // An unreadable parent keeps the primary pruning fallback, but guidance then names neither primary- nor child-only actions.
+      const known = yield* authority.isChild(event.sessionID).pipe(Effect.map((value): boolean | undefined => value), Effect.orElseSucceed(() => undefined));
+      const child = known ?? false;
       for (const name of Object.keys(event.tools)) {
         if (isToolUnconditionallyDenied(authority.policy, { tool: name, caller, isChild: child })) delete event.tools[name];
       }
-      if (caller.kind === 'role' && host.readTransport === 'codemode' && !('execute' in event.tools)) {
-        const reads = CODEMODE_READ_TOOLS.filter((tool) => authority.policy[caller.role].hiveTools.includes(tool));
-        if (reads.length > 0) {
-          parts.push(codemodeDiagnostic(caller.role, reads));
+      if (caller.kind === 'role') {
+        const tools = new Set(Object.keys(event.tools).map(canonicalToolName));
+        const granted = CODEMODE_READ_TOOLS.filter((tool) => authority.policy[caller.role].hiveTools.includes(tool));
+        // Without Code Mode the host exposes permitted Code Mode tools directly, so a read left in the request is direct
+        // whatever the configured transport; the others are reachable only nested inside `execute` under `codemode`.
+        const direct = CODEMODE_READ_TOOLS.filter((tool) => tools.has(tool));
+        const nested = host.readTransport === 'codemode' && tools.has('execute') ? granted : [];
+        const reads = CODEMODE_READ_TOOLS.filter((tool) => direct.includes(tool) || nested.includes(tool));
+        const present = (text: string) => event.system.some((part) => 'text' in part && part.text.includes(text)) || parts.some((part) => part.includes(text));
+        // A user prompt may already hold these sections; a section is skipped by its heading line. A self-contained role
+        // carries the fact in its canonical body. A request-prompt role registers no `system`, so an effective `system`
+        // means a user override replaced the host prompt that states the fact, and only then is it added.
+        const fact = renderBackgroundReportFact(host).trim();
+        if (fact && !present('## Background Reports\n')) {
+          // An unreadable agent keeps the host prompt, which normally states the fact, so the failure adds nothing.
+          const replaced = yield* context.agent.get({ agentID: event.agent }).pipe(Effect.map(({ data }) => Boolean(data.system)), Effect.orElseSucceed(() => false));
+          if (replaced) parts.push(fact);
+        }
+        for (const section of renderRequestGuidanceSections(host, { child: known, tools, reads })) {
+          const heading = section.trim().split('\n')[0]!;
+          if (!present(`\n${heading}\n`) && !event.system.some((part) => 'text' in part && part.text.startsWith(`${heading}\n`))) parts.push(section.trim());
+        }
+        if (host.readTransport === 'codemode' && !tools.has('execute') && granted.length > 0 && direct.length === 0) {
+          parts.push(codemodeDiagnostic(caller.role, granted));
           warnOnce(`[hive:config] Agent "${agent}" cannot reach Hive Code Mode reads: its permissions deny execute. Set the oc-arkive option readTransport to "direct" or allow execute for this agent.`);
         }
       }

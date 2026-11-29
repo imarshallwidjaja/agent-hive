@@ -16,7 +16,7 @@ import {
 } from 'hive-core';
 import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
 import { parseNativeSkillMarkdown, resolvePackagedSkillsDir } from './native-materializer.js';
-import { OPENCODE_V1_PROFILE, createHostProfile, type HostProfile } from '../runtime/host-profile.js';
+import { CODEMODE_READ_TOOLS, OPENCODE_V1_PROFILE, createHostProfile, renderRequestGuidance, type HostProfile } from '../runtime/host-profile.js';
 import { renderHiveSystemPrompt } from '../hooks/system-hook.js';
 import { renderHostMarkdown } from './host-renderer.js';
 
@@ -3399,7 +3399,10 @@ describe('host sections in packaged skills', () => {
     const profiles = [OPENCODE_V1_PROFILE, V2, createHostProfile('opencode-v2', { readTransport: 'direct' })];
     for (const host of profiles) {
       const skill = sectionTexts('dispatching-parallel-agents', host);
-      const system = renderHiveSystemPrompt(host);
+      // What an executing primary's request carries: the stable system prompt plus the request-time host guidance.
+      // Under the direct transport the reads reach the request as tools; under Code Mode they run inside `execute`.
+      const tools = new Set(['subagent', 'execute', ...(host.readTransport === 'direct' ? CODEMODE_READ_TOOLS : [])]);
+      const system = renderHiveSystemPrompt(host) + renderRequestGuidance(host, { child: false, tools, reads: CODEMODE_READ_TOOLS });
       if (host.host === 'opencode-v1') {
         // Direct host: the example reads the status as an ordinary call.
         expect(skill).toContain('const { repositories } = hive_repositories_status();');
