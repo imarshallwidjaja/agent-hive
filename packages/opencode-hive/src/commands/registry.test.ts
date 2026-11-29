@@ -5,7 +5,7 @@ import { HIVE_COMMANDS } from './registry.js';
 import { buildPluginManifest } from '../utils/plugin-manifest.js';
 import { hiveCommandRenderers } from './renderers.js';
 import { buildHiveCommandMap } from './runtime.js';
-import { OPENCODE_V1_PROFILE, createHostProfile } from '../runtime/host-profile.js';
+import { OPENCODE_V1_PROFILE, createHostProfile, skillCall } from '../runtime/host-profile.js';
 import { PLAN_ASSESSMENT_REQUIREMENT } from '../agents/process-judgment.js';
 import { COUNCIL_READ_ONLY_CONTRACT } from '../runtime/councils.js';
 import type { HiveCommandContext } from './types.js';
@@ -24,7 +24,7 @@ const EXPECTED_COMMANDS = [
   {
     key: 'grill',
     name: '/grill',
-    description: 'Pressure-test supplied context until scope and acceptance criteria are agreed, then recommend the next step',
+    description: 'Pressure-test supplied context until scope and acceptance criteria are agreed, then recommend the next step unless the operator already asked for the next stage',
   },
   {
     key: 'investigate',
@@ -226,26 +226,35 @@ describe('HIVE_COMMANDS', () => {
       const grill = commands.grill.run('a migration proposal');
       const interview = commands.interview.run('an idea');
       expect(grill).toContain('Context: a migration proposal');
+      // Each payload names its own command, so the primaries' grilling exception can tell it was invoked.
+      expect(grill).toContain('Command: /grill\n');
+      expect(interview).toContain('Command: /interview\n');
+      expect(grill).not.toContain('/interview');
       for (const output of [grill, interview]) {
-        expect(output).toContain('Load the `grilling` skill and use its shared interaction engine.');
-        expect(output).toContain("Run the whole interaction as the skill's continuous loop in this invocation.");
-        expect(output).toContain("End with the skill's explicit three-way alignment confirmation and its closing readback.");
-        // The wrappers defer to the skill instead of restating its method, transport and falsification policy.
-        for (const methodPhrase of ['Falsify before settling', 'per turn', 'Get your bearings', 'a short pro, a short con', 'does not settle a decision', 'highest-ambiguity', 'compact progress']) {
+        expect(output).toContain(`Load the \`grilling\` skill with ${skillCall(host, 'grilling')} and run the whole interaction as its continuous loop in this invocation.`);
+        // The missing-skill stop is both a do-not rule and a permitted output, so the two sections agree.
+        expect(output).toContain('If the `grilling` skill is unavailable, disabled, or ambiguous, say what is missing and stop.');
+        expect(output).toContain('; or the missing-skill stop reason.');
+        // The wrappers defer to the skill instead of restating its method, transport, falsification policy, or close.
+        for (const methodPhrase of ['Falsify before settling', 'per turn', 'Get your bearings', 'a short pro, a short con', 'does not settle a decision', 'highest-ambiguity', 'compact progress', 'one material', 'readback', 'verified facts', 'Verify repository facts']) {
           expect(output, methodPhrase).not.toContain(methodPhrase);
         }
       }
       // /grill settles scope and acceptance criteria on supplied context, then recommends the step the result warrants
       // instead of always handing off to /hive-plan; it still runs none of those steps itself.
-      expect(grill).toContain('settle the scope, constraints, non-goals, and acceptance criteria the next step will need');
-      expect(grill).toContain("The skill's alignment brief with acceptance criteria added, followed by three-way alignment confirmation and the skill's closing readback");
-      expect(grill).toContain('After confirmation, recommend the next step the result warrants, unless the operator already asked for the next stage');
+      expect(grill).toContain('settle the scope, constraints, non-goals, and acceptance criteria the next step will need, with the consequences of the decisions that shape them');
+      // The wrapper's output contract carries no unconditional recommendation; the body owns its condition.
+      expect(grill).toContain("The skill's alignment brief, then the skill's three-way alignment confirmation; or the missing-skill stop reason.");
+      expect(grill).toContain("Once we're aligned, unless I already asked for the next stage, recommend the next step the result calls for");
+      // The earlier wrapper output item and the unconditional body sentence must not return beside the conditional body.
+      expect(grill).not.toContain('After confirmation, recommend the next step');
+      expect(grill).not.toContain("Once we're aligned, recommend the next step");
       for (const nextStep of ['a direct answer when that settles it', '/implement when the scope is clear enough to build as ad-hoc work', '/hive-plan when it needs a reviewed plan and task breakdown', '/investigate when an open question needs evidence first']) {
         expect(grill, nextStep).toContain(nextStep);
       }
       // Under a role that cannot run the recommended step, /grill names the selection instead of switching.
       expect(grill).toContain("Recommend it with the agent I'm on in mind: if that step needs another agent, such as one that can implement ad-hoc work for /implement, tell me which one to select; don't switch for me");
-      expect(grill).toContain("During grilling, don't implement anything, create a Hive feature or other Hive state, persist grilling state");
+      expect(grill).toContain("During grilling, don't implement anything, create a Hive feature or other Hive state, or show me your internal dependency frontier");
       expect(grill).toContain("Follow-on work after alignment follows the skill's separate-action boundary");
       expect(grill).not.toContain('name `/hive-plan` as the handoff');
       expect(grill).not.toContain('plan-ready');
@@ -254,14 +263,25 @@ describe('HIVE_COMMANDS', () => {
       expect(grill).not.toContain('disagreements, and open questions');
       expect(grill).not.toContain('implementation-brief');
       // /interview stays flexible: no mandatory brief funnel, any fitting next step, and its own output contract.
-      expect(interview).toContain('## Interview Summary and ## Recommended Next Step, followed by three-way alignment confirmation and the skill\'s closing readback');
+      expect(interview).toContain("## Interview Summary and ## Recommended Next Step, then the skill's three-way alignment confirmation; or the missing-skill stop reason.");
+      expect(interview).not.toContain('acceptance criteria');
       expect(interview).toContain('such as an answer, ad-hoc work, `/hive-plan`, or none');
       expect(interview).toContain('let the idea decide the endpoint: an answer, a decision, ad-hoc work, or a plan');
-      expect(interview).toContain('a pro and con for each when more than one next step is reasonable');
+      expect(interview).toContain('When more than one next step is reasonable, add the main alternative with a pro and con for each');
       expect(interview).toContain("Follow-on work after alignment follows the skill's separate-action boundary");
       expect(interview).not.toContain('/implementation-brief');
       expect(interview).not.toContain('Context For');
     }
+  });
+
+  it('lets /implementation-brief assemble while references validate but never finalize a pending claim as fact', () => {
+    const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
+      agentMode: 'unified', host: createHostProfile('opencode-v2'),
+      dashReviewLanes: [], vulnerabilityReviewLanes: [],
+    }));
+    const brief = commands['implementation-brief'].run('the retry fix');
+    expect(brief).toContain('You may assemble the brief from confirmed material while that validation runs');
+    expect(brief).toContain('the final brief states a path, symbol, command, or ownership claim as established only after its validation passed; list one still pending or failed under unresolved decisions with its status');
   });
 
   it('suggests DAG-backed milestone prompts after approval and synced readback', () => {

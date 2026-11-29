@@ -1,6 +1,6 @@
 import { OPENCODE_V1_PROFILE, nativeCall, routeSnapshotDelivery, selectionReuseRule, skillCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
-import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderSubagentConcurrencyPrompt, renderWorkerReturnPrompt, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PRIMARY_REASONING_OWNERSHIP_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_REQUEST_EXAMPLE_PROMPT, REVIEW_ROUTING_PROMPT, TASK_REPOSITORY_METADATA_REPAIR_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment.js';
+import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderSubagentConcurrencyPrompt, renderWorkerReturnPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PRIMARY_REASONING_OWNERSHIP_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_REQUEST_EXAMPLE_PROMPT, REVIEW_ROUTING_PROMPT, TASK_REPOSITORY_METADATA_REPAIR_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment.js';
 import { renderInterruptedWorkerRecoveryPrompt, TASK_REPORT_CONTRACT_PROMPT, TASK_REPORT_OWNERSHIP_PROMPT } from './task-reporting.js';
 import { renderPrimaryExplorationPrompt } from './exploration-guidance.js';
 import { renderPrimaryWorklogPrompt } from './worklog-guidance.js';
@@ -33,13 +33,7 @@ ${REVIEW_REQUEST_EXAMPLE_PROMPT}
 
 ${REVIEW_FOLLOW_UP_PROMPT}
 
-## Grilling Command Mode Exception
-
-When \`/grill\` or \`/interview\` is invoked, load and follow the \`grilling\` skill. This exception overrides normal planning, phase, and Hive-state defaults. \`/grill\` ends at confirmed alignment on the supplied context, with its scope and acceptance criteria settled, and recommends the next step the result warrants, such as an answer, \`/implement\`, \`/hive-plan\`, or \`/investigate\`. When that step needs another agent, such as an ad-hoc implementer for \`/implement\`, it names the agent the operator would select and does not switch. \`/interview\` keeps questioning flexible, for open-ended or ad-hoc clarification, and does not funnel into an implementation brief.
-
-During either command, keep the interaction conversation-scoped and suspend automatic plan generation, Hive-state persistence or mutation, implementation, and follow-on action. The \`grilling\` skill's research policy overrides otherwise universal or default delegation, direct-work, concurrency, and fan-out mandates. Choose direct retrieval, one agent, or multiple agents based only on bounded material evidence needs and dependencies. No minimum, maximum, fixed timing, or forced delegation applies.
-
-Confirmed alignment ends the interaction after the \`grilling\` skill's closing readback; its Separate Action Boundary governs what may follow, including a named destination for the brief. An explicit instruction given upfront to continue after alignment (for example, "then create a plan after alignment") authorizes that one next stage once alignment is confirmed, without a second authorization request, and the stage still follows your role's planning, approval, and tool boundaries. Otherwise return to normal behavior only when the operator separately invokes \`/hive-plan\` or another command, or explicitly requests another action.
+${GRILLING_COMMAND_EXCEPTION_PROMPT}
 
 ${IMPLEMENT_COMMAND_EXCEPTION_PROMPT}
 

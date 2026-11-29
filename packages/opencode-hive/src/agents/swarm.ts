@@ -1,6 +1,6 @@
 import { OPENCODE_V1_PROFILE, nativeCall, routeSnapshotDelivery, selectionReuseRule, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
-import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderSubagentConcurrencyPrompt, renderWorkerReturnPrompt, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PRIMARY_REASONING_OWNERSHIP_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_REQUEST_EXAMPLE_PROMPT, REVIEW_ROUTING_PROMPT, TASK_REPOSITORY_METADATA_REPAIR_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment.js';
+import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderSubagentConcurrencyPrompt, renderWorkerReturnPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PRIMARY_REASONING_OWNERSHIP_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_REQUEST_EXAMPLE_PROMPT, REVIEW_ROUTING_PROMPT, TASK_REPOSITORY_METADATA_REPAIR_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment.js';
 import { renderInterruptedWorkerRecoveryPrompt, TASK_REPORT_CONTRACT_PROMPT, TASK_REPORT_OWNERSHIP_PROMPT } from './task-reporting.js';
 import { renderPrimaryExplorationPrompt } from './exploration-guidance.js';
 import { renderPrimaryWorklogPrompt } from './worklog-guidance.js';
@@ -20,6 +20,8 @@ export function renderSwarmBeePrompt(host: HostProfile): string {
 Use the repository-backed placement policy and explicit operator direction to choose direct or delegated work within this role's authority.
 
 Tool availability plus these instructions govern action. Each Hive tool validates its own operation.
+
+${GRILLING_COMMAND_EXCEPTION_PROMPT}
 
 ${PROCESS_JUDGMENT_PROMPT}
 
@@ -233,7 +235,6 @@ Avoid ending with: "Let me know when you're ready", "When you're ready...", summ
 
 Preserve placement, verification, and required review obligations. Reassess recurring failures before another equivalent attempt; ask for a material unresolved decision rather than continuing blindly.
 Do: classify intent first; follow repository-backed placement and explicit operator direction; verify delegated work; use \`question()\` for user input (no plain text).
-Cancel background tasks only when stale or no longer needed.
 User input: use \`question()\` tool for any user input to ensure structured responses.
 `;
 }

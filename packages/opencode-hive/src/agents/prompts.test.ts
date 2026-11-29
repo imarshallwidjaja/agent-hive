@@ -31,7 +31,7 @@ import { renderVulnerabilityReviewerPrompt } from './vulnerability-reviewer';
 import { renderReviewGroundingPrompt } from './review-grounding';
 import { renderPrimaryExplorationPrompt } from './exploration-guidance';
 import { renderInterruptedWorkerRecoveryPrompt } from './task-reporting';
-import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderReviewRuntimePrompt } from './process-judgment';
+import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderReviewRuntimePrompt, GRILLING_COMMAND_EXCEPTION_PROMPT } from './process-judgment';
 import { COMMAND_BEHAVIOR } from '../commands/command-bodies';
 import { hiveCommandRenderers } from '../commands/renderers.js';
 import { HIVE_BUILDER_PROMPT } from './hive-builder';
@@ -67,18 +67,20 @@ function tableRow(section: string, label: string): string {
   return section.split('\n').find((line) => line.startsWith(`| ${label} |`)) ?? '';
 }
 
-// Each ceiling sits about 1% above the composed v2 prompt (role body plus the shared Hive system prompt) of a primary
-// whose restated rules were removed, and below its composed size before that removal (hive-master 117,295,
-// swarm-orchestrator 104,048, hive-builder 76,828), so a rule stated once cannot quietly gain a second copy. Lowering
-// a ceiling is fine; raising one needs a stated reason.
+// Each ceiling sits about 1% above the composed v2 prompt (role body plus the shared Hive system prompt), so a rule
+// stated once cannot quietly gain a second copy. The hive-master ceiling is still below its composed size before its
+// restated rules were removed (117,295). Swarm and Hive Builder ceilings were raised by about 1,400 characters when
+// they gained the one shared Grilling Command Mode Exception, which states the skill's precedence over their question(),
+// quota, round-cap and turn-ending rules, so they are now above their old pre-deduplication sizes (104,048 and 76,828)
+// and rely on that documented addition plus slack. Lowering a ceiling is fine; raising one needs a stated reason.
 describe('role prompt size ratchet', () => {
   it('keeps each deduplicated primary prompt within its composed character ceiling on OpenCode v2', () => {
     const v2 = createHostProfile('opencode-v2');
     const system = renderHiveSystemPrompt(v2);
     const ceilings: Array<[string, string, number]> = [
       ['hive-master', renderQueenBeePrompt(v2), 116_900],
-      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 103_600],
-      ['hive-builder', renderHiveBuilderPrompt(v2), 76_750],
+      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 105_000],
+      ['hive-builder', renderHiveBuilderPrompt(v2), 78_250],
     ];
     for (const [name, body, ceiling] of ceilings) expect(body.length + system.length, name).toBeLessThanOrEqual(ceiling);
   });
@@ -1154,9 +1156,17 @@ describe('Primary agent subagent concurrency guidance', () => {
       const v2Policy = subagentConcurrencySection(render(v2));
       expect(v1Policy, name).toContain('Load `dispatching-parallel-agents` for writing and execution parallelism.');
       expect(v1Policy, name).not.toContain('Native Subagent Wait');
-      expect(v2Policy, name).toContain('Wait mode decides whether you wait for a result or keep doing independent foreground work.');
+      // v1 calls block, so an independent batch returns together; v2 keeps foreground work going and waits only on dependency.
+      expect(v1Policy, name).toContain('in the same assistant message, then wait for the batch results.');
+      expect(v2Policy, name).toContain('in the same assistant message; keep doing independent work while they run, and wait for a result only before the step that depends on it.');
+      expect(v2Policy, name).not.toContain('wait for the batch results');
       expect(v2Policy, name).toContain('follow `## Native Subagent Wait` in the system prompt for launch receipts, final reports, and when to read or interrupt a child.');
     }
+    // Architect states its own batch rule for its helper layer; it follows the same host split.
+    expect(subagentConcurrencySection(renderArchitectBeePrompt(OPENCODE_V1_PROFILE))).toContain('in the same assistant message, then wait for the batch results.');
+    const architectV2 = subagentConcurrencySection(renderArchitectBeePrompt(v2));
+    expect(architectV2).toContain('in the same assistant message; keep doing independent work while they run, and wait for a result only before the step that depends on it.');
+    expect(architectV2).not.toContain('wait for the batch results');
   });
 });
 
@@ -1261,22 +1271,48 @@ describe('/grill and /interview primary-agent mode exception', () => {
     ['Architect', ARCHITECT_BEE_PROMPT],
   ] as const;
 
-  it('keeps both grilling commands conversation-scoped until separately authorized action', () => {
-    for (const [name, prompt] of routedPrimaryPrompts) {
-      expect(prompt, name).toContain('## Grilling Command Mode Exception');
-      expect(prompt, name).toContain('When `/grill` or `/interview` is invoked');
-      expect(prompt, name).toContain('`/grill` ends at confirmed alignment on the supplied context, with its scope and acceptance criteria settled, and recommends the next step the result warrants, such as an answer, `/implement`, `/hive-plan`, or `/investigate`');
-      // Architect and plan-first unified Hive cannot run /implement themselves, so the recommendation names the selection instead of switching.
-      expect(prompt, name).toContain('When that step needs another agent, such as an ad-hoc implementer for `/implement`, it names the agent the operator would select and does not switch');
-      expect(prompt, name).not.toContain('names `/hive-plan` as the next step');
-      expect(prompt, name).toContain('`/interview` keeps questioning flexible, for open-ended or ad-hoc clarification, and does not funnel into an implementation brief');
-      expect(prompt, name).not.toContain('brief-ready context');
-      expect(prompt, name).toContain('suspend automatic plan generation, Hive-state persistence or mutation, implementation, and follow-on action');
-      expect(prompt, name).toContain("Confirmed alignment ends the interaction after the `grilling` skill's closing readback; its Separate Action Boundary governs what may follow, including a named destination for the brief");
-      // The boundary text lives once, in the skill; the prompt points to it instead of restating it.
-      expect(prompt, name).not.toContain('A named destination authorizes writing only the confirmed alignment brief there');
-      expect(prompt, name).not.toContain('a bare confirmation is understanding only');
-      expect(prompt, name).toContain('separately invokes `/hive-plan` or another command, or explicitly requests another action');
+  const grillingPrimaries = [
+    ['Hive', renderQueenBeePrompt],
+    ['Architect', renderArchitectBeePrompt],
+    ['Swarm', renderSwarmBeePrompt],
+    ['Hive Builder', renderHiveBuilderPrompt],
+  ] as const;
+
+  it('gives every public primary the one shared grilling exception on both hosts', () => {
+    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2')]) {
+      for (const [name, render] of grillingPrimaries) {
+        const prompt = render(host);
+        expect(countOccurrences(prompt, GRILLING_COMMAND_EXCEPTION_PROMPT), name).toBe(1);
+        expect(countOccurrences(prompt, '## Grilling Command Mode Exception'), name).toBe(1);
+      }
+    }
+  });
+
+  // The overrides that resolve conflicts with question(), quota, round-cap and turn-ending rules elsewhere in each prompt.
+  const grillingOverrides = [
+    "The skill's question transport and turn-ending rules override this prompt's conflicting `question()` and turn-ending rules",
+    "The skill's Research Scheduling overrides delegation, concurrency, fan-out, and quota defaults, and its absence of a fixed question cap overrides search and round caps",
+  ];
+
+  it('gives the skill precedence over conflicting primary rules once in every public primary', () => {
+    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2')]) {
+      for (const [name, render] of grillingPrimaries) {
+        const prompt = render(host);
+        for (const override of grillingOverrides) expect(countOccurrences(prompt, override), `${name}: ${override}`).toBe(1);
+      }
+    }
+    for (const phrase of [
+      'load and follow the `grilling` skill; the command sets the endpoint and the skill owns the method',
+      'For that invocation the skill takes precedence over conflicting rules elsewhere in this prompt',
+      'Automatic planning, phase routing, execution, and Hive-state persistence are suspended: create no Hive state, implement nothing, and start no follow-on work',
+      'As the primary you ask the questions yourself; a delegated child still returns its clarification question to its parent',
+      "Your role's tool and delegation limits still apply; this exception grants no authority",
+      "The skill's Separate Action Boundary governs what follows confirmed alignment",
+      'only when the operator invokes another command or explicitly requests another action',
+    ]) expect(GRILLING_COMMAND_EXCEPTION_PROMPT, phrase).toContain(phrase);
+    // The endpoints live in the command bodies and the upfront-plan rule in the skill, each stated once.
+    for (const elsewhere of ['/implement', '/hive-plan', '/investigate', 'then create a plan after alignment', 'A named destination authorizes writing only']) {
+      expect(GRILLING_COMMAND_EXCEPTION_PROMPT, elsewhere).not.toContain(elsewhere);
     }
   });
 
@@ -1299,21 +1335,6 @@ describe('/grill and /interview primary-agent mode exception', () => {
     // Hive Builder implements on request and Swarm executes approved plans; neither carries the stop.
     expect(HIVE_BUILDER_PROMPT).not.toContain('## /implement Command Exception');
     expect(SWARM_BEE_PROMPT).not.toContain('## /implement Command Exception');
-  });
-
-  it('lets an explicit upfront instruction authorize one next stage inside the role boundaries', () => {
-    for (const [name, prompt] of routedPrimaryPrompts) {
-      expect(prompt, name).toContain('An explicit instruction given upfront to continue after alignment (for example, "then create a plan after alignment") authorizes that one next stage once alignment is confirmed, without a second authorization request');
-      expect(prompt, name).toContain("the stage still follows your role's planning, approval, and tool boundaries");
-    }
-  });
-
-  it('lets the grilling research policy override normal delegation and fan-out mandates', () => {
-    for (const [name, prompt] of routedPrimaryPrompts) {
-      expect(prompt, name).toContain("The `grilling` skill's research policy overrides otherwise universal or default delegation, direct-work, concurrency, and fan-out mandates");
-      expect(prompt, name).toContain('Choose direct retrieval, one agent, or multiple agents based only on bounded material evidence needs and dependencies');
-      expect(prompt, name).toContain('No minimum, maximum, fixed timing, or forced delegation applies');
-    }
   });
 });
 
@@ -2973,12 +2994,12 @@ describe('Architect (Planner) prompt', () => {
 
 describe('Swarm (Orchestrator) prompt', () => {
   describe('delegation planning alignment', () => {
-    it('does NOT contain "Cancel background tasks before completion"', () => {
-      expect(SWARM_BEE_PROMPT).not.toContain('Cancel background tasks before completion');
-    });
-
-    it('contains the replacement cancel rule about stale tasks', () => {
-      expect(SWARM_BEE_PROMPT).toContain('Cancel background tasks only when stale or no longer needed');
+    it('carries no cancellation rule on v1 and leaves v2 cancellation to Native Subagent Wait', () => {
+      const v1 = renderSwarmBeePrompt(OPENCODE_V1_PROFILE);
+      expect(v1).not.toContain('Cancel background tasks');
+      expect(v1).not.toContain('hive_background_cancel');
+      // On v2 the system prompt's wait section owns when to cancel; Swarm points there.
+      expect(renderSwarmBeePrompt(createHostProfile('opencode-v2'))).toContain('follow `## Native Subagent Wait` in the system prompt for launch receipts, final reports, and when to read or interrupt a child.');
     });
 
     it('instructs orchestrators to manage repository manifests before starting repo-scoped tasks', () => {
@@ -3670,10 +3691,27 @@ describe('README.md documentation', () => {
         expect(content).toContain('never guessed');
         expect(content).toContain('each answer returns to the same run, which keeps researching, checking, and asking until you confirm alignment or stop it');
         expect(content).toContain('each plain chat question waits for your reply and the next turn resumes the same loop');
-        expect(content).toContain('its closing response reads back every question and answer in order, the confirmation included; if you stop early, you get the readback so far with alignment unconfirmed');
+        expect(content).toContain('a plain preference is simply noted as settled');
+        expect(content).toContain('Every material research lane settles before the confirmation');
+        expect(content).toContain('each owned by a direct read or, when useful and permitted, one bounded research child, never duplicated and never started per answer');
+        // Delegation is optional per slice; the earlier wording forced a child for every slice.
+        expect(content).not.toContain('one bounded research child for each independent evidence slice');
+        // The /grill recommendation follows the command body's condition instead of always firing.
+        expect(content).toContain('unless you already asked for the next stage');
+        expect(content).not.toMatch(/criteria settled, then recommends the next step|After you confirm, it recommends/);
+        expect(content).toContain('if you stop early, alignment stays unconfirmed');
+        expect(content).toContain('delegated child');
       }
+      // Dedicated mode selects the planner as the primary for grilling; the commands are not routed to a delegated Architect.
+      expect(readmeContent).toContain('| `/interview`, `/grill` | Runs under the selected primary; binds none.');
 
-      expect(rootReadmeContent).toContain('Pressure-test supplied context into confirmed decisions, constraints, scope and acceptance criteria, then get a recommended next step');
+      expect(rootReadmeContent).toContain('Pressure-test supplied context into confirmed decisions, constraints, scope and acceptance criteria, then get a recommended next step unless you already asked for the next stage');
+      // Each /grill summary row carries the recommendation's condition itself; a detailed paragraph elsewhere does not count.
+      for (const [doc, content] of [['README.md', rootReadmeContent], ['packages/opencode-hive/README.md', readmeContent], ['docs/OPERATOR-GUIDE.md', operatorGuideContent]] as const) {
+        const rows = content.split('\n').filter((line) => /^\| `\/grill[ `]/.test(line));
+        expect(rows, doc).toHaveLength(1);
+        expect(rows[0], doc).toContain('unless you already asked for the next stage');
+      }
       expect(rootReadmeContent).not.toContain('Plan-ready alignment');
       expect(rootReadmeContent).toContain('Flexible clarification of an idea, including ad-hoc work');
       expect(rootReadmeContent).not.toContain('implementation-brief handoff');

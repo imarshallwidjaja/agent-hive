@@ -77,6 +77,19 @@ function configuredVulnerabilityReviewCandidates(context: HiveCommandContext): s
   return candidates.length > 0 ? candidates.join('\n') : 'none registered';
 }
 
+/** The stop for a command whose method lives in one skill, so the agent never improvises that method. */
+function missingSkillStop(skill: string): string {
+  return `If the \`${skill}\` skill is unavailable, disabled, or ambiguous, say what is missing and stop. Do not search generated skill caches for a copy, switch agents, or improvise the method.`;
+}
+
+/** `/grill` and `/interview` share the method; only their endpoint and output differ. */
+function grillingInstructions(context: HiveCommandContext): Pick<CommandSectionInput, 'doItems' | 'doNotItems'> {
+  return {
+    doItems: [`Load the \`grilling\` skill with ${skillCall(context.host, 'grilling')} and run the whole interaction as its continuous loop in this invocation.`],
+    doNotItems: [missingSkillStop('grilling')],
+  };
+}
+
 export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
   sharpen(args, context) {
     return renderHybridCommand('sharpen', context, {
@@ -84,9 +97,7 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
       doItems: [
         `Load the \`sharpening\` skill with ${skillCall(context.host, 'sharpening')} and follow it with the operator text above as the candidate prompt. Blank text means the prompt or topic this conversation is currently about.`,
       ],
-      doNotItems: [
-        'If the `sharpening` skill is unavailable, disabled, or ambiguous, say what is missing and stop. Do not search generated skill caches for a copy, switch agents, or improvise the method.',
-      ],
+      doNotItems: [missingSkillStop('sharpening')],
       outputItems: [
         'The sharpening result the `sharpening` skill defines, or the missing-skill stop reason.',
       ],
@@ -95,31 +106,20 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
 
   interview(args, context) {
     return renderHybridCommand('interview', context, {
-      details: [`Topic: ${topicOrCurrent(args, 'clarify the operator idea')}`],
-      doItems: [
-        'Load the `grilling` skill and use its shared interaction engine.',
-        'Run the whole interaction as the skill\'s continuous loop in this invocation.',
-        'End with the skill\'s explicit three-way alignment confirmation and its closing readback.',
-      ],
-      doNotItems: [],
+      details: ['Command: /interview', `Topic: ${topicOrCurrent(args, 'clarify the operator idea')}`],
+      ...grillingInstructions(context),
       outputItems: [
-        '## Interview Summary and ## Recommended Next Step, followed by three-way alignment confirmation and the skill\'s closing readback. The next step is whatever the clarified idea calls for, such as an answer, ad-hoc work, `/hive-plan`, or none.',
+        "## Interview Summary and ## Recommended Next Step, then the skill's three-way alignment confirmation; or the missing-skill stop reason.",
       ],
     });
   },
 
   grill(args, context) {
     return renderHybridCommand('grill', context, {
-      details: [`Context: ${topicOrCurrent(args, 'the context supplied in this conversation')}`],
-      doItems: [
-        'Load the `grilling` skill and use its shared interaction engine.',
-        'Run the whole interaction as the skill\'s continuous loop in this invocation.',
-        'End with the skill\'s explicit three-way alignment confirmation and its closing readback.',
-      ],
-      doNotItems: [],
+      details: ['Command: /grill', `Context: ${topicOrCurrent(args, 'the context supplied in this conversation')}`],
+      ...grillingInstructions(context),
       outputItems: [
-        'The skill\'s alignment brief with acceptance criteria added, followed by three-way alignment confirmation and the skill\'s closing readback.',
-        'After confirmation, recommend the next step the result warrants, unless the operator already asked for the next stage.',
+        "The skill's alignment brief, then the skill's three-way alignment confirmation; or the missing-skill stop reason.",
       ],
     });
   },

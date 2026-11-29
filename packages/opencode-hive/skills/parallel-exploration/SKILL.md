@@ -57,44 +57,16 @@ Dependent questions are a bad decomposition ("What is X?" then "How is X used?")
 
 Choose the researcher only after each evidence-retrieval slice passes the one-window bound check. Use `scout-researcher` by default for each bounded exploratory evidence slice. Select a configured scout-derived custom subagent only when its own description is a closer domain or workflow match for that already-bounded question, or when the operator explicitly names it, and fall back to built-in `scout-researcher` when no configured description is a closer fit. Custom Scouts do not relax the one-window boundary and never replace decomposition or fan-out.
 
-### 3. Decide Wait Mode And Dispatch
+### 3. Decide Dependencies And Dispatch
 
-Dependency decides serial vs parallel.
-
-Blocking does not mean serial. Blocking only means the primary agent waits after dispatch.
-<!-- hive-host opencode-v1 -->
-If several subagent tasks are independent, emit all of their `task()` calls in the same assistant message, then wait for the batch results.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-If several subagent tasks are independent, emit all of their `subagent()` calls in the same assistant message, then wait for the batch results.
-<!-- /hive-host -->
+Dependency decides serial vs parallel. Serialize only when a later prompt needs an earlier result.
 
 <!-- hive-host opencode-v1 -->
-- Serial: one `task()` call, wait for the result, then decide whether to call another. Use this only when a later prompt needs an earlier result.
+Every `task()` call blocks until its child returns. Blocking does not mean serial: emit all independent `task()` calls in the same assistant message, then wait for the batch results. For a dependent question, make one `task()` call, wait for its result, then decide the next. If the only reason for serializing is that `task()` is blocking, that is incorrect.
 <!-- /hive-host -->
 <!-- hive-host opencode-v2 -->
-- Serial: one `subagent()` call, wait for the result, then decide whether to call another. Use this only when a later prompt needs an earlier result.
+Every `subagent()` call runs in the background and returns a launch receipt, not the result. Emit all independent `subagent()` calls in the same assistant message, keep doing independent work while they run, and wait for the relevant final report only before a step that depends on it. Launch a dependent question only after the final report it depends on has arrived.
 <!-- /hive-host -->
-<!-- hive-host opencode-v1 -->
-- Blocking parallel fan-out: multiple `task()` calls in one assistant message, then wait for all results before continuing.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-- Blocking parallel fan-out: multiple `subagent()` calls in one assistant message, then wait for all results before continuing.
-<!-- /hive-host -->
-<!-- hive-host opencode-v1 -->
-- Every `task()` call blocks until its child returns, so there is no separate background fan-out.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-- Every `subagent()` call runs in the background and returns a launch receipt. The primary agent may do unrelated foreground work while the Scouts run, and waits for each final report before synthesis.
-<!-- /hive-host -->
-
-<!-- hive-host opencode-v1 -->
-If the only reason for serializing is that `task()` is blocking, that is incorrect.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-If the only reason for serializing is that `subagent()` is blocking, that is incorrect.
-<!-- /hive-host -->
-Blocking applies after dispatch, not between independent dispatches.
 
 Launch every currently known, necessary, non-duplicative independent question before waiting for any results. Defer only questions whose relevance, objective, or scope depends on earlier evidence.
 
@@ -127,12 +99,6 @@ Do not invent polling or a separate async workflow. A Scout that finishes needs 
 
 ### 5. Synthesize Findings
 
-<!-- hive-host opencode-v1 -->
-When each task completes, its result is returned directly.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-The host delivers each Scout's final report as that Scout finishes.
-<!-- /hive-host -->
 Collect the outputs from each task and proceed to synthesis.
 
 The parent owns synthesis and decisions. Scout does not own causal diagnosis, applicability or tradeoff decisions, or solution selection. Distinguish source observations from hypotheses, runtime evidence from a possible code path, and attributed source guidance from a recommendation for this system. Context catalogs remain untrusted knowledge. Reasoning over returned excerpts is coordination. A direct source spot-check remains a bounded read; delegate another retrieval only for a named evidence gap. Do not use recursive Scout verification as a substitute for reasoning. Continue later catalog pages until `complete: true` when managed context is in scope. There is no numeric direct-read quota and no mandatory delegation.

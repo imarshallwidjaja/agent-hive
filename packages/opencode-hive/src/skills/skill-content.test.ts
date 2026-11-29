@@ -546,7 +546,8 @@ describe('skill content', () => {
 
     expect(skill).toBeDefined();
     expect(skill!.description).toMatch(/^Use when /);
-    expect(skill!.template).toContain('dependency-aware frontier');
+    // The frontier stays internal: the per-answer consequence speaks in decisions and questions, never the tree.
+    expect(skill!.template).toContain('Maintain an internal dependency-aware frontier of unresolved material items. Do not expose the tree.');
     expect(skill!.template).toContain('exactly one material operator question at a time');
     expect(skill!.template).not.toContain('per turn');
     // One invocation keeps going between questions: the exposed question tool returns answers to the same run.
@@ -566,7 +567,7 @@ describe('skill content', () => {
       'with a proportional check that could disprove it',
       'Stay read-only unless the invocation already authorizes more',
       'Resolve a discoverable fact before asking a question that depends on it',
-      'Accepting an operator preference settles the preference, not the facts it assumes',
+      'Accepting an operator preference settles the preference, not the facts it assumes: check only those factual premises, and research nothing to validate the preference itself',
       // Pause/stop, confirmation transport, and corrections returning through validation.
       'If the operator pauses or stops, stop asking',
       'leave alignment unconfirmed',
@@ -577,21 +578,8 @@ describe('skill content', () => {
     ]) expect(skill!.template, requirement).toContain(requirement);
     // The turn-ending rules are not a closed list: a legitimate native completion wait must stay available.
     expect(skill!.template).not.toContain('End the turn only');
-    // Aligned no longer ends the interaction before the readback, and the skill promises nothing about what the host keeps.
-    expect(skill!.template).not.toContain('ends the interaction at once');
-    expect(skill!.template).not.toMatch(/prun|guarantee/i);
-    // The readback neither drops options for an unselected answer nor condenses the answer to its gist.
-    expect(skill!.template).not.toContain('when the operator chose among them');
-    expect(skill!.template).not.toContain("the answer's substance");
     // Static text-consistency scenarios for the paths a live run can take; they are not model-behavior evidence.
     const scenarios: Record<string, string[]> = {
-      'background research pending after the last independent question': [
-        'running independent checks while useful evidence runs',
-        'Wait only when no independent material work remains and every remaining material decision depends on pending evidence',
-        'a required native completion may suspend the invocation',
-        'instead of polling or launching a duplicate lane',
-      ],
-      'native completion notification arrives': ['resume the same loop when it arrives'],
       'exposed question call is rejected or returns no answer': [
         'Only an operator answer settles a question',
         '(rejected, cancelled, dismissed, or errored), keep that item unresolved and alignment unconfirmed',
@@ -600,56 +588,56 @@ describe('skill content', () => {
       ],
       'operator cancels, pauses, or stops': [
         'Treat an explicit operator cancellation, pause, or stop as a stop',
-        'If the operator pauses or stops, stop asking, state settled and unresolved material items, give the closing readback of what is available, and leave alignment unconfirmed',
+        'If the operator pauses or stops, stop asking, state settled and unresolved material items, including questions left unanswered or cancelled, and leave alignment unconfirmed',
       ],
-      // The exchange lives in reply text as well as tool history, and the close reads all of it back.
-      'question tool returns an answer': [
-        'After each `question` call returns, record the exchange in ordinary reply text outside any tool call before the next step',
-        "the operator's answer in their own words, or the fact that no answer came",
-        'instead of relying on tool-call history alone',
+      // A consequential answer becomes a decision consequence in the operator's terms; a plain preference stays plain.
+      'an answer returns': [
+        "After each answer, state its consequence in ordinary reply text before the next step, in the operator's own terms",
+        'what the answer settles, what it commits to or rules out, which factual premise, evidence, or pending research bears on it, and which decisions or questions became material or moot',
+        'A plain preference needs only the note that it is settled; do not manufacture implementation consequences for it',
+        'When a question gets no answer, say so',
       ],
+      // Research is scheduled by dependency and split into owned, non-overlapping slices with no global lane count, and
+      // every material lane settles before the close.
+      'research scheduling': [
+        'Dependency, not a fixed order, decides when research runs: never ask a question or draw a conclusion before the evidence it depends on',
+        'reading as far as a sound first question needs',
+        'Use a direct read for a cheap, known lookup',
+        'Split slow or material evidence needs into independently answerable, non-overlapping slices. Each slice has one owner',
+        'Independent slices may fan out; never start a duplicate lane for a slice already covered, or a lane per operator answer',
+        'No global minimum or maximum number of lanes, fixed research timing, or forced delegation applies',
+        'Incorporate each result before any question or conclusion that depends on it',
+        'Before you ask for alignment confirmation, every material lane must be settled: its result incorporated, its failure recorded as an explicit gap, or the lane stopped as unneeded',
+        'When settlement cannot be established, report the gap and leave alignment unconfirmed',
+        'never turn a discoverable fact into an operator question because delegation is unavailable',
+      ],
+      // The brief and current records carry wording, corrections, and non-answers; a transcript is opt-in.
       'operator confirms Aligned': [
-        'Aligned: the brief is accurate. Give the closing readback, which ends the interaction',
-        'Confirmed alignment ends the interaction once the closing readback is given',
-        'reads back, in order, every question asked in this invocation and its outcome, ending with the alignment confirmation and its answer',
-        'The brief summarizes decisions; the readback keeps the exchange itself',
-      ],
-      'readback preserves wording, revisions, and non-answers': [
-        "the operator's answer in their own words: any selected option or options",
-        'when a selected option label alone does not say what it meant, add its meaning',
-        'kept in place and followed by the change and the answer that now stands',
-        'marked as unanswered, cancelled, dismissed, or errored, never written as an answer',
-      ],
-      // A custom answer such as "neither" or "not option 1" only makes sense beside the options it rejects.
-      'custom answer rejects the offered options': [
-        'every option offered, whether the operator selected one, wrote a custom answer, or gave no answer',
-        'any custom or plain-chat text',
-      ],
-      'question cancelled after options were offered': [
-        'every option offered, whether the operator selected one, wrote a custom answer, or gave no answer',
-        'marked as unanswered, cancelled, dismissed, or errored, never written as an answer',
-      ],
-      // Plain chat has no per-answer echo, so the readback itself must carry the operator's wording and caveats.
-      'qualified plain-chat answer keeps its wording and caveats': [
-        "the operator's answer in their own words",
-        'any custom or plain-chat text, and every reason and qualifier they stated',
-      ],
-      'earlier exchange no longer available': [
-        'Build the readback from your recorded exchanges',
-        'say which part is missing instead of reconstructing it',
+        'Aligned: the brief is accurate. This ends the interaction; any error left in the brief carries forward',
+        'Confirmed alignment ends the interaction.',
+        'disagreements, contradictions, and corrections that changed an earlier answer',
+        'open questions, including any left unanswered or cancelled\n- open risks',
+        'Give a full transcript of the questions and answers only when the operator asks for one',
+        'naming any part that is missing instead of reconstructing it',
       ],
     };
     for (const [scenario, phrases] of Object.entries(scenarios)) {
       for (const phrase of phrases) expect(skill!.template, `${scenario}: ${phrase}`).toContain(phrase);
     }
+    // The closing readback and its per-answer transcript echo are gone; the brief carries what the operator needs.
+    expect(skill!.template).not.toMatch(/readback|reads back/i);
+    expect(skill!.template).not.toContain('record the exchange in ordinary reply text');
+    // Replaced wording must not coexist with its replacement: the consequence names decisions, not the frontier, and a
+    // returned report alone no longer passes the lane gate.
+    expect(skill!.template).not.toContain('how the open frontier changed');
+    expect(skill!.template).not.toContain('Every material lane must return, fail as an explicit gap, or be stopped as unneeded before you ask for alignment confirmation');
     // Shared-understanding dialogue: orient before asking, explain plainly with calibrated confidence, and treat
     // options, corrections, and the final confirmation as parts of the same method.
     const dialogue: Record<string, string[]> = {
       'orient before the first question': [
-        'orient and research, explain, ask one material question, investigate and falsify the answer, incorporate corrections',
-        'Repeat the questions and checks until no unresolved item could materially change shared understanding, then end the whole dialogue with an explicit three-way confirmation',
+        'Orient before the first question, then run the loop below until no unresolved item could materially change shared understanding, and end the whole dialogue with an explicit three-way confirmation',
         'Get your bearings before the first question',
-        'Read what the conversation, the supplied context, and the repository or project context already say',
+        'what the conversation, the supplied context, and the repository or project context already say',
       ],
       'settled decisions are not asked again': [
         'A decision the operator already made there is settled',
@@ -680,7 +668,6 @@ describe('skill content', () => {
       ],
       'confirmation options carry costs and a recommendation': [
         'Give each outcome its cost and benefit, and recommend Aligned only when no material item is open',
-        'any error left in the brief carries forward',
         'It costs another round and keeps the brief accurate',
         'right when a material item is wrong or missing',
       ],
@@ -706,10 +693,6 @@ describe('skill content', () => {
     expect(skill!.template).toContain('operator decisions, operator preferences, assumptions');
     expect(skill!.template).not.toContain('operator decisions and preferences');
     expect(skill!.template).toContain('discoverable facts');
-    expect(skill!.template).toContain('validated');
-    expect(skill!.template).toContain('pending');
-    expect(skill!.template).toContain('failed');
-    expect(skill!.template).toContain('assumed');
     expect(skill!.template).toContain('wrap up');
     expect(skill!.template).toContain('three-way alignment confirmation');
     expect(skill!.template).toContain('No fixed question cap');
@@ -718,13 +701,8 @@ describe('skill content', () => {
     expect(skill!.template).toContain('keep the fact unresolved');
     expect(skill!.template).toContain('carry it as an explicit assumption');
     expect(skill!.template).toContain('Never guess');
-    expect(skill!.template).toContain('settled operator items');
-    expect(skill!.template).toContain('unresolved material items');
-    expect(skill!.template).toContain('counts for facts marked');
-    expect(skill!.template).toContain('- operator decisions, each with its reason when the operator or the evidence gave one\n- operator preferences');
-    expect(skill!.template).toContain('requires a separate operator request');
+    expect(skill!.template).toContain("- operator decisions in the operator's terms, each with its reason when the operator or the evidence gave one, and what it commits to or rules out\n- operator preferences");
     expect(skill!.template).toContain('A named destination authorizes writing only the confirmed alignment brief there');
-    expect(skill!.template).toContain('No minimum, maximum, fixed research timing, or forced delegation applies');
     expect(skill!.template).not.toMatch(/After 2-3|mandatory fan-out|minimum lanes|maximum lanes/i);
   });
 
@@ -3506,9 +3484,10 @@ describe('host sections in packaged skills', () => {
     expect(v2).toContain('wait for its final report (or, in a primary session, read `hive_background_status`; a delegated child reports the unresolved helper and its identity to its parent)');
     const exploration = sectionTexts('parallel-exploration', V2);
     expect(exploration).toContain('Scouts are one-shot: omit `sessionID` and launch a fresh session for every follow-up. Follow `## Native Subagent Wait` for which other settled roles may continue with `sessionID`.');
-    expect(exploration).toContain("The host delivers each Scout's final report as that Scout finishes.");
-    expect(exploration).not.toContain('its result is returned directly');
-    expect(sectionTexts('parallel-exploration', OPENCODE_V1_PROFILE)).toContain('When each task completes, its result is returned directly.');
+    // Collect Results owns result delivery on each host; Synthesize Findings does not restate it.
+    expect(exploration).toContain("collect each Scout's final report as the host delivers it; a launch receipt or a `state=\"running\"` report is not the result");
+    expect(sectionTexts('parallel-exploration', OPENCODE_V1_PROFILE)).toContain('collect the task results through the normal `task()` return flow');
+    for (const host of HOSTS) expect(sectionTexts('parallel-exploration', host)).toContain('### 5. Synthesize Findings\n\nCollect the outputs from each task and proceed to synthesis.');
   });
 
   it('routes standalone experiments to Investigators as disposable evidence across the workflow skills', () => {
@@ -3546,8 +3525,61 @@ describe('host sections in packaged skills', () => {
     }
   });
 
-  it('words the OpenCode v2 serialization rule as a complete sentence', () => {
-    expect(rendered('parallel-exploration/SKILL.md', V2)).toContain('If the only reason for serializing is that `subagent()` is blocking, that is incorrect.');
+  it('dispatches independent Scouts together on both hosts, blocking for the batch on v1 and waiting on final reports by dependency on v2', () => {
+    const v1 = rendered('parallel-exploration/SKILL.md', OPENCODE_V1_PROFILE);
+    const v2 = rendered('parallel-exploration/SKILL.md', V2);
+    expect(v1).toContain('Blocking does not mean serial: emit all independent `task()` calls in the same assistant message, then wait for the batch results.');
+    expect(v1).toContain('For a dependent question, make one `task()` call, wait for its result, then decide the next.');
+    expect(v2).toContain('returns a launch receipt, not the result');
+    expect(v2).toContain('Emit all independent `subagent()` calls in the same assistant message, keep doing independent work while they run, and wait for the relevant final report only before a step that depends on it.');
+    expect(v2).toContain('Launch a dependent question only after the final report it depends on has arrived.');
+    // v2 calls do not block, so no host-neutral blocking claim or batch barrier reaches it.
+    expect(v2).not.toMatch(/blocking|Blocking|wait for the batch results|wait for all results|wait for the result,/);
+  });
+
+  it('keeps blocking in the v1 Scout examples and separates launch receipts from final reports in the v2 examples', () => {
+    const v1 = rendered('parallel-exploration/references/research-examples.md', OPENCODE_V1_PROFILE);
+    const v2 = rendered('parallel-exploration/references/research-examples.md', V2);
+    expect(v1).toContain('Each `task()` call blocks until its Scout returns; calls issued together run in parallel and return together.');
+    expect(v1).toContain('Blocking applies after dispatch, not between independent dispatches.');
+    expect(v2).toContain("Each `subagent()` call returns a launch receipt, not the Scout's result. Keep doing independent work, and wait for a Scout's final report only before the step that depends on it.");
+    expect(v2).toContain("// GOOD: launch all in the same assistant message; each returns a launch receipt");
+    expect(v2).toContain("// Wait for a Scout's final report only before the step that depends on it.");
+    expect(v2).not.toMatch(/[Bb]locking|await subagent|then collect the results/);
+    // The BAD example shows the wait between launches as steps, so it cannot be copied as the GOOD launch pattern.
+    const bad = v2.slice(v2.indexOf('// BAD: the wait between launches serializes the fan-out'), v2.indexOf('// GOOD:'));
+    const waitStep = bad.indexOf("2. End the turn and wait for Scout A's final report.");
+    expect(bad.indexOf('// 1. Launch Scout A with subagent()')).toBeGreaterThan(-1);
+    expect(waitStep).toBeGreaterThan(bad.indexOf('1. Launch Scout A'));
+    expect(bad.indexOf('3. Only after that report arrives, launch Scout B.')).toBeGreaterThan(waitStep);
+    expect(bad).not.toContain('subagent({');
+    const badFence = bad.slice(0, bad.indexOf('```'));
+    for (const line of badFence.split('\n').filter((entry) => entry.trim() !== '')) expect(line, 'BAD example line').toMatch(/^\/\/ /);
+  });
+
+  it('runs grilling research beside the questions on v2 and before the dependent question on v1', () => {
+    const v1 = rendered('grilling/SKILL.md', OPENCODE_V1_PROFILE);
+    const v2 = rendered('grilling/SKILL.md', V2);
+    expect(v2).toContain('After a launch, continue with the next operator question or check that does not depend on that lane.');
+    expect(v2).toContain('Wait for an outstanding final report only at a true dependency barrier, when every remaining material question or conclusion depends on pending evidence.');
+    // Confirmation waits on settlement itself, separately from any evidence dependency or report already received.
+    expect(v2).toContain('Alignment confirmation depends on the settlement of every lane you launched, even when no remaining question needs its evidence, the evidence became moot, or its terminal report already arrived.');
+    expect(v2).toContain('A terminal report ends the wait for that report. Settlement after it is a separate check of the whole child tree under `## Native Subagent Wait`.');
+    expect(v2).toContain("When a lane's work is known to be still running, end the turn and wait for it to settle before you ask for confirmation, without polling or launching a duplicate lane.");
+    // The shared confirmation gate survives host rendering on both hosts.
+    for (const host of [v1, v2]) {
+      expect(host).toContain('Before you ask for alignment confirmation, every material lane must be settled: its result incorporated, its failure recorded as an explicit gap, or the lane stopped as unneeded.');
+      expect(host).toContain('When settlement cannot be established, report the gap and leave alignment unconfirmed.');
+    }
+    expect(v2).toContain('end the turn and wait for the child\'s final report instead of polling or launching a duplicate lane, and resume the same loop when it arrives');
+    expect(v1).toContain('A `task()` call blocks until its child returns, so research does not run while you ask.');
+    expect(v1).toContain('never describe research as running in the background');
+    expect(v1).toContain('A returned `task()` call settles its lane.');
+    // v2 settlement covers the whole child tree, so a failed or cancelled lane whose descendants may still run is not settled.
+    expect(v2).toContain('A lane is settled only when its whole child tree has settled under those rules, including after an error or cancellation report or a stop as unneeded: a failed result stays an explicit gap, but it does not settle a lane whose shell commands or descendant work may still run.');
+    expect(v1).not.toMatch(/child tree|Alignment confirmation depends on the settlement/);
+    // The shared overview stays host-neutral, so v1 never hears that research overlaps its questions.
+    expect(v1).not.toMatch(/launch receipt|After a launch|beside the questions|runs in the background|while (they|it) runs?/);
   });
 
   it('attributes global config creation and creation-time child state to OpenCode v1 only', () => {

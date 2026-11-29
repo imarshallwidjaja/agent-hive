@@ -112,7 +112,12 @@ describe('agent registration', () => {
     expect(template).toContain('<operator-text>\n$ARGUMENTS\n</operator-text>');
     expect(template.match(/\$ARGUMENTS/g)).toHaveLength(1);
     expect(template).not.toMatch(/\$\d+/);
-    for (const name of ['grill', 'interview']) expect(config.command[name].template).toContain('$ARGUMENTS');
+    for (const name of ['grill', 'interview']) {
+      expect(config.command[name].template).toContain('$ARGUMENTS');
+      // v1 delivers the command's own name in the template, so the primary's grilling exception sees which command ran.
+      expect(config.command[name].template).toContain(`Command: /${name}\n`);
+      expect(Object.keys(config.command[name]).sort(), name).toEqual(['description', 'template']);
+    }
     // The other unbound operator commands take the same single wrapped substitution and pin no agent.
     for (const name of ['sharpen', 'investigate', 'walkthrough', 'handoff', 'merge-to-main']) {
       expect(Object.keys(config.command[name]).sort(), name).toEqual(['description', 'template']);

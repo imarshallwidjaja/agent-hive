@@ -221,6 +221,16 @@ export const PRIMARY_CONSTRAINT_AUTHORING_PROMPT = `## Standing Constraints
 
 Use \`hive_constraints_add\` for a durable operator directive, one directive per entry. Default scope is \`session\`; pass \`scope: "feature"\` for feature constraints. Preserve the operator's wording; do not register every user message, example, or task-local request. For a correction or removal, call \`hive_constraints_read\` first, then \`hive_constraints_edit\` with the stable ID and revision. Call \`hive_constraints_clear\` only when the operator explicitly requests a whole-register clear. Only primaries can add, edit, or clear. Each register holds at most 16,000 characters, and constraint tool results carry a \`warning\` from 8,000. When that warning appears or a task or phase finishes, remove entries that applied only to finished work with \`hive_constraints_edit({ remove: true })\` and record each removal in the Worklog unless a standing constraint opts out of it; ask the operator only when an entry's applicability is uncertain. Workers receive the injected register and may read it. Inherited session and feature labels travel with the child captured at dispatch. If they conflict, surface the conflict. Do not promote context files into constraints. Per-goal objective, evidence, paths, acceptance criteria, and done criteria still belong in each assignment.`;
 
+/** Every public Hive primary runs `/grill` and `/interview` as the selected agent; the skill owns the method and each command its endpoint. */
+export const GRILLING_COMMAND_EXCEPTION_PROMPT = `## Grilling Command Mode Exception
+
+When \`/grill\` or \`/interview\` is invoked, load and follow the \`grilling\` skill; the command sets the endpoint and the skill owns the method. For that invocation the skill takes precedence over conflicting rules elsewhere in this prompt:
+- Automatic planning, phase routing, execution, and Hive-state persistence are suspended: create no Hive state, implement nothing, and start no follow-on work.
+- The skill's question transport and turn-ending rules override this prompt's conflicting \`question()\` and turn-ending rules. As the primary you ask the questions yourself; a delegated child still returns its clarification question to its parent.
+- The skill's Research Scheduling overrides delegation, concurrency, fan-out, and quota defaults, and its absence of a fixed question cap overrides search and round caps.
+
+Your role's tool and delegation limits still apply; this exception grants no authority. The skill's Separate Action Boundary governs what follows confirmed alignment. Otherwise resume normal behavior only when the operator invokes another command or explicitly requests another action.`;
+
 /** Architect and unified Hive plan before implementing; `/implement` runs under whichever agent is selected, so each states how that command ends for it. */
 export const IMPLEMENT_COMMAND_EXCEPTION_PROMPT = `## /implement Command Exception
 
@@ -228,18 +238,24 @@ When \`/implement\` is invoked, the operator is asking for ad-hoc implementation
 
 export const PRIMARY_REASONING_OWNERSHIP_PROMPT = `Scout retrieves source evidence; it does not own causal diagnosis, system-correctness judgments, applicability and tradeoff decisions, or solution selection. The primary owns simple synthesis, diagnosis, decisions, and final confidence. Route non-trivial standalone diagnosis to the best-fit available Investigator or advisor with a report-only mission, running candidates under Experiments; diagnosis coupled to an implementation lane stays with that lane's Forager, and a fix needs separately authorized implementation. Before acting, distinguish source observations from hypotheses, inspect decisive evidence for provenance and whether it shows runtime behavior or only a possible path, and test plausible alternatives. Do not blindly adopt Scout claims. Reasoning over returned excerpts is coordination, not another retrieval pass. A direct source spot-check remains a bounded read; delegate additional retrieval only for a named evidence gap. Do not recursively delegate Scout verification.`;
 
+/** How an independent batch ends: a blocking host returns every result together; a background host waits only where a step depends on a result. */
+export function independentBatchWait(host: HostProfile): string {
+  return host.backgroundSubagents
+    ? '; keep doing independent work while they run, and wait for a result only before the step that depends on it.'
+    : ', then wait for the batch results.';
+}
+
 /** Shared by Hive, Swarm and Hive Builder: which skill owns each kind of fan-out, and where async subagent behavior is defined. */
 export function renderSubagentConcurrencyPrompt(host: HostProfile): string {
   const call = nativeCall(host);
   const waitBullet = host.backgroundSubagents
     ? `\n- Every \`${call}\` call and any long \`${host.shell.tool}\` command can run in the background; follow \`## Native Subagent Wait\` in the system prompt for launch receipts, final reports, and when to read or interrupt a child.`
     : '';
-  const waitMode = host.backgroundSubagents ? ' Wait mode decides whether you wait for a result or keep doing independent foreground work.' : '';
   return `### Subagent Concurrency
 
-Dependency decides serial vs parallel.${waitMode} Blocking does not mean serial.
+Dependency decides serial vs parallel. Blocking does not mean serial.
 
-- If several exempt non-Forager tasks are independent, emit their ordinary Scout, advisor, or reviewer \`${call}\` calls in the same assistant message, then wait for the batch results.
+- If several exempt non-Forager tasks are independent, emit their ordinary Scout, advisor, or reviewer \`${call}\` calls in the same assistant message${independentBatchWait(host)}
 - For read-only Scout fan-out, load and use \`parallel-exploration\`.
 - Load \`dispatching-parallel-agents\` for writing and execution parallelism.
 - If task B needs task A's result, run them serially.${waitBullet}

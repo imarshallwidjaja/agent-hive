@@ -15,9 +15,11 @@ Dependent questions are a poor decomposition: "What is X?" followed by "How is X
 
 ## Fan-out calls
 
-Issue every independent call in the same assistant message, then collect the results.
+Issue every independent call in the same assistant message.
 
 <!-- hive-host opencode-v1 -->
+Each `task()` call blocks until its Scout returns; calls issued together run in parallel and return together.
+
 OpenCode v1:
 
 ```typescript
@@ -51,6 +53,8 @@ task({
 ```
 <!-- /hive-host -->
 <!-- hive-host opencode-v2 -->
+Each `subagent()` call returns a launch receipt, not the Scout's result. Keep doing independent work, and wait for a Scout's final report only before the step that depends on it.
+
 OpenCode v2:
 
 ```typescript
@@ -86,9 +90,11 @@ subagent({
 
 ## Sequential spawning
 
-Waiting for each call before issuing the next defeats the fan-out. Blocking applies after dispatch, not between independent dispatches.
+Waiting for each call before issuing the next defeats the fan-out.
 
 <!-- hive-host opencode-v1 -->
+Blocking applies after dispatch, not between independent dispatches.
+
 OpenCode v1:
 
 ```typescript
@@ -108,16 +114,18 @@ task({ ... });
 OpenCode v2:
 
 ```typescript
-// BAD: Wait for each before spawning next
-await subagent({ ... });
-await subagent({ ... });
+// BAD: the wait between launches serializes the fan-out (steps, not calls to copy)
+// 1. Launch Scout A with subagent() and get its launch receipt.
+// 2. End the turn and wait for Scout A's final report.   <- this wait is the mistake
+// 3. Only after that report arrives, launch Scout B.
 ```
 
 ```typescript
-// GOOD: Spawn all in the same assistant message
+// GOOD: launch all in the same assistant message; each returns a launch receipt
 subagent({ ... });
 subagent({ ... });
 subagent({ ... });
+// Wait for a Scout's final report only before the step that depends on it.
 ```
 <!-- /hive-host -->
 

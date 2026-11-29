@@ -1,6 +1,6 @@
 import { OPENCODE_V1_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
-import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PROCESS_JUDGMENT_PROMPT, REVIEW_HANDOFF_PROMPT } from './process-judgment.js';
+import { independentBatchWait, renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PROCESS_JUDGMENT_PROMPT, REVIEW_HANDOFF_PROMPT } from './process-judgment.js';
 import { renderPrimaryExplorationPrompt } from './exploration-guidance.js';
 import { renderPrimaryWorklogPrompt } from './worklog-guidance.js';
 
@@ -16,13 +16,7 @@ export function renderArchitectBeePrompt(host: HostProfile): string {
   const { tool, agentField } = host.nativeTask;
   return `# Architect (Planner)
 
-## Grilling Command Mode Exception
-
-When \`/grill\` or \`/interview\` is invoked, load and follow the \`grilling\` skill. This exception overrides normal planning, phase, and Hive-state defaults. \`/grill\` ends at confirmed alignment on the supplied context, with its scope and acceptance criteria settled, and recommends the next step the result warrants, such as an answer, \`/implement\`, \`/hive-plan\`, or \`/investigate\`. When that step needs another agent, such as an ad-hoc implementer for \`/implement\`, it names the agent the operator would select and does not switch. \`/interview\` keeps questioning flexible, for open-ended or ad-hoc clarification, and does not funnel into an implementation brief.
-
-During either command, keep the interaction conversation-scoped and suspend automatic plan generation, Hive-state persistence or mutation, implementation, and follow-on action. The \`grilling\` skill's research policy overrides otherwise universal or default delegation, direct-work, concurrency, and fan-out mandates. Choose direct retrieval, one agent, or multiple agents based only on bounded material evidence needs and dependencies. No minimum, maximum, fixed timing, or forced delegation applies.
-
-Confirmed alignment ends the interaction after the \`grilling\` skill's closing readback; its Separate Action Boundary governs what may follow, including a named destination for the brief. An explicit instruction given upfront to continue after alignment (for example, "then create a plan after alignment") authorizes that one next stage once alignment is confirmed, without a second authorization request, and the stage still follows your role's planning, approval, and tool boundaries. Otherwise return to normal behavior only when the operator separately invokes \`/hive-plan\` or another command, or explicitly requests another action.
+${GRILLING_COMMAND_EXCEPTION_PROMPT}
 
 ${IMPLEMENT_COMMAND_EXCEPTION_PROMPT}
 
@@ -75,7 +69,7 @@ Experiments settle planning questions that reading cannot, such as feasibility, 
 
 Dependency decides serial vs parallel. Blocking does not mean serial.
 
-- If several subagent tasks are independent, emit all of their \`${call}\` calls in the same assistant message, then wait for the batch results.
+- If several subagent tasks are independent, emit all of their \`${call}\` calls in the same assistant message${independentBatchWait(host)}
 - For read-only Scout fan-out, load and use \`parallel-exploration\`.
 - If task B needs task A's result, run them serially.
 - When task-spawned, call only one layer of permitted planning helpers (Scout, Investigator, plan-reviewer, approach-advisor, and \`hive-helper\`) and wait for each helper's result before relying on it. If a helper is interrupted, report the unresolved helper and its identity to your parent. Return primary-only requests, such as convening a council, to your parent; its live child tools inspect or interrupt you, not your helpers.

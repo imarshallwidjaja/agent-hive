@@ -1519,7 +1519,15 @@ describe('v2 skills, commands and models', () => {
     await Effect.runPromise(commands.get('interview').execute({ sessionID: 's1', prompt: { text: 'an idea' }, delivery: 'queue' }));
     expect(host.switches).toHaveLength(1);
     expect(host.prompts[1].text).toContain('an idea');
+    expect(host.prompts[1].text).toContain('Command: /interview\n');
     expect(host.prompts[1].text).not.toContain('task(');
+    // /grill is also unbound and delivers its own command name, so the primary's grilling exception sees /grill.
+    await Effect.runPromise(commands.get('grill').execute({ sessionID: 's1', prompt: { text: 'a migration proposal' }, delivery: 'queue' }));
+    expect(host.switches).toHaveLength(1);
+    expect(host.prompts[2]).toMatchObject({ sessionID: 's1', delivery: 'queue' });
+    expect(host.prompts[2].text).toContain('Context: a migration proposal');
+    expect(host.prompts[2].text).toContain('Command: /grill\n');
+    expect(host.prompts[2].text).not.toContain('/interview');
     // /implement binds no agent: the session keeps the agent and model it has, whichever agent it is and whatever model
     // Hive Builder is configured with, and the prompt carries the operator's prose exactly as typed.
     host.useAgentConfig({ agents: { 'hive-builder': { model: { providerID: 'user', id: 'builder', variant: 'high' } }, 'team-custom': {} } });

@@ -13,7 +13,7 @@ export const HIVE_COMMANDS = [
   {
     key: 'grill',
     name: '/grill',
-    description: 'Pressure-test supplied context until scope and acceptance criteria are agreed, then recommend the next step',
+    description: 'Pressure-test supplied context until scope and acceptance criteria are agreed, then recommend the next step unless the operator already asked for the next stage',
   },
   {
     key: 'investigate',
