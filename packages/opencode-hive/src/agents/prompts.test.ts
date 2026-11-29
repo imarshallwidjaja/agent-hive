@@ -4457,6 +4457,7 @@ describe('host-rendered policy', () => {
       expect(wait).toContain('- `state="running"` is interim: the child stopped while its own background work (a `shell` command, a helper subagent, a script) still runs. Its text is not the result.');
       expect(wait).toContain('- `state="completed"` is the final report, and its text is the child\'s result. `state="error"` and `state="cancelled"` end that execution: handle them as a failed or interrupted worker run. Any `shell` commands and descendant jobs the child had already moved to the background may still run, so confirm that the child\'s tree has settled before you start overlapping work.');
       expect(wait).toContain('make no lifecycle decision (accept, integrate, retry, replace, clean up) from a launch receipt or an interim report.');
+      expect(wait).toContain('A `sessionID` follow-up cannot deliver new evidence or scope to a child whose final report you have not received, whatever its role: keep that material until the final report arrives, then decide whether another pass is needed.');
       // The resumable roles come from the role policy Hive enforces at dispatch.
       expect(wait).toContain('Only a settled child of a resumable role (`forager-worker`, `forager-investigator`, `architect-planner`, or a custom agent derived from one) may be continued with `sessionID`, on the same `agent` and the same task or investigation');
       expect(wait).toContain('Scouts, reviewers, advisors, and `hive-helper` are one-shot.');

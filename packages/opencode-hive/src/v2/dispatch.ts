@@ -110,7 +110,7 @@ function dispatchSubagent(
   let bound: string | undefined;
 
   const refuse = (message: string) => Effect.fail(new ChildBindingRefused(message));
-  const fresh = `Omit sessionID and start a fresh ${args.agent} subagent call instead.`;
+  const fresh = `If you have not received this child's final report, wait for it before starting overlapping work: a fresh ${args.agent} call now can run beside it. After that report, decide whether another pass is needed; a fresh call omits sessionID and carries the current assignment with any new evidence.`;
   const unsettled = (child: string, why: string, outcome: string) => `Child session ${child} has not settled (${why}). Hive does not send a follow-up to a child that still runs or has work pending, so it did not overwrite its binding and ${outcome}. Wait for its final report before continuing it.`;
 
   /** The child must be the caller's native child in this location; read from the host each time it is checked. */
@@ -134,7 +134,7 @@ function dispatchSubagent(
     Effect.flatMap(({ data }) => {
       const expected = data.model;
       if (expected === undefined || (actual !== undefined && sameModel(expected, actual))) return Effect.void;
-      return refuse(`Child session ${child} runs on ${actual === undefined ? 'no recorded model' : formatModel(actual)}, but agent ${args.agent} is configured for ${formatModel(expected)}; ${outcome}. Start a new ${args.agent} subagent call without sessionID to run on the configured model.`);
+      return refuse(`Child session ${child} runs on ${actual === undefined ? 'no recorded model' : formatModel(actual)}, but agent ${args.agent} is configured for ${formatModel(expected)}; ${outcome}. Start a new ${args.agent} subagent call without sessionID to run on the configured model once you have received this child's final report.`);
     }),
   );
 
@@ -189,8 +189,8 @@ function dispatchSubagent(
     return authority.isChild(parent).pipe(
       Effect.orElseSucceed(() => false),
       Effect.flatMap((callerIsChild) => Effect.fail(new Tool.Error({ message: callerIsChild
-        ? `${found} Copy the exact child session ID from the subagent result that reported it, or omit sessionID to start a fresh ${args.agent} subagent call.`
-        : `${found} Read the exact child session IDs with hive_background_status({ includeSettled: true }), or omit sessionID to start a fresh ${args.agent} subagent call.` }))),
+        ? `${found} Copy the exact child session ID from the subagent result that reported it. If that child has not delivered its final report, wait for it before starting overlapping work; otherwise omit sessionID to start a fresh ${args.agent} subagent call.`
+        : `${found} Read the exact child session IDs with hive_background_status({ includeSettled: true }). If that child has not delivered its final report, wait for it before starting overlapping work; otherwise omit sessionID to start a fresh ${args.agent} subagent call.` }))),
     );
   };
 

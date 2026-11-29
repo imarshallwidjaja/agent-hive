@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Roles with their own prompt learn how background reports arrive.** A role whose host system prompt is replaced, including a request-prompt role whose prompt a user override replaced, states that genuine `<background-result>` reports are harness input from work this session started. Hive adds this to a request-prompt role only when the agent's effective `system` shows that a user override replaced the host prompt; text that mentions the tag neither adds nor suppresses it.
 - **Custom agents inherit request prompts from one source.** A custom agent on a request-prompt base takes the base's canonical request prompt, and `ROUTING_BASES` is now the configuration's `CUSTOM_AGENT_BASES` list.
 - **Role boundaries take precedence over general host defaults.** Forager, Investigator and the shared subagent concurrency guidance state that the role and its assignment govern scope, stopping, checks, commits, clarification and the named delegation where a general harness default differs. Forager and Investigator ad-hoc and diagnosis-only reports carry the full narrative even where a host default asks for brevity.
+- **OpenCode v2 guidance tells primaries to wait before following up.** `## Native Subagent Wait` says to hold new evidence or scope until the child's final report. Refusals that suggest a fresh call now condition it on that report, so the replacement does not run beside the original.
 
 ## [7.0.0] - 2026-11-27
 

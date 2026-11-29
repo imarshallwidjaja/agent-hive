@@ -29,6 +29,8 @@ type ModelRef = { providerID: string; id: string; variant?: string };
 type Session = { id: string; parentID?: string; agent?: string; model?: ModelRef; location?: { directory: string } };
 type Admission = { child: string; text: string; boundParent?: string; boundFeature?: string | null; boundConstraints?: string; boundAgent?: string; instructions?: string };
 
+const freshAdvice = (agent: string) => `If you have not received this child's final report, wait for it before starting overlapping work: a fresh ${agent} call now can run beside it. After that report, decide whether another pass is needed; a fresh call omits sessionID and carries the current assignment with any new evidence.`;
+
 /** A model reference as the host stores it; `test/<id>` unless written out. */
 const ref = (id: string, variant?: string, providerID = 'test'): ModelRef => ({ providerID, id, ...(variant === undefined ? {} : { variant }) });
 /** The host's parse of a `providerID/modelID#variant` argument. */
@@ -356,9 +358,9 @@ describe('v2 native dispatch', () => {
     host.sessions.set('sub', { id: 'sub', parentID: 'parent', agent: 'architect-planner' });
     for (const sessionID of ['ses', 'ses_', 'ses\n', '', '  ', 'ses_abc def']) {
       const primary = failureMessage(await host.call('parent', { agent: 'forager-worker', prompt: 'Continue.', sessionID }));
-      expect(primary, JSON.stringify(sessionID)).toBe(`Subagent sessionID ${JSON.stringify(sessionID)} is malformed or truncated (likely the bare "ses" prefix of a session ID), so the host was not asked to continue the child. Read the exact child session IDs with hive_background_status({ includeSettled: true }), or omit sessionID to start a fresh forager-worker subagent call.`);
+      expect(primary, JSON.stringify(sessionID)).toBe(`Subagent sessionID ${JSON.stringify(sessionID)} is malformed or truncated (likely the bare "ses" prefix of a session ID), so the host was not asked to continue the child. Read the exact child session IDs with hive_background_status({ includeSettled: true }). If that child has not delivered its final report, wait for it before starting overlapping work; otherwise omit sessionID to start a fresh forager-worker subagent call.`);
       const child = failureMessage(await host.call('sub', { agent: 'scout-researcher', prompt: 'Continue.', sessionID }, undefined, 'architect-planner'));
-      expect(child, JSON.stringify(sessionID)).toBe(`Subagent sessionID ${JSON.stringify(sessionID)} is malformed or truncated (likely the bare "ses" prefix of a session ID), so the host was not asked to continue the child. Copy the exact child session ID from the subagent result that reported it, or omit sessionID to start a fresh scout-researcher subagent call.`);
+      expect(child, JSON.stringify(sessionID)).toBe(`Subagent sessionID ${JSON.stringify(sessionID)} is malformed or truncated (likely the bare "ses" prefix of a session ID), so the host was not asked to continue the child. Copy the exact child session ID from the subagent result that reported it. If that child has not delivered its final report, wait for it before starting overlapping work; otherwise omit sessionID to start a fresh scout-researcher subagent call.`);
     }
     expect(host.nativeInputs).toEqual([]);
     expect(host.activityState.reads).toBe(0);
@@ -498,13 +500,13 @@ describe('v2 native dispatch', () => {
     const reads = host.activityState.reads;
 
     // Another run, a marker Hive cannot resolve, and a marker with no ID are refused before any host read or effect.
-    expect(failureMessage(await continued('Hive run: run-1', 'call-other-run'))).toBe(`Child session ${child} is bound to task 01-build, but the follow-up names run run-1; the host was not asked to continue the child. Omit sessionID and start a fresh forager-worker subagent call instead.`);
+    expect(failureMessage(await continued('Hive run: run-1', 'call-other-run'))).toBe(`Child session ${child} is bound to task 01-build, but the follow-up names run run-1; the host was not asked to continue the child. ${freshAdvice('forager-worker')}`);
     for (const prompt of ['Hive task: 09-missing', 'Hive run:  \t\nContinue.']) {
       expect(failureMessage(await continued(prompt, `call-${prompt}`)), prompt).toBe(`The follow-up for child session ${child} opens with a Hive task or run marker that Hive cannot resolve on this call's route; the host was not asked to continue the child. Name the child's own task or run, or omit the marker line.`);
     }
     // Another feature on the parent's route is refused; changed standing constraints are not.
     services.sessionService.setFeatureRoute('parent', 'beta');
-    expect(failureMessage(await continued('Continue.', 'call-beta'))).toBe(`Child session ${child} is bound to feature alpha, but this call's route selects feature beta; the host was not asked to continue the child. Omit sessionID and start a fresh forager-worker subagent call instead.`);
+    expect(failureMessage(await continued('Continue.', 'call-beta'))).toBe(`Child session ${child} is bound to feature alpha, but this call's route selects feature beta; the host was not asked to continue the child. ${freshAdvice('forager-worker')}`);
     expect(host.nativeInputs).toHaveLength(inputs);
     expect(host.activityState.reads).toBe(reads);
     expect(association(services, child)).toEqual({ taskFolder: '01-build', adHocRunId: undefined });
@@ -529,7 +531,7 @@ describe('v2 native dispatch', () => {
 
     // The route now selects a feature, for example one the delegated Architect created.
     services.sessionService.setFeatureRoute('lead', 'alpha');
-    expect(failureMessage(await host.call('lead', { agent: 'forager-worker', prompt: 'Continue.', sessionID: runChild }, 'call-run-2'))).toBe(`Child session ${runChild} is bound to ad-hoc run run-1, but this call's route selects feature alpha; the host was not asked to continue the child. Omit sessionID and start a fresh forager-worker subagent call instead.`);
+    expect(failureMessage(await host.call('lead', { agent: 'forager-worker', prompt: 'Continue.', sessionID: runChild }, 'call-run-2'))).toBe(`Child session ${runChild} is bound to ad-hoc run run-1, but this call's route selects feature alpha; the host was not asked to continue the child. ${freshAdvice('forager-worker')}`);
     expect(Exit.isSuccess(await host.call('lead', { agent: 'architect-planner', prompt: 'Continue planning.', sessionID: planner }, 'call-plan-2'))).toBe(true);
     expect(services.sessionService.getGlobal(planner)).toMatchObject({ featureName: 'alpha', agent: 'architect-planner' });
   });
@@ -693,7 +695,7 @@ describe('v2 native dispatch', () => {
 
     // The preflight finds the configured model; another client then moves the child to another model.
     pause.during = () => { host.sessions.get(child)!.model = ref('drifted'); };
-    expect(failureMessage(await host.call('parent', { agent: 'forager-worker', prompt: 'More.', sessionID: child }, 'call-model'))).toBe(`Child session ${child} runs on test/drifted, but agent forager-worker is configured for test/model-of-forager-worker; the child was not prompted. Start a new forager-worker subagent call without sessionID to run on the configured model.`);
+    expect(failureMessage(await host.call('parent', { agent: 'forager-worker', prompt: 'More.', sessionID: child }, 'call-model'))).toBe(`Child session ${child} runs on test/drifted, but agent forager-worker is configured for test/model-of-forager-worker; the child was not prompted. Start a new forager-worker subagent call without sessionID to run on the configured model once you have received this child's final report.`);
     host.sessions.get(child)!.model = ref('model-of-forager-worker');
 
     // Another client rebinds the child to a run during the wait; Hive neither overwrites nor prompts it.
@@ -939,7 +941,7 @@ describe('v2 native dispatch', () => {
       for (const [model, shown] of drifted) {
         host.sessions.get('child-1')!.model = model;
         const refused = await host.call('parent', { agent: 'team-forager', prompt: 'More.', sessionID: 'child-1' });
-        expect(failureMessage(refused)).toBe(`Child session child-1 runs on ${shown}, but agent team-forager is configured for user/user-choice#high; the host was not asked to continue the child. Start a new team-forager subagent call without sessionID to run on the configured model.`);
+        expect(failureMessage(refused)).toBe(`Child session child-1 runs on ${shown}, but agent team-forager is configured for user/user-choice#high; the host was not asked to continue the child. Start a new team-forager subagent call without sessionID to run on the configured model once you have received this child's final report.`);
       }
       expect(host.nativeInputs).toHaveLength(2);
       expect(host.switches).toEqual([]);
@@ -962,7 +964,7 @@ describe('v2 native dispatch', () => {
 
       // A named variant on the session against a variantless configuration is drift, shown with its variant.
       host.sessions.get('child-1')!.model = ref('model-of-forager-worker', 'high');
-      expect(failureMessage(await host.call('parent', { agent: 'forager-worker', prompt: 'More.', sessionID: 'child-1' }))).toBe('Child session child-1 runs on test/model-of-forager-worker#high, but agent forager-worker is configured for test/model-of-forager-worker; the host was not asked to continue the child. Start a new forager-worker subagent call without sessionID to run on the configured model.');
+      expect(failureMessage(await host.call('parent', { agent: 'forager-worker', prompt: 'More.', sessionID: 'child-1' }))).toBe(`Child session child-1 runs on test/model-of-forager-worker#high, but agent forager-worker is configured for test/model-of-forager-worker; the host was not asked to continue the child. Start a new forager-worker subagent call without sessionID to run on the configured model once you have received this child's final report.`);
       expect(host.nativeInputs).toHaveLength(3);
     });
 
@@ -1004,7 +1006,7 @@ describe('v2 native dispatch', () => {
         const inputs = host.nativeInputs.length;
         const refused = await host.call('parent', { agent, prompt: 'More.', sessionID: child });
         expect(failureMessage(refused) ?? '', agent).toContain(`Agent ${agent} is one-shot`);
-        expect(failureMessage(refused) ?? '', agent).toContain(`Omit sessionID and start a fresh ${agent} subagent call instead.`);
+        expect(failureMessage(refused) ?? '', agent).toContain(freshAdvice(agent));
         expect(host.nativeInputs, agent).toHaveLength(inputs);
       }
       expect(host.activityState.reads).toBe(0);
@@ -1019,7 +1021,7 @@ describe('v2 native dispatch', () => {
       const worker = await fresh('forager-worker');
       const before = services.sessionService.getGlobal(worker);
       const reads = host.activityState.reads;
-      expect(failureMessage(await host.call('parent', { agent: 'forager-investigator', prompt: 'Check.', sessionID: worker }))).toBe(`Child session ${worker} runs agent forager-worker, not forager-investigator; Hive continues a child only on its own agent, so the host was not asked to continue the child. Omit sessionID and start a fresh forager-investigator subagent call instead.`);
+      expect(failureMessage(await host.call('parent', { agent: 'forager-investigator', prompt: 'Check.', sessionID: worker }))).toBe(`Child session ${worker} runs agent forager-worker, not forager-investigator; Hive continues a child only on its own agent, so the host was not asked to continue the child. ${freshAdvice('forager-investigator')}`);
       services.sessionService.trackGlobal(worker, { agent: 'forager-investigator' });
       expect(failureMessage(await host.call('parent', { agent: 'forager-worker', prompt: 'More.', sessionID: worker })) ?? '').toContain('runs agent forager-worker (bound as forager-investigator), not forager-worker');
       expect(host.switches).toEqual([]);

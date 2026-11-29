@@ -232,7 +232,7 @@ Whether a \`${shell}\` command that outlives its timeout stops or keeps running 
 function renderContinuationRule(profile: HostProfile): string {
   const { agentField, continuationField } = profile.nativeTask;
   const resumable = [...RESUMABLE_SUBAGENT_ROLES].map((role) => `\`${role}\``).join(', ');
-  return `Only a settled child of a resumable role (${resumable}, or a custom agent derived from one) may be continued with \`${continuationField}\`, on the same \`${agentField}\` and the same task or investigation, for one or two bounded follow-ups. Scouts, reviewers, advisors, and \`hive-helper\` are one-shot. A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${continuationField}\`.`;
+  return `A \`${continuationField}\` follow-up cannot deliver new evidence or scope to a child whose final report you have not received, whatever its role: keep that material until the final report arrives, then decide whether another pass is needed. Only a settled child of a resumable role (${resumable}, or a custom agent derived from one) may be continued with \`${continuationField}\`, on the same \`${agentField}\` and the same task or investigation, for one or two bounded follow-ups. Scouts, reviewers, advisors, and \`hive-helper\` are one-shot. A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${continuationField}\`.`;
 }
 
 /**
