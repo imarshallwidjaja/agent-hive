@@ -3484,7 +3484,9 @@ describe('host sections in packaged skills', () => {
     const pointer = 'Follow `## Native Subagent Wait` for which settled roles may continue with `sessionID`, which roles are one-shot, and when to start a fresh child; a fresh child may reuse the same Hive task/worktree.';
     expect(v2).toContain(pointer);
     expect(v2).not.toContain('one or two bounded follow-ups');
-    expect(v2).toContain('wait for its final report (or, in a primary session, read `hive_background_status`; a delegated child reports the unresolved helper and its identity to its parent)');
+    // `## Native Subagent Wait` gates the liveness check and the parent handoff by what the request reaches; the skill points there.
+    expect(v2).toContain('wait for its final report, and follow `## Native Subagent Wait`, where your system prompt has it, for checking its liveness or handing an unresolved one to your parent; do not send another prompt or launch an overlapping writer.');
+    expect(v2).not.toContain('in a primary session, read `hive_background_status`');
     const exploration = sectionTexts('parallel-exploration', V2);
     expect(exploration).toContain('Scouts are one-shot: omit `sessionID` and launch a fresh session for every follow-up. Follow `## Native Subagent Wait` for which other settled roles may continue with `sessionID`.');
     // Collect Results owns result delivery on each host; Synthesize Findings does not restate it.
