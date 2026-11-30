@@ -1744,7 +1744,14 @@ describe('skill content', () => {
     }
     for (const phrase of [
       // Authority: the command or an explicit run request, never loading; preparation starts nothing.
-      "`/hill-climb`, or the operator's explicit request in this turn to run a hill climb, authorizes the loop below as ad-hoc work. Loading this skill, earlier history, or a bare confirmation authorizes nothing.",
+      "`/hill-climb`, or the operator's explicit request in this turn to run a hill climb, authorizes the loop below as ad-hoc work.",
+      // Matched: an upfront request in the same grilling interaction runs once after confirmed alignment, as grilling's boundary allows.
+      'made up front in the same `/grill` or `/interview` interaction and not withdrawn since, is that request in advance under the `grilling` skill\'s Separate Action Boundary: it starts the climb once, after the operator confirms alignment and the grilling ends.',
+      // Unmatched: other history, a recommendation, or a confirmation without that request starts nothing.
+      'Loading this skill, any other earlier history, a recommendation, or a bare confirmation authorizes nothing.',
+      // A start in words carries no command-only grant or implied costly effect.
+      'A request in words is a plain-language start: it carries no grant that only `/hill-climb` gives, such as discarding rejected attempts (Recording), and implies no paid or external effect and no onward delivery.',
+      'for example during `/grill` before alignment is confirmed',
       'start nothing: no baseline measurement, branch, notebook, or worker',
       // Open decisions use the grilling method through a native load, not a copy of it.
       'load the native `grilling` skill, or reuse it if already loaded',
@@ -1771,6 +1778,9 @@ describe('skill content', () => {
       'a climb started by a plain-language request retains its rejected attempts until the operator explicitly authorizes discarding them.',
       'A kept attempt whose merge failed, an attempt with no valid comparison, and anything that is not a climb attempt stay retained unless the operator explicitly says to discard them.',
     ]) expect(skill.template, phrase).toContain(phrase);
+    // The blanket rule that refused grilling's advance request must not return, and the section the pointer names must exist.
+    expect(skill.template).not.toContain('earlier history, or a bare confirmation authorizes nothing');
+    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'grilling')!.template).toContain('## Separate Action Boundary');
     // No host call syntax is needed, so the source carries no host-specific section.
     expect(skill.template).not.toContain('<!-- hive-host');
   });
