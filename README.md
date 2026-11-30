@@ -71,6 +71,7 @@ The [Operator Guide](docs/OPERATOR-GUIDE.md) covers each step in depth: source c
 | Feature | Plan review, task dependencies, isolated task worktrees, or a durable audit trail | Ask in plain language, or `/hive-plan` |
 | Ad-hoc (`hive-builder`) | Bounded non-feature work that should not create feature or task records | Talk to `hive-builder` (dedicated mode) or `hive-master` (unified) |
 | `/implement` | Implement, as ad-hoc work, what the current conversation scoped; text after the command is extra context and steering | `/implement [steering]` |
+| `/hill-climb` | Improve a measurable result step by step as ad-hoc work, keeping only changes the agreed check shows are better | `/hill-climb [steering]` |
 | `/merge-to-main` | Merge finished work into its main branch, reviewed against the destination baseline and verified on the result | `/merge-to-main [steering]` |
 | `/handoff` | A copyable, self-contained assignment so another agent can pick up the next job | `/handoff [next job]` |
 | `/dash-review` | Read-only review of a folder, inline text, or the current checkout | `/dash-review [intent]` |

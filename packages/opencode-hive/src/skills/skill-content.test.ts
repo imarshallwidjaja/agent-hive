@@ -1367,6 +1367,7 @@ describe('skill content', () => {
       '`/grill` when material operator decisions remain;',
       '`/hive-plan` when scoped work needs a reviewed plan and task breakdown;',
       '`/implement` when scoped ad-hoc work is ready;',
+      '`/hill-climb` when the goal is a measurable result to improve step by step against an existing check;',
       'none when the rewritten prompt stands on its own.',
       'Stay on the selected agent. When it cannot run the recommended step, name the agent to select.',
     ]) expect(template, phrase).toContain(phrase);
@@ -1733,6 +1734,55 @@ describe('skill content', () => {
     expect(skill!.template).not.toMatch(/hive_(?:feature|plan|tasks|worktree)_/);
     expect(skill!.template).not.toContain('plan.md');
     expect(skill!.template).not.toContain('tasks.json');
+  });
+
+  it('bundles hill-climbing with a run authority apart from preparation, a fixed judge, and a keep rule', () => {
+    const skill = BUILTIN_SKILLS.find((entry) => entry.name === 'hill-climbing')!;
+    // The description triggers on preparing and on running, and excludes ordinary one-off work.
+    for (const trigger of ['Use when the operator asks to prepare or run a hill climb', 'or invokes `/hill-climb` to run or steer one', 'A one-off fix or optimization request without that method does not trigger it']) {
+      expect(skill.description, trigger).toContain(trigger);
+    }
+    for (const phrase of [
+      // Authority: the command or an explicit run request, never loading; preparation starts nothing.
+      "`/hill-climb`, or the operator's explicit request in this turn to run a hill climb, authorizes the loop below as ad-hoc work.",
+      // Matched: an upfront request in the same grilling interaction runs once after confirmed alignment, as grilling's boundary allows.
+      'made up front in the same `/grill` or `/interview` interaction and not withdrawn since, is that request in advance under the `grilling` skill\'s Separate Action Boundary: it starts the climb once, after the operator confirms alignment and the grilling ends.',
+      // Unmatched: other history, a recommendation, or a confirmation without that request starts nothing.
+      'Loading this skill, any other earlier history, a recommendation, or a bare confirmation authorizes nothing.',
+      // A start in words carries no command-only grant or implied costly effect.
+      'A request in words is a plain-language start: it carries no grant that only `/hill-climb` gives, such as discarding rejected attempts (Recording), and implies no paid or external effect and no onward delivery.',
+      'for example during `/grill` before alignment is confirmed',
+      'start nothing: no baseline measurement, branch, notebook, or worker',
+      // Open decisions use the grilling method through a native load, not a copy of it.
+      'load the native `grilling` skill, or reuse it if already loaded',
+      // Naming a costly effect is not consent to it.
+      'needs explicit authorization; naming or identifying the effect does not authorize it.',
+      // The two hard rules.
+      'The climb never changes its own judge.',
+      'When the check is missing or unsuitable, stop the climb and name the separate `project-verification` work that would supply it.',
+      // A judge change ends the series; naming a future judge authorizes nothing by itself.
+      'Naming another judge, such as tests to use next time, authorizes no run, state, check repair, or baseline.',
+      // The judge check precedes the merge, so a changed deciding input never becomes the next baseline.
+      'Before an attempt is merged or its score adopted, confirm that its diff leaves the check, the guards, and their deciding inputs unchanged.',
+      'Only a change that the judge measured as strictly better than the current best, with the guards passing, is merged into the climb checkout. A tie is a rejection.',
+      // Stop conditions apply at every attempt boundary under the terms in force; an explicit extra attempt is a one-attempt grant.
+      'Before dispatching any attempt, including the first after the baseline or a resume, check the stop conditions under the terms in force at that moment',
+      'when the baseline already meets the goal, start no attempt',
+      'overrides the stop that applies for that attempt only',
+      // A closed exploration is never reopened, and an amendment alone after closure writes nothing.
+      'An amendment made after closure stays in the conversation and writes no state.',
+      // A winning attempt must be mergeable, so attempts are implementation lanes.
+      'Run each attempt as an implementation lane that targets the climb checkout, because a winning attempt must be mergeable; an Experiment placement never merges.',
+      // The discard grant is destructive, so its scope stays pinned: only recorded rejected attempts.
+      "Before discarding a rejected attempt's worktree and branch, record its result and keep its check output somewhere that outlives the worktree. `/hill-climb` authorizes discarding only a rejected attempt whose result is recorded;",
+      'a climb started by a plain-language request retains its rejected attempts until the operator explicitly authorizes discarding them.',
+      'A kept attempt whose merge failed, an attempt with no valid comparison, and anything that is not a climb attempt stay retained unless the operator explicitly says to discard them.',
+    ]) expect(skill.template, phrase).toContain(phrase);
+    // The blanket rule that refused grilling's advance request must not return, and the section the pointer names must exist.
+    expect(skill.template).not.toContain('earlier history, or a bare confirmation authorizes nothing');
+    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'grilling')!.template).toContain('## Separate Action Boundary');
+    // No host call syntax is needed, so the source carries no host-specific section.
+    expect(skill.template).not.toContain('<!-- hive-host');
   });
 
   it('bundles starting-ad-hoc-implementation as the scope-to-lane step behind /implement', () => {

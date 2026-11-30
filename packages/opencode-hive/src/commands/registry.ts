@@ -51,6 +51,11 @@ export const HIVE_COMMANDS = [
     description: 'Implement the work this conversation scoped as ad-hoc work, with any extra steering you add',
   },
   {
+    key: 'hill-climb',
+    name: '/hill-climb',
+    description: 'Run a hill climb toward a measurable goal, keeping only changes the agreed check shows are better',
+  },
+  {
     key: 'merge-to-main',
     name: '/merge-to-main',
     description: 'Merge the intended work into its main branch, reviewed and verified on the result',

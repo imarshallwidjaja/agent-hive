@@ -62,6 +62,11 @@ const EXPECTED_COMMANDS = [
     description: 'Implement the work this conversation scoped as ad-hoc work, with any extra steering you add',
   },
   {
+    key: 'hill-climb',
+    name: '/hill-climb',
+    description: 'Run a hill climb toward a measurable goal, keeping only changes the agreed check shows are better',
+  },
+  {
     key: 'merge-to-main',
     name: '/merge-to-main',
     description: 'Merge the intended work into its main branch, reviewed and verified on the result',
@@ -249,7 +254,7 @@ describe('HIVE_COMMANDS', () => {
       // The earlier wrapper output item and the unconditional body sentence must not return beside the conditional body.
       expect(grill).not.toContain('After confirmation, recommend the next step');
       expect(grill).not.toContain("Once we're aligned, recommend the next step");
-      for (const nextStep of ['a direct answer when that settles it', '/implement when the scope is clear enough to build as ad-hoc work', '/hive-plan when it needs a reviewed plan and task breakdown', '/investigate when an open question needs evidence first']) {
+      for (const nextStep of ['a direct answer when that settles it', '/implement when the scope is clear enough to build as ad-hoc work', '/hive-plan when it needs a reviewed plan and task breakdown', '/hill-climb when the goal is a measurable result to improve step by step against an existing check', '/investigate when an open question needs evidence first']) {
         expect(grill, nextStep).toContain(nextStep);
       }
       // Under a role that cannot run the recommended step, /grill names the selection instead of switching.
@@ -534,6 +539,31 @@ describe('HIVE_COMMANDS', () => {
       ]) expect(output, required).toContain(required);
       // The command is an adapter; the lifecycle policy stays with the skill and the primary.
       expect(output).not.toMatch(/hive_adhoc_worktree|orchestrating-ad-hoc-work|Review Routing|\btask\(|subagent\(/);
+    }
+  });
+
+  it('keeps /hill-climb unbound and states the run authority, its discard grant and its limits around the skill handoff', () => {
+    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+      const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
+        agentMode: 'dedicated', host,
+        dashReviewLanes: [], vulnerabilityReviewLanes: [],
+      }));
+      expect(commands['hill-climb'].agent).toBeUndefined();
+      const output = commands['hill-climb'].run('stop at 120 ms') as string;
+      expect(output).toContain('Operator text after /hill-climb (blank when none):\n<operator-text>\nstop at 120 ms\n</operator-text>');
+      for (const required of [
+        `Load the \`hill-climbing\` skill with ${skillCall(host, 'hill-climbing')} and follow it with this conversation and the operator text above`,
+        'If the `hill-climbing` skill is unavailable, disabled, or ambiguous, say what is missing and stop.',
+        // The invocation, not the skill or a confirmation, is the authority to run.
+        'This request is your authority to run the climb; loading the skill, earlier history, or a bare alignment confirmation is not',
+        "It also authorizes discarding a rejected attempt's worktree and branch once its result is recorded",
+        "It doesn't authorize changing the check or the guards, creating a Hive feature, plan, or task, or delivering the climb branch anywhere else",
+        'Stay on the agent and model I selected for this session',
+        "tell me exactly what's missing and stop; choosing another agent is my call",
+        "The goal, the check, and the stop rule in a few lines, then the climb's result, or the one decision or limitation that stops it.",
+      ]) expect(output, required).toContain(required);
+      // The climb method stays with the skill.
+      expect(output).not.toMatch(/hive_explore|orchestrating-ad-hoc-work|Review Routing|\btask\(|subagent\(/);
     }
   });
 

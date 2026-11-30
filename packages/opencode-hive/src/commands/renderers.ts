@@ -219,6 +219,19 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
     });
   },
 
+  'hill-climb'(args, context) {
+    return renderHybridCommand('hill-climb', context, {
+      details: [operatorText('hill-climb', args)],
+      doItems: [
+        `Load the \`hill-climbing\` skill with ${skillCall(context.host, 'hill-climbing')} and follow it with this conversation and the operator text above; blank operator text means the conversation alone sets the goal.`,
+      ],
+      doNotItems: [missingSkillStop('hill-climbing')],
+      outputItems: [
+        'The goal, the check, and the stop rule in a few lines, then the climb\'s result, or the one decision or limitation that stops it.',
+      ],
+    });
+  },
+
   'merge-to-main'(args, context) {
     return renderHybridCommand('merge-to-main', context, {
       details: [operatorText('merge-to-main', args)],

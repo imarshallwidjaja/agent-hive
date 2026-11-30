@@ -54,6 +54,7 @@ After the block, recommend one next step for this task:
 - `/grill` when material operator decisions remain;
 - `/hive-plan` when scoped work needs a reviewed plan and task breakdown;
 - `/implement` when scoped ad-hoc work is ready;
+- `/hill-climb` when the goal is a measurable result to improve step by step against an existing check;
 - none when the rewritten prompt stands on its own.
 
 Stay on the selected agent. When it cannot run the recommended step, name the agent to select.
