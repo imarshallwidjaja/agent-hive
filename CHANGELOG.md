@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/hill-climb` and the `hill-climbing` skill.** `/hill-climb [steering]` binds no agent and runs a hill climb as ad-hoc work: one change at a time toward an agreed measurable goal, kept only when the agreed check measures it better. Review Routing gains the hill-climb case, and the plan-first command exception in Architect and unified Hive now covers `/hill-climb`. Each host now registers 19 commands. See [Hill climbing](docs/OPERATOR-GUIDE.md#hill-climbing) in the Operator Guide.
+
 ### Changed
 
 - **`/grill` and `/interview` keep talking while research runs.** The `grilling` skill now schedules research by dependency instead of finishing it before the first question. Slow research is split into non-overlapping slices, each owned by a direct read or, when useful and permitted, one bounded research child, never duplicated and never started per answer. On OpenCode v2 the agent keeps asking questions that do not depend on pending research, waiting only when every remaining question does; on OpenCode v1, where a subagent call blocks, research a question depends on finishes before that question. Every material research lane settles before the confirmation: its result is used, its failure is stated as a gap, or it is stopped, and on OpenCode v2 its child work must have finished; when that cannot be established, alignment stays unconfirmed. After each answer the agent states what it settles, what it commits to or rules out, and which facts or pending research bear on it; a plain preference is only noted as settled.

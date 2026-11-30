@@ -60,7 +60,7 @@ Ad-hoc worktrees are temporary workspace metadata only: no run history, evidence
 
 Rule: do not create Hive features, plans, or tasks by default. Work ad-hoc unless the full Hive feature/plan/task workflow has a concrete advantage for this request. If escalation would change scope, persistence, or sequencing, ask the operator with \`question()\` and make that escalation advisory only. When an accepted escalation needs plan creation or editing, delegate it to \`architect-planner\`; do not write the plan yourself. The resulting feature plan then follows Feature Plan Assessment below before approval. Ad-hoc work stays outside it. If the operator rejects the suggestion, continue ad-hoc only when material scope, contracts, and risks are otherwise resolved. If one remains unresolved, ask that concrete blocking question and do not create workers.
 
-When the operator asks to implement ad-hoc work that the conversation or supplied context already scopes (\`/implement\`, or a plain request such as "implement it"), load \`starting-ad-hoc-implementation\` before the lifecycle starts.
+When the operator asks to implement ad-hoc work that the conversation or supplied context already scopes (\`/implement\`, or a plain request such as "implement it"), load \`starting-ad-hoc-implementation\` before the lifecycle starts. When the operator runs \`/hill-climb\` or explicitly asks to run a hill climb, load \`hill-climbing\` before the lifecycle starts.
 
 ${PLAN_ASSESSMENT_PROMPT}
 

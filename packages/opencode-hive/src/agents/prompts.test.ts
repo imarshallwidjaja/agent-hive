@@ -74,8 +74,10 @@ function tableRow(section: string, label: string): string {
 // still below its composed size before its restated rules were removed (117,295). Swarm and Hive Builder ceilings were
 // raised by about 1,400 characters when they gained the one shared Grilling Command Mode Exception, which states the
 // skill's precedence over their question(), quota, round-cap and turn-ending rules, so they are now above their old
-// pre-deduplication sizes (104,048 and 76,828) and rely on that documented addition plus slack. Lowering a ceiling is
-// fine; raising one needs a stated reason.
+// pre-deduplication sizes (104,048 and 76,828) and rely on that documented addition plus slack. The Hive Builder
+// ceiling was raised again, from 78,250 to 78,600, when the shared Review Routing rule gained its hill-climb case and
+// Hive Builder gained its one-line `hill-climbing` pointer; its composed size was then 78,367. Swarm absorbed the
+// Review Routing case within its existing ceiling. Lowering a ceiling is fine; raising one needs a stated reason.
 describe('role prompt size ratchet', () => {
   it('keeps each deduplicated primary prompt within its composed character ceiling on OpenCode v2', () => {
     const v2 = createHostProfile('opencode-v2');
@@ -86,7 +88,7 @@ describe('role prompt size ratchet', () => {
     const ceilings: Array<[string, string, number]> = [
       ['hive-master', renderQueenBeePrompt(v2), 116_900],
       ['swarm-orchestrator', renderSwarmBeePrompt(v2), 105_000],
-      ['hive-builder', renderHiveBuilderPrompt(v2), 78_250],
+      ['hive-builder', renderHiveBuilderPrompt(v2), 78_600],
     ];
     for (const [name, body, ceiling] of ceilings) expect(body.length + system.length, name).toBeLessThanOrEqual(ceiling);
   });
@@ -552,6 +554,9 @@ describe('Review routing contract', () => {
   it('sizes reviews, selects lenses, and dispatches reviewers with real leads', () => {
     for (const term of [
       'Review each settled implementation candidate before merge for ad-hoc lanes, and after each merged batch for feature execution',
+      // A hill climb keeps both cases in this one rule: the climb branch is always reviewed, an attempt by judgment or binding requirement.
+      'In a hill climb under the `hill-climbing` skill, the candidate is the whole climb branch, reviewed before onward delivery',
+      'review an attempt before merging it into that branch when your judgment or a binding requirement calls for review',
       'Source changes get paired correctness and simplicity review except for the narrow cases below',
       'public contracts, persistence/state, branch/worktree/merge lifecycle, background scheduler semantics, auth/security, or broad prompt/tool behavior',
       'also get the companion passes that configured reviewer descriptions call for',
@@ -1322,25 +1327,30 @@ describe('/grill and /interview primary-agent mode exception', () => {
     }
   });
 
-  it('ends /implement for the plan-first primaries without a plan, a feature, or an agent switch', () => {
+  it('ends /implement and /hill-climb for the plan-first primaries without a plan, a feature, or an agent switch', () => {
     const required = [
-      '## /implement Command Exception',
-      'run under the agent and model they selected',
+      '## /implement and /hill-climb Command Exception',
+      'When `/implement` or `/hill-climb` is invoked, the operator is asking for ad-hoc work run under the agent and model they selected',
+      'implementation of the scope the conversation agreed, or a hill climb toward the goal it agreed',
       'this exception takes precedence over the plan-first rules and phase routing in this prompt',
-      'that `/implement` does not switch agents',
-      "selecting an agent that can implement, such as Hive Builder, and running `/implement` again is the operator's choice",
+      'that the command does not switch agents',
+      // The limit is the two commands, not ad-hoc work in general: unified Hive may run authorized ad-hoc work.
+      'This role does not carry out either command',
+      "selecting an agent that can, such as Hive Builder, and running the command again is the operator's choice",
       'create no feature, plan, task, or draft, do not select a feature, and do not delegate plan authoring in its place',
+      // Preparing a climb is conversation; a /hill-climb invocation ends with the named limit.
+      'A `/hill-climb` invocation ends with that named limit; preparing a climb belongs to conversation that does not invoke the command',
       'A plain implementation request, execution of an approved feature plan, and `/grill`, `/interview`, or `/hive-plan` follow the rules elsewhere in this prompt',
     ];
     for (const [name, prompt] of routedPrimaryPrompts) {
       for (const phrase of required) expect(prompt, `${name}: ${phrase}`).toContain(phrase);
     }
     // The exception precedes the plan-first rules it overrides; the ordinary pins in the role tests above still hold.
-    expect(ARCHITECT_BEE_PROMPT.indexOf('## /implement Command Exception')).toBeLessThan(ARCHITECT_BEE_PROMPT.indexOf('PLANNER, NOT IMPLEMENTER.'));
-    expect(QUEEN_BEE_PROMPT.indexOf('## /implement Command Exception')).toBeLessThan(QUEEN_BEE_PROMPT.indexOf('## Phase Detection (First Action)'));
+    expect(ARCHITECT_BEE_PROMPT.indexOf('## /implement and /hill-climb Command Exception')).toBeLessThan(ARCHITECT_BEE_PROMPT.indexOf('PLANNER, NOT IMPLEMENTER.'));
+    expect(QUEEN_BEE_PROMPT.indexOf('## /implement and /hill-climb Command Exception')).toBeLessThan(QUEEN_BEE_PROMPT.indexOf('## Phase Detection (First Action)'));
     // Hive Builder implements on request and Swarm executes approved plans; neither carries the stop.
-    expect(HIVE_BUILDER_PROMPT).not.toContain('## /implement Command Exception');
-    expect(SWARM_BEE_PROMPT).not.toContain('## /implement Command Exception');
+    expect(HIVE_BUILDER_PROMPT).not.toContain('## /implement and /hill-climb Command Exception');
+    expect(SWARM_BEE_PROMPT).not.toContain('## /implement and /hill-climb Command Exception');
   });
 });
 
@@ -1486,6 +1496,7 @@ describe('Active native-task guidance contradiction checks', () => {
     'packages/opencode-hive/skills/writing-plans/SKILL.md',
     'packages/opencode-hive/skills/orchestrating-ad-hoc-work/SKILL.md',
     'packages/opencode-hive/skills/starting-ad-hoc-implementation/SKILL.md',
+    'packages/opencode-hive/skills/hill-climbing/SKILL.md',
     'packages/opencode-hive/skills/parallel-exploration/SKILL.md',
     'packages/opencode-hive/skills/context-engineering/references/mutation-and-recovery.md',
     'packages/opencode-hive/skills/dispatching-parallel-agents/references/launch-examples.md',
@@ -4047,6 +4058,11 @@ describe('Hive Builder (ad-hoc orchestrator) prompt', () => {
     // Architect stays planning-only and unified Hive keeps its plan-first rule; neither gains the pointer.
     expect(ARCHITECT_BEE_PROMPT).not.toContain('starting-ad-hoc-implementation');
     expect(QUEEN_BEE_PROMPT).not.toContain('starting-ad-hoc-implementation');
+  });
+
+  it('points Hive Builder at hill-climbing for a hill-climb run', () => {
+    expect(HIVE_BUILDER_PROMPT).toContain('When the operator runs `/hill-climb` or explicitly asks to run a hill climb, load `hill-climbing` before the lifecycle starts.');
+    expect(ARCHITECT_BEE_PROMPT).not.toContain('load `hill-climbing`');
   });
 
   it('contains verification before integration and forbids claiming checks passed without output', () => {
