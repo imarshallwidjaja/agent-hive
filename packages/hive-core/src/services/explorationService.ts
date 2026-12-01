@@ -10,7 +10,7 @@ import type { WorklogAuthor } from './worklogService.js';
 // Public contract
 // ============================================================================
 
-export const EXPLORATION_SCHEMA_VERSION = 1;
+export const EXPLORATION_SCHEMA_VERSION = 2;
 
 const MAX_DOC_BYTES = 48 * 1024;
 /**
@@ -35,9 +35,10 @@ export const EXPLORATION_LIMITS = Object.freeze({
   targetMaxBytes: 256,
   questionMaxBytes: 512,
   summaryMaxBytes: 512,
-  /** Applies to frontier `evidence` and `reason`, and to the closing `conclusion` and `reason`. */
+  /** Applies to frontier evidence, reasons and reopen notes, and to the closing conclusion and reason. */
   noteMaxBytes: 1024,
   refsMax: 8,
+  basisMax: 8,
   refMaxBytes: 512,
   /** Frontier items, and separately observations, accepted in one update. */
   batchMax: 32,
@@ -77,20 +78,40 @@ const FRONTIER_STATES: readonly FrontierItemState[] = ['open', 'covered', 'block
 const OBSERVATION_STATUSES: readonly ObservationStatus[] = ['confirmed', 'hypothesis', 'refuted'];
 const SETTLED_STATES: ReadonlySet<FrontierItemState> = new Set(['covered', 'blocked', 'dropped']);
 
-export interface FrontierItemInput {
+interface FrontierTarget {
   key: string;
   target: string;
-  state: FrontierItemState;
   question?: string;
-  evidence?: string;
-  reason?: string;
   refs?: string[];
+  raisedBy?: string;
 }
 
-export interface FrontierItem extends FrontierItemInput {
+export interface FrontierItemInput extends FrontierTarget {
+  state: FrontierItemState;
+  evidence?: string;
+  reason?: string;
+  basis?: string[];
+  reopen?: string;
+}
+
+type Settlement =
+  | { state: 'covered'; evidence: string; reason?: never; basis?: string[] }
+  | (({ state: 'blocked' } | { state: 'dropped' }) & { reason: string; evidence?: never; basis?: string[] });
+type FrontierState = { state: 'open'; evidence?: never; reason?: never; basis?: never } | Settlement;
+type PriorSettlement = Settlement & { since: number; until: number; reopened?: string };
+type ParsedFrontier = FrontierTarget & FrontierState;
+type NormalizedUpdate = Omit<ExplorationUpdateInput, 'frontier'> & { frontier?: (ParsedFrontier & { reopen?: string })[] };
+
+export type FrontierItem = ParsedFrontier & {
+  /**
+   * Revision when this state began. For v1 items this is the latest possible revision (the last item edit). Stored
+   * only when it differs from `updatedRevision`.
+   */
+  since: number;
+  prior?: PriorSettlement;
   /** Revision that last changed this item. */
   updatedRevision: number;
-}
+};
 
 export interface ObservationInput {
   key: string;
@@ -138,6 +159,8 @@ export interface ExplorationCounts {
   confirmed: number;
   hypothesis: number;
   refuted: number;
+  stale: number;
+  settledWithoutBasis: number;
 }
 
 /** Metadata every view returns. `scopeMapped`, `counts` and `stagnantRevisions` are computed at read time. */
@@ -179,7 +202,7 @@ export interface ExplorationBriefView extends ExplorationHeader {
 
 export interface ExplorationFullView extends ExplorationHeader {
   view: 'full';
-  frontier: FrontierItem[];
+  frontier: (FrontierItem & { stale: boolean })[];
   observations: Observation[];
   untrustedNotice: string;
 }
@@ -407,13 +430,17 @@ function key(value: unknown, field: string, v: Validator): string {
   return normalized;
 }
 
-function refs(value: unknown, field: string, v: Validator): string[] | undefined {
+function stringList(value: unknown, field: string, v: Validator, maxItems: number, parse: (entry: unknown, at: string) => string): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw v.invalid(`${field} must be an array of strings.`, { field });
-  if (value.length > LIMITS.refsMax) {
-    throw v.tooLarge(`${field} has ${value.length} entries; the limit is ${LIMITS.refsMax}.`, { field, maxItems: LIMITS.refsMax });
+  if (value.length > maxItems) {
+    throw v.tooLarge(`${field} has ${value.length} entries; the limit is ${maxItems}.`, { field, maxItems });
   }
-  return value.map((entry, index) => text(entry, `${field}[${index}]`, LIMITS.refMaxBytes, v));
+  return value.map((entry, index) => parse(entry, `${field}[${index}]`));
+}
+
+function refs(value: unknown, field: string, v: Validator): string[] | undefined {
+  return stringList(value, field, v, LIMITS.refsMax, (entry, at) => text(entry, at, LIMITS.refMaxBytes, v));
 }
 
 /** Whether `value` is a valid exploration ID, which is also the stored file's name without `.json`. */
@@ -448,29 +475,38 @@ function parseAuthor(value: unknown, field: string, v: Validator): WorklogAuthor
  * A frontier item with its state invariant in both directions: evidence exactly when `covered`, a reason exactly
  * when `blocked` or `dropped`.
  */
-function frontierItem(value: unknown, field: string, v: Validator): FrontierItemInput {
-  if (!isPlainRecord(value)) throw v.invalid(`${field} must be an object.`, { field });
-  const item: FrontierItemInput = {
+function frontierItem(value: Record<string, unknown>, field: string, v: Validator): ParsedFrontier {
+  const item: FrontierTarget = {
     key: key(value.key, `${field}.key`, v),
     target: text(value.target, `${field}.target`, LIMITS.targetMaxBytes, v),
-    state: oneOf(value.state, FRONTIER_STATES, `${field}.state`, v),
   };
   const question = optionalText(value.question, `${field}.question`, LIMITS.questionMaxBytes, v);
-  const evidence = optionalText(value.evidence, `${field}.evidence`, LIMITS.noteMaxBytes, v, true);
-  const reason = optionalText(value.reason, `${field}.reason`, LIMITS.noteMaxBytes, v, true);
   const itemRefs = refs(value.refs, `${field}.refs`, v);
   if (question !== undefined) item.question = question;
-  if (evidence !== undefined) item.evidence = evidence;
-  if (reason !== undefined) item.reason = reason;
   if (itemRefs !== undefined) item.refs = itemRefs;
-  const details = { field, key: item.key, state: item.state };
-  const covered = item.state === 'covered';
-  const needsReason = item.state === 'blocked' || item.state === 'dropped';
-  if (covered && evidence === undefined) throw v.invalid(`${field}: a covered item needs evidence.`, details);
-  if (!covered && evidence !== undefined) throw v.invalid(`${field}: only a covered item carries evidence, not a ${item.state} one.`, details);
-  if (needsReason && reason === undefined) throw v.invalid(`${field}: a ${item.state} item needs a reason.`, details);
-  if (!needsReason && reason !== undefined) throw v.invalid(`${field}: only a blocked or dropped item carries a reason, not a ${item.state} one.`, details);
-  return item;
+  if (value.raisedBy !== undefined) item.raisedBy = key(value.raisedBy, `${field}.raisedBy`, v);
+  return { ...item, ...parseFrontierState(value, field, item.key, v) };
+}
+
+function parseFrontierState(value: Record<string, unknown>, field: string, itemKey: string, v: Validator): FrontierState {
+  const state = oneOf(value.state, FRONTIER_STATES, `${field}.state`, v);
+  const details = { field, key: itemKey, state };
+  const evidence = optionalText(value.evidence, `${field}.evidence`, LIMITS.noteMaxBytes, v, true);
+  const reason = optionalText(value.reason, `${field}.reason`, LIMITS.noteMaxBytes, v, true);
+  if (state !== 'covered' && evidence !== undefined) throw v.invalid(`${field}: only a covered item carries evidence, not a ${state} one.`, details);
+  if ((state === 'open' || state === 'covered') && reason !== undefined) throw v.invalid(`${field}: only a blocked or dropped item carries a reason, not a ${state} one.`, details);
+  if (state === 'open') {
+    if (value.basis !== undefined) throw v.invalid(`${field}: an open item cannot carry basis.`, details);
+    return { state };
+  }
+  const basis = stringList(value.basis, `${field}.basis`, v, LIMITS.basisMax, (entry, at) => key(entry, at, v));
+  const links = basis === undefined ? {} : { basis };
+  if (state === 'covered') {
+    if (evidence === undefined) throw v.invalid(`${field}: a covered item needs evidence.`, details);
+    return { state, evidence, ...links };
+  }
+  if (reason === undefined) throw v.invalid(`${field}: a ${state} item needs a reason.`, details);
+  return { state, reason, ...links };
 }
 
 function observation(value: unknown, field: string, v: Validator): ObservationInput {
@@ -489,8 +525,8 @@ function observation(value: unknown, field: string, v: Validator): ObservationIn
   return item;
 }
 
-/** Every `supersedes` names an observation of the same exploration, and following them never returns to a start. */
-function assertSupersedesChains(observations: readonly ObservationInput[], v: Validator): void {
+/** All links resolve in the same exploration; supersedes chains never form cycles. */
+function assertObservationLinks(observations: readonly ObservationInput[], frontier: readonly (ParsedFrontier & { prior?: PriorSettlement })[], v: Validator): void {
   const keys = new Set(observations.map((item) => item.key));
   for (const item of observations) {
     if (item.supersedes !== undefined && !keys.has(item.supersedes)) {
@@ -498,6 +534,16 @@ function assertSupersedesChains(observations: readonly ObservationInput[], v: Va
     }
   }
   assertNoSupersedesCycle(observations, v);
+  function checkLink(key: string, field: string, observation: string): void {
+    if (!keys.has(observation)) {
+      throw v.invalid(`Frontier item '${key}' names missing observation '${observation}' in ${field}.`, { key, field, observation });
+    }
+  }
+  for (const item of frontier) {
+    if (item.raisedBy !== undefined) checkLink(item.key, 'raisedBy', item.raisedBy);
+    for (const link of item.basis ?? []) checkLink(item.key, 'basis', link);
+    for (const link of item.prior?.basis ?? []) checkLink(item.key, 'prior.basis', link);
+  }
 }
 
 /**
@@ -533,10 +579,10 @@ function batch<T extends { key: string }>(value: unknown, field: string, parse: 
 }
 
 /** Validates every argument before any lock or directory exists, so a rejected call writes nothing. */
-function normalizeUpdate(value: unknown): ExplorationUpdateInput {
+function normalizeUpdate(value: unknown): NormalizedUpdate {
   const v = INPUT_VALIDATOR;
   if (!isPlainRecord(value)) throw v.invalid('Update input must be an object.');
-  const input: ExplorationUpdateInput = {
+  const input: NormalizedUpdate = {
     id: explorationId(value.id, 'id', v),
     expectedRevision: revisionNumber(value.expectedRevision, 'expectedRevision', v, 0),
   };
@@ -563,7 +609,16 @@ function normalizeUpdate(value: unknown): ExplorationUpdateInput {
   if (input.status === 'abandoned' && reason === undefined) throw v.invalid("status 'abandoned' needs a reason.", { field: 'reason' });
   if (conclusion !== undefined && input.status !== 'concluded') throw v.invalid("conclusion is accepted only with status 'concluded'.", { field: 'conclusion' });
   if (reason !== undefined && input.status !== 'abandoned') throw v.invalid("reason is accepted only with status 'abandoned'.", { field: 'reason' });
-  const frontier = batch(value.frontier, 'frontier', (entry, at) => frontierItem(entry, at, v));
+  const frontier = batch(value.frontier, 'frontier', (entry, at) => {
+    if (!isPlainRecord(entry)) throw v.invalid(`${at} must be an object.`, { field: at });
+    const item = frontierItem(entry, at, v);
+    const reopen = optionalText(entry.reopen, `${at}.reopen`, LIMITS.noteMaxBytes, v, true);
+    if (reopen === undefined) return item;
+    const details = { field: `${at}.reopen`, key: item.key };
+    if (input.expectedRevision === 0) throw v.invalid(`${at}.reopen: a new exploration has no settled item to reopen.`, details);
+    if (item.state !== 'open') throw v.invalid(`${at}.reopen is accepted only when the item's state is open.`, details);
+    return { ...item, reopen };
+  });
   const observations = batch(value.observations, 'observations', (entry, at) => observation(entry, at, v));
   if (frontier !== undefined) input.frontier = frontier;
   if (observations !== undefined) input.observations = observations;
@@ -571,7 +626,7 @@ function normalizeUpdate(value: unknown): ExplorationUpdateInput {
   if (input.expectedRevision === 0) {
     if (input.goal === undefined) throw v.invalid('Creating an exploration (expectedRevision 0) needs a goal.', { field: 'goal' });
     // A new exploration holds only this batch, so its whole supersedes graph is known before any lock.
-    if (observations !== undefined) assertSupersedesChains(observations, v);
+    assertObservationLinks(observations ?? [], frontier ?? [], v);
   } else {
     if (!changesContent(input) && input.subject === undefined && input.priorExplorationId === undefined) throw noChange();
     // Links into stored observations are checked against the merged graph under the lock.
@@ -613,22 +668,35 @@ function parseStoredKeyedItems<T extends { key: string }>(
   raw: unknown[],
   field: string,
   revision: number,
-  parse: (entry: unknown, at: string, v: Validator) => T,
+  parse: (entry: Record<string, unknown>, at: string, updatedRevision: number) => T,
 ): Array<T & { updatedRevision: number }> {
   const keys = new Set<string>();
   return raw.map((entry, index) => {
     const at = `${field}[${index}]`;
-    const item = parse(entry, at, STORED_VALIDATOR);
+    if (!isPlainRecord(entry)) throw STORED_VALIDATOR.invalid(`${at} must be an object.`);
+    const updatedRevision = storedRevisionTag(entry.updatedRevision, `${at}.updatedRevision`, revision);
+    const item = parse(entry, at, updatedRevision);
     if (keys.has(item.key)) throw STORED_VALIDATOR.invalid(`${at} repeats key '${item.key}'.`);
     keys.add(item.key);
-    return { ...item, updatedRevision: storedRevisionTag((entry as Record<string, unknown>).updatedRevision, `${at}.updatedRevision`, revision) };
+    return { ...item, updatedRevision };
   });
+}
+
+function parsePrior(value: unknown, field: string, itemKey: string, currentSince: number): PriorSettlement {
+  const v = STORED_VALIDATOR;
+  if (!isPlainRecord(value)) throw v.invalid(`${field} must be an object.`);
+  const state = parseFrontierState(value, field, itemKey, v);
+  if (state.state === 'open') throw v.invalid(`${field} must be a settlement.`);
+  const until = storedRevisionTag(value.until, `${field}.until`, currentSince);
+  const since = storedRevisionTag(value.since, `${field}.since`, until - 1);
+  const reopened = optionalText(value.reopened, `${field}.reopened`, LIMITS.noteMaxBytes, v, true);
+  return { ...state, since, until, ...(reopened !== undefined ? { reopened } : {}) };
 }
 
 function parseDocument(raw: unknown, expectedId: string, placement: Placement): ExplorationDocument {
   const v = STORED_VALIDATOR;
   if (!isPlainRecord(raw)) throw v.invalid('the document is not an object.');
-  if (raw.schemaVersion !== EXPLORATION_SCHEMA_VERSION) {
+  if (raw.schemaVersion !== 1 && raw.schemaVersion !== EXPLORATION_SCHEMA_VERSION) {
     throw new ExplorationError('unsupported_schema', `Unsupported exploration schemaVersion: ${JSON.stringify(raw.schemaVersion)}.`, { schemaVersion: raw.schemaVersion });
   }
   const id = explorationId(raw.id, 'id', v);
@@ -674,9 +742,21 @@ function parseDocument(raw: unknown, expectedId: string, placement: Placement): 
   if (!Array.isArray(raw.frontier) || !Array.isArray(raw.observations) || !Array.isArray(raw.receipts)) {
     throw v.invalid('frontier, observations and receipts must be arrays.');
   }
-  doc.frontier = parseStoredKeyedItems(raw.frontier, 'frontier', revision, frontierItem);
-  doc.observations = parseStoredKeyedItems(raw.observations, 'observations', revision, observation);
-  assertSupersedesChains(doc.observations, v);
+  doc.frontier = parseStoredKeyedItems(raw.frontier, 'frontier', revision, (entry, at, updatedRevision) => {
+    if (raw.schemaVersion === 1) {
+      // Unrecognized v1 fields were ignored; only v2 writers could assert observation links or state history.
+      const { basis, raisedBy, ...legacy } = entry;
+      return { ...frontierItem(legacy, at, v), since: updatedRevision };
+    }
+    const item = frontierItem(entry, at, v);
+    // An absent `since` means the state began with the item's last edit; see `storedOf`.
+    const since = entry.since === undefined ? updatedRevision : storedRevisionTag(entry.since, `${at}.since`, updatedRevision);
+    const prior = entry.prior === undefined ? undefined : parsePrior(entry.prior, `${at}.prior`, item.key, since);
+    if (prior && item.state === 'open' && (!prior.reopened || prior.until !== since)) throw v.invalid(`${at}: reopening needs a dated prior settlement and a note.`);
+    return { ...item, since, ...(prior ? { prior } : {}) };
+  });
+  doc.observations = parseStoredKeyedItems(raw.observations, 'observations', revision, (entry, at) => observation(entry, at, v));
+  assertObservationLinks(doc.observations, doc.frontier, v);
   if (raw.receipts.length > LIMITS.receiptsMax) throw v.invalid('too many receipts.');
   doc.receipts = raw.receipts.map((entry, index) => {
     const at = `receipts[${index}]`;
@@ -834,17 +914,32 @@ function discoverPlacement(directory: string): string[] {
 // Projections
 // ============================================================================
 
-function countsOf(doc: ExplorationDocument): ExplorationCounts {
+function deriveItems(doc: ExplorationDocument) {
+  const observations = new Map(doc.observations.map((item) => [item.key, { item, superseded: false }]));
+  for (const { item } of observations.values()) {
+    if (item.supersedes !== undefined) observations.get(item.supersedes)!.superseded = true;
+  }
   const counts: ExplorationCounts = {
     frontierTotal: doc.frontier.length, open: 0, covered: 0, blocked: 0, dropped: 0,
+    stale: 0, settledWithoutBasis: 0,
     observationsTotal: doc.observations.length, confirmed: 0, hypothesis: 0, refuted: 0,
   };
-  for (const item of doc.frontier) counts[item.state] += 1;
+  const frontier = doc.frontier.map((item) => {
+    counts[item.state]++;
+    if (item.state !== 'open' && !item.basis?.length) counts.settledWithoutBasis++;
+    // Any change to the item, such as re-basing it, moves its updatedRevision past every earlier basis edit.
+    const stale = item.basis?.some((key) => {
+      const { item: observation, superseded } = observations.get(key)!;
+      return superseded || observation.status === 'refuted' || observation.updatedRevision > item.updatedRevision;
+    }) ?? false;
+    if (stale) counts.stale++;
+    return { ...item, stale };
+  });
   for (const item of doc.observations) counts[item.status] += 1;
-  return counts;
+  return { counts, frontier };
 }
 
-function headerOf(doc: ExplorationDocument): ExplorationHeader {
+function headerOf(doc: ExplorationDocument, counts = deriveItems(doc).counts): ExplorationHeader {
   return {
     id: doc.id,
     goal: doc.goal,
@@ -862,7 +957,7 @@ function headerOf(doc: ExplorationDocument): ExplorationHeader {
     createdBy: doc.createdBy,
     updatedBy: doc.updatedBy,
     scopeMapped: doc.frontier.length > 0,
-    counts: countsOf(doc),
+    counts,
   };
 }
 
@@ -925,13 +1020,52 @@ function briefOf(doc: ExplorationDocument): ExplorationBriefView {
 }
 
 function fullOf(doc: ExplorationDocument): ExplorationFullView {
+  const { counts, frontier } = deriveItems(doc);
   return {
     view: 'full',
-    ...headerOf(doc),
-    frontier: doc.frontier,
+    ...headerOf(doc, counts),
+    frontier,
     observations: doc.observations,
     untrustedNotice: EXPLORATION_UNTRUSTED_NOTICE,
   };
+}
+
+/** A graph node ID, `frontier:<key>` or `observation:<key>`, since a frontier item and an observation may share a key. */
+export type ExplorationNodeId = `frontier:${string}` | `observation:${string}`;
+
+export interface ExplorationGraph {
+  /** `root` is the observation key at the top of the node's supersedes chain. */
+  nodes: ({ id: ExplorationNodeId; kind: 'frontier'; key: string } | { id: ExplorationNodeId; kind: 'observation'; key: string; root: string; depth: number })[];
+  /** Every destination is an observation node. Only supersedes edges originate at an observation. */
+  edges: { kind: 'supersedes' | 'basis' | 'raisedBy'; from: ExplorationNodeId; to: ExplorationNodeId }[];
+}
+
+/** Current relationships and supersedes forest positions from a validated full view. */
+export function explorationGraph(view: ExplorationFullView): ExplorationGraph {
+  const graph: ExplorationGraph = { nodes: [], edges: [] };
+  const observationId = (key: string): ExplorationNodeId => `observation:${key}`;
+  for (const item of view.frontier) {
+    const id: ExplorationNodeId = `frontier:${item.key}`;
+    graph.nodes.push({ id, kind: 'frontier', key: item.key });
+    for (const key of item.basis ?? []) graph.edges.push({ kind: 'basis', from: id, to: observationId(key) });
+    if (item.raisedBy !== undefined) graph.edges.push({ kind: 'raisedBy', from: id, to: observationId(item.raisedBy) });
+  }
+  const byKey = new Map(view.observations.map((item) => [item.key, item]));
+  const positions = new Map<string, { root: string; depth: number }>();
+  function place(key: string): { root: string; depth: number } {
+    const known = positions.get(key);
+    if (known) return known;
+    const parent = byKey.get(key)!.supersedes;
+    const above = parent === undefined ? undefined : place(parent);
+    const position = above ? { root: above.root, depth: above.depth + 1 } : { root: key, depth: 0 };
+    positions.set(key, position);
+    return position;
+  }
+  for (const item of view.observations) {
+    graph.nodes.push({ id: observationId(item.key), kind: 'observation', key: item.key, ...place(item.key) });
+    if (item.supersedes !== undefined) graph.edges.push({ kind: 'supersedes', from: observationId(item.key), to: observationId(item.supersedes) });
+  }
+  return graph;
 }
 
 function updateReceiptOf(doc: ExplorationDocument, committedRevision: number, replayed: boolean): ExplorationUpdateResult {
@@ -964,29 +1098,60 @@ function truncateUtf8(value: string, maxBytes: number): string {
   return `${bytes.subarray(0, end).toString('utf8')}...`;
 }
 
+function stampFrontier(input: ParsedFrontier & { reopen?: string }, previous: FrontierItem | undefined, revision: number): FrontierItem {
+  const { reopen, ...item } = input;
+  const details = { key: item.key };
+  if (previous?.raisedBy !== undefined) {
+    if (item.raisedBy !== undefined && previous.raisedBy !== item.raisedBy) {
+      throw INPUT_VALIDATOR.invalid('raisedBy cannot change after it is set.', details);
+    }
+    item.raisedBy = previous.raisedBy;
+  }
+  const reopens = previous !== undefined && previous.state !== 'open' && item.state === 'open';
+  if (reopens && reopen === undefined) throw INPUT_VALIDATOR.invalid('Reopening a settled item requires a reopen note.', details);
+  if (!reopens && reopen !== undefined) throw INPUT_VALIDATOR.invalid('reopen is accepted only when a settled item returns to open.', details);
+  let prior = previous?.prior;
+  if (previous && previous.state !== 'open' && previous.state !== item.state) {
+    const settlement: Settlement = previous.state === 'covered'
+      ? { state: previous.state, evidence: previous.evidence }
+      : { state: previous.state, reason: previous.reason };
+    prior = {
+      ...settlement,
+      ...(previous.basis ? { basis: previous.basis } : {}),
+      since: previous.since,
+      until: revision,
+      ...(item.state === 'open' ? { reopened: reopen } : {}),
+    };
+  }
+  return { ...item, since: previous?.state === item.state ? previous.since : revision, updatedRevision: revision, ...(prior ? { prior } : {}) };
+}
+
 /**
- * Upserts keyed items. An input deep-equal to its stored item (ignoring the revision tag) is left untouched with its
- * old tag; any other input replaces or appends with the new revision. `isProgress` decides, per changed item,
- * whether the change counts as progress.
+ * The document as written. A frontier item's `since` is omitted when it equals `updatedRevision`, which the parser
+ * restores, so a migrated v1 item costs no more bytes than before and the close reserve stays intact.
  */
-function upsertKeyedItems<T extends { key: string }>(
-  stored: ReadonlyArray<T & { updatedRevision: number }>,
-  inputs: readonly T[] | undefined,
-  revision: number,
-  isProgress: (prior: T | undefined, input: T) => boolean,
-): { items: Array<T & { updatedRevision: number }>; progressed: boolean } {
+function storedOf(doc: ExplorationDocument): unknown {
+  return {
+    ...doc,
+    frontier: doc.frontier.map(({ since, ...item }) => (since === item.updatedRevision ? item : { ...item, since })),
+  };
+}
+
+function upsertKeyedItems<I extends { key: string }, T extends { key: string; updatedRevision: number }>(
+  stored: readonly T[],
+  inputs: readonly I[] | undefined,
+  stamp: (input: I, previous: T | undefined) => T,
+  isProgress: (previous: T | undefined, item: T) => boolean,
+): { items: T[]; progressed: boolean } {
   const items = [...stored];
   let progressed = false;
   for (const input of inputs ?? []) {
     const index = items.findIndex((item) => item.key === input.key);
-    let prior: T | undefined;
-    if (index >= 0) {
-      const { updatedRevision: _updatedRevision, ...rest } = items[index]!;
-      prior = rest as unknown as T;
-      if (isDeepStrictEqual(prior, input)) continue;
-    }
-    if (isProgress(prior, input)) progressed = true;
-    const item = { ...input, updatedRevision: revision };
+    const previous = items[index];
+    const item = stamp(input, previous);
+    // The stamp keeps `since` and `prior` when nothing else changed, so only the revision tag can differ.
+    if (previous && isDeepStrictEqual(item, { ...previous, updatedRevision: item.updatedRevision })) continue;
+    if (isProgress(previous, item)) progressed = true;
     if (index >= 0) items[index] = item;
     else items.push(item);
   }
@@ -1164,9 +1329,9 @@ export class ExplorationService {
       }
 
       const next = this.apply(current, request, stamp, hash);
-      const serialized = JSON.stringify(next, null, 2);
-      const bytes = utf8Bytes(serialized);
       const maxBytes = next.status === 'active' ? LIMITS.activeMaxDocBytes : LIMITS.maxDocBytes;
+      const serialized = JSON.stringify(storedOf(next), null, 2);
+      const bytes = utf8Bytes(serialized);
       if (bytes > maxBytes) {
         throw new ExplorationError('exploration_full', `The update would grow exploration '${id}' to ${bytes} bytes, past the ${maxBytes}-byte limit for ${next.status === 'active' ? 'an active' : 'a closed'} exploration. Nothing was written; drop or condense entries, or conclude it and continue in a new exploration.`, {
           id, bytes, maxBytes,
@@ -1187,7 +1352,7 @@ export class ExplorationService {
   }
 
   /** The next document: upserts, progress tracking, closing fields, and the bounded receipt ring. */
-  private apply(current: ExplorationDocument | null, request: ExplorationUpdateInput, author: WorklogAuthor, hash: string): ExplorationDocument {
+  private apply(current: ExplorationDocument | null, request: NormalizedUpdate, author: WorklogAuthor, hash: string): ExplorationDocument {
     const timestamp = this.now().toISOString();
     const revision = (current?.revision ?? 0) + 1;
     if (current) {
@@ -1202,11 +1367,11 @@ export class ExplorationService {
     }
 
     // Settling a frontier item is progress; widening the frontier or rewording an item is not.
-    const frontier = upsertKeyedItems(current?.frontier ?? [], request.frontier, revision,
+    const frontier = upsertKeyedItems(current?.frontier ?? [], request.frontier, (input, previous) => stampFrontier(input, previous, revision),
       (prior, input) => SETTLED_STATES.has(input.state) && prior?.state !== input.state);
     // Every observation change, including what it supersedes, is progress.
-    const observations = upsertKeyedItems(current?.observations ?? [], request.observations, revision, () => true);
-    assertSupersedesChains(observations.items, INPUT_VALIDATOR);
+    const observations = upsertKeyedItems(current?.observations ?? [], request.observations, (input) => ({ ...input, updatedRevision: revision }), () => true);
+    assertObservationLinks(observations.items, frontier.items, INPUT_VALIDATOR);
 
     const receipts = current?.receipts ?? [];
     const subject = current ? current.subject : request.subject;

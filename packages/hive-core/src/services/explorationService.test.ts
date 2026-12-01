@@ -7,6 +7,7 @@ import {
   EXPLORATION_UNTRUSTED_NOTICE,
   ExplorationError,
   ExplorationService,
+  explorationGraph,
 } from './explorationService.js';
 import type {
   ExplorationBriefView,
@@ -101,7 +102,7 @@ describe('ExplorationService', () => {
       // An update returns a compact receipt; the goal, gaps, observations and authors stay in the read views.
       expect(created).toEqual({
         id: 'flaky-login-test', status: 'active', scopeMapped: true, lastProgressRevision: 0, stagnantRevisions: 1,
-        counts: { frontierTotal: 3, open: 3, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0 },
+        counts: { frontierTotal: 3, open: 3, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0 },
         committedRevision: 1, currentRevision: 1, replayed: false,
       });
       expect(brief('flaky-login-test')).toMatchObject({
@@ -173,6 +174,169 @@ describe('ExplorationService', () => {
   });
 
   describe('state machine and invariants', () => {
+    it('keeps v1 files intact on read and migrates active items on the next write', () => {
+      create('source', { frontier: [{ key: 't', target: 'job', state: 'covered', evidence: 'ran' }] });
+      for (const placement of ['active', 'closed'] as const) {
+        const id = `legacy-${placement}`;
+        writeStored(placement, id, path.join(ACTIVE, 'source.json'), (doc) => {
+          doc.schemaVersion = 1;
+          doc.revision = 5;
+          doc.frontier[0].updatedRevision = 3;
+          delete doc.frontier[0].since;
+          if (placement === 'closed') Object.assign(doc, { status: 'concluded', conclusion: 'done', closedAt: doc.updatedAt });
+        });
+        const file = path.join(EXPLORATIONS, placement, `${id}.json`);
+        const before = fs.readFileSync(file);
+        expect(full(id).frontier[0]).toMatchObject({ since: 3, updatedRevision: 3, evidence: 'ran' });
+        if (placement === 'closed') expectError(() => service.update({ id, expectedRevision: 5, goal: 'new' }, PRIMARY), 'already_closed');
+        expect(fs.readFileSync(file)).toEqual(before);
+      }
+      service.update({ id: 'legacy-active', expectedRevision: 5, goal: 'new' }, PRIMARY);
+      const stored = JSON.parse(fs.readFileSync(path.join(ACTIVE, 'legacy-active.json'), 'utf8'));
+      // A since equal to updatedRevision is not stored, so a migrated item gains no field.
+      expect(stored).toMatchObject({ schemaVersion: 2, revision: 6, frontier: [{ updatedRevision: 3 }] });
+      expect(stored.frontier[0]).not.toHaveProperty('since');
+      expect(full('legacy-active').frontier[0]).toMatchObject({ since: 3, updatedRevision: 3 });
+    });
+
+    /** Rewrites `<id>` in active/ as a pretty-printed v1 file of minimal open items within one byte of the active cap. */
+    function fillLegacyToActiveCap(id: string): Record<string, any> {
+      create(id);
+      const file = path.join(ACTIVE, `${id}.json`);
+      const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+      doc.schemaVersion = 1;
+      const size = () => Buffer.byteLength(JSON.stringify(doc, null, 2));
+      for (let i = 0; size() <= EXPLORATION_LIMITS.activeMaxDocBytes; i++) doc.frontier.push({ key: String(i), target: 't', state: 'open', updatedRevision: 1 });
+      doc.frontier.pop();
+      const last = doc.frontier.at(-1);
+      while (size() < EXPLORATION_LIMITS.activeMaxDocBytes) last.target += 't';
+      if (size() > EXPLORATION_LIMITS.activeMaxDocBytes) last.target = last.target.slice(0, -1);
+      expect(size()).toBeGreaterThan(EXPLORATION_LIMITS.activeMaxDocBytes - 4);
+      fs.writeFileSync(file, JSON.stringify(doc, null, 2));
+      return doc;
+    }
+
+    it('accepts a same-size edit to a v1 exploration filled to the active cap, pretty-printed and without new fields', () => {
+      const doc = fillLegacyToActiveCap('legacy-edit');
+      service.update({ id: 'legacy-edit', expectedRevision: 1, goal: doc.goal.toUpperCase() }, PRIMARY);
+      const content = fs.readFileSync(path.join(ACTIVE, 'legacy-edit.json'), 'utf8');
+      expect(content).toBe(JSON.stringify(JSON.parse(content), null, 2));
+      expect(Buffer.byteLength(content)).toBeLessThanOrEqual(EXPLORATION_LIMITS.activeMaxDocBytes);
+      expect(JSON.parse(content)).toMatchObject({ schemaVersion: 2, revision: 2 });
+      expect(full('legacy-edit').frontier).toHaveLength(doc.frontier.length);
+    });
+
+    it('checks frontier observation links against both collections after the batch is merged', () => {
+      const target = { key: 'k', target: 'job', state: 'covered' as const, evidence: 'ran' };
+      create('links', { frontier: [target] });
+      const update = (item: Partial<NonNullable<ExplorationUpdateInput['frontier']>[number]>) =>
+        service.update({ id: 'links', expectedRevision: 1, frontier: [{ ...target, ...item }] }, PRIMARY);
+      expectError(() => update({ basis: ['k'] }), 'invalid_argument');
+      expectError(() => update({ raisedBy: 'k' }), 'invalid_argument');
+      expectError(() => update({ basis: Array(9).fill('k') }), 'input_too_large');
+      expectError(() => create('open-basis', { frontier: [{ key: 'k', target: 'job', state: 'open', basis: [] }] }), 'invalid_argument');
+      service.update({
+        id: 'links', expectedRevision: 1, frontier: [{ ...target, basis: ['k'], raisedBy: 'k' }],
+        observations: [{ key: 'k', summary: 'ran', status: 'confirmed' }, { key: 'other', summary: 'also ran', status: 'confirmed' }],
+      }, PRIMARY);
+      expect(full('links').frontier[0]).toMatchObject({ basis: ['k'], raisedBy: 'k', since: 1 });
+      expectError(() => service.update({ id: 'links', expectedRevision: 2, frontier: [{ ...target, raisedBy: 'other' }] }, PRIMARY), 'invalid_argument');
+    });
+
+    it('closes a v1 frontier filled to the active cap within its close reserve', () => {
+      const doc = fillLegacyToActiveCap('legacy');
+      service.update({ id: 'legacy', expectedRevision: 1, status: 'concluded', conclusion: 'done' }, PRIMARY);
+      expect(full('legacy').frontier).toHaveLength(doc.frontier.length);
+      const content = fs.readFileSync(path.join(CLOSED, 'legacy.json'), 'utf8');
+      expect(content).toBe(JSON.stringify(JSON.parse(content), null, 2));
+      expect(Buffer.byteLength(content)).toBeLessThanOrEqual(EXPLORATION_LIMITS.maxDocBytes);
+    });
+
+    it('keeps one outgoing settlement, requires a reopen note, and stamps state changes separately from edits', () => {
+      const base = { key: 't', target: 'job' };
+      const covered = { ...base, state: 'covered' as const, evidence: 'ran', basis: ['result'] };
+      const open = { ...base, state: 'open' as const };
+      create('history', { frontier: [{ ...covered, raisedBy: 'result' }], observations: [{ key: 'result', summary: 'ok', status: 'confirmed' }] });
+      const update = (revision: number, item: NonNullable<ExplorationUpdateInput['frontier']>[number]) =>
+        service.update({ id: 'history', expectedRevision: revision, frontier: [item] }, PRIMARY);
+      expectError(() => update(1, open), 'invalid_argument');
+      expectError(() => update(1, { ...open, reopen: '  ' }), 'invalid_argument');
+      // reopen belongs only to a settled-to-open transition.
+      expectError(() => create('reopen-new', { frontier: [{ ...open, reopen: 'why' }] }), 'invalid_argument');
+      expectError(() => update(1, { ...covered, evidence: 'ran twice', reopen: 'why' }), 'invalid_argument');
+      expectError(() => update(1, { ...base, state: 'dropped', reason: 'moot', reopen: 'why' }), 'invalid_argument');
+      expect(brief('history').revision).toBe(1);
+      update(1, { ...covered, evidence: 'ran twice' });
+      expect(full('history').frontier[0]).toMatchObject({ since: 1, updatedRevision: 2, raisedBy: 'result' });
+      expect(update(2, { ...open, reopen: 'check again' }).lastProgressRevision).toBe(1);
+      const prior = { state: 'covered', evidence: 'ran twice', basis: ['result'], since: 1, until: 3, reopened: 'check again' };
+      expect(full('history').frontier[0]).toMatchObject({ state: 'open', prior, since: 3, updatedRevision: 3 });
+      expectError(() => update(3, { ...open, reopen: 'again' }), 'invalid_argument');
+      update(3, open);
+      expect(full('history').frontier[0]).toMatchObject({ prior, since: 3, updatedRevision: 3 });
+      expectError(() => update(4, { ...base, state: 'blocked', reason: 'waiting', reopen: 'why' }), 'invalid_argument');
+      update(4, { ...base, state: 'blocked', reason: 'waiting' });
+      expect(full('history').frontier[0]).toMatchObject({ since: 5, prior });
+      update(5, covered);
+      expect(full('history').frontier[0]!.prior).toEqual({ state: 'blocked', reason: 'waiting', since: 5, until: 6 });
+    });
+
+    it('derives stale settlements from superseded, refuted and later-edited basis observations', () => {
+      const keys = ['old', 'refuted', 'edited', 'fresh'];
+      create('stale', {
+        frontier: [...keys.map((key) => ({ key, target: key, state: 'covered' as const, evidence: 'ran', basis: [key] })),
+          { key: 'waiting', target: 'job', state: 'blocked', reason: 'wait', basis: [] },
+          { key: 'unused', target: 'job', state: 'dropped', reason: 'skip' }, { key: 'todo', target: 'job', state: 'open' }],
+        observations: keys.map((key) => ({ key, summary: key, status: key === 'refuted' ? 'refuted' : 'confirmed' })),
+      });
+      service.update({ id: 'stale', expectedRevision: 1, observations: [
+        { key: 'new', summary: 'new result', status: 'hypothesis', supersedes: 'old' },
+        { key: 'edited', summary: 'changed', status: 'confirmed' },
+      ] }, PRIMARY);
+      const view = full('stale');
+      expect(view.frontier.filter((item) => item.stale).map((item) => item.key)).toEqual(['old', 'refuted', 'edited']);
+      expect(view.observations[0]).not.toHaveProperty('supersededBy');
+      expect(brief('stale').counts).toMatchObject({ stale: 3, settledWithoutBasis: 2 });
+      expect(brief('stale').gaps.items.map((item) => item.key)).toEqual(['todo', 'waiting']);
+    });
+
+    it('clears a stale settlement when the item is re-based onto the superseding observation', () => {
+      const settled = { key: 't', target: 'job', state: 'covered' as const, evidence: 'ran' };
+      create('rebase', { frontier: [{ ...settled, basis: ['first'] }], observations: [{ key: 'first', summary: 'ran', status: 'confirmed' }] });
+      expect(full('rebase').frontier[0]!.stale).toBe(false);
+      service.update({ id: 'rebase', expectedRevision: 1, observations: [{ key: 'second', summary: 'ran again', status: 'confirmed', supersedes: 'first' }] }, PRIMARY);
+      expect(full('rebase').frontier[0]).toMatchObject({ stale: true, since: 1, updatedRevision: 1 });
+      service.update({ id: 'rebase', expectedRevision: 2, frontier: [{ ...settled, basis: ['second'] }] }, PRIMARY);
+      // A same-state edit keeps since but moves updatedRevision past the successor.
+      expect(full('rebase').frontier[0]).toMatchObject({ stale: false, since: 1, updatedRevision: 3 });
+      expect(full('rebase').counts.stale).toBe(0);
+    });
+    it('projects typed edges between qualified node IDs and places observations by root and depth independent of stored order', () => {
+      create('graph', {
+        frontier: [{ key: 'r', target: 'job', state: 'covered', evidence: 'ran', basis: ['leaf'], raisedBy: 'r' }],
+        observations: [
+          { key: 'leaf', summary: 'leaf', status: 'confirmed', supersedes: 'child' },
+          { key: 'r', summary: 'root', status: 'hypothesis' },
+          { key: 'child', summary: 'child', status: 'confirmed', supersedes: 'r' },
+          { key: 'other', summary: 'other', status: 'refuted' },
+        ],
+      });
+      // Frontier item 'r' and observation 'r' share a key, so only the qualified IDs tell them apart.
+      expect(explorationGraph(full('graph'))).toEqual({
+        nodes: [
+          { id: 'frontier:r', kind: 'frontier', key: 'r' },
+          { id: 'observation:leaf', kind: 'observation', key: 'leaf', root: 'r', depth: 2 },
+          { id: 'observation:r', kind: 'observation', key: 'r', root: 'r', depth: 0 },
+          { id: 'observation:child', kind: 'observation', key: 'child', root: 'r', depth: 1 },
+          { id: 'observation:other', kind: 'observation', key: 'other', root: 'other', depth: 0 },
+        ],
+        edges: [
+          { kind: 'basis', from: 'frontier:r', to: 'observation:leaf' }, { kind: 'raisedBy', from: 'frontier:r', to: 'observation:r' },
+          { kind: 'supersedes', from: 'observation:leaf', to: 'observation:child' }, { kind: 'supersedes', from: 'observation:child', to: 'observation:r' },
+        ],
+      });
+    });
+
     it('enforces frontier and closing invariants before writing anything', () => {
       const cases: Array<[Partial<ExplorationUpdateInput>, ExplorationErrorReason]> = [
         [{ goal: undefined }, 'invalid_argument'],
@@ -195,6 +359,9 @@ describe('ExplorationService', () => {
         [{ frontier: [{ key: ' a', target: 't', state: 'open' }] }, 'invalid_argument'],
         [{ frontier: Array.from({ length: EXPLORATION_LIMITS.batchMax + 1 }, (_, i) => ({ key: `k${i}`, target: 't', state: 'open' as const })) }, 'input_too_large'],
         [{ frontier: [{ key: 'a', target: 't', state: 'open', refs: Array.from({ length: 9 }, () => 'r') }] }, 'input_too_large'],
+        // A new exploration has nothing settled to reopen, and a reopen note goes only with state open.
+        [{ frontier: [{ key: 'a', target: 't', state: 'open', reopen: 'why' }] }, 'invalid_argument'],
+        [{ frontier: [{ key: 'a', target: 't', state: 'covered', evidence: 'seen', reopen: 'why' }] }, 'invalid_argument'],
         [{ observations: [{ key: 'o', summary: 's', status: 'maybe' as never }] }, 'invalid_argument'],
         [{ observations: [{ key: 'o', summary: 's', status: 'confirmed', supersedes: 'o' }] }, 'invalid_argument'],
         [{ observations: [{ key: 'o', summary: 's', status: 'confirmed' }, { key: 'o', summary: 't', status: 'refuted' }] }, 'invalid_argument'],
@@ -215,6 +382,8 @@ describe('ExplorationService', () => {
       }
       expectError(() => service.update({ id: 'probe', expectedRevision: 0, goal: 'g' }, { ...PRIMARY, owner: 'nobody' as never }), 'invalid_argument');
       expectError(() => service.update({ id: 'probe', expectedRevision: 1 }, PRIMARY), 'invalid_argument');
+      // Refused before the lock, so the missing exploration is never looked up.
+      expectError(() => service.update({ id: 'probe', expectedRevision: 1, frontier: [{ key: 'a', target: 't', state: 'blocked', reason: 'r', reopen: 'why' }] }, PRIMARY), 'invalid_argument');
       // Nothing was created: no explorations directory and no lock anchors.
       expect(fs.readdirSync(TEST_DIR)).toEqual([]);
     });
@@ -244,7 +413,7 @@ describe('ExplorationService', () => {
       const doc = full('upsert');
       expect(doc.frontier.map((item) => [item.key, item.updatedRevision])).toEqual([['a', 1], ['b', 1], ['c', 2]]);
       service.update({ id: 'upsert', expectedRevision: 2, frontier: [{ key: 'b', target: 'B2', state: 'covered', evidence: 'seen' }] }, PRIMARY);
-      expect(full('upsert').frontier.find((item) => item.key === 'b')).toEqual({ key: 'b', target: 'B2', state: 'covered', evidence: 'seen', updatedRevision: 3 });
+      expect(full('upsert').frontier.find((item) => item.key === 'b')).toEqual({ key: 'b', target: 'B2', state: 'covered', evidence: 'seen', updatedRevision: 3, since: 3, stale: false });
       expect(full('upsert').counts).toMatchObject({ frontierTotal: 3, open: 2, covered: 1 });
     });
 
@@ -331,6 +500,33 @@ describe('ExplorationService', () => {
         ['self-prior.json', 'exploration_corrupt'],
       ]);
     });
+
+    it('refuses stored v2 documents with broken state history or observation links', () => {
+      create('source', {
+        frontier: [
+          { key: 'reopened', target: 't', state: 'covered', evidence: 'ran', basis: ['a'] },
+          { key: 'settled', target: 't', state: 'covered', evidence: 'ran', basis: ['a'], raisedBy: 'a' },
+        ],
+        observations: [{ key: 'a', summary: 's', status: 'confirmed' }],
+      });
+      service.update({ id: 'source', expectedRevision: 1, frontier: [{ key: 'reopened', target: 't', state: 'open', reopen: 'again' }] }, PRIMARY);
+      const source = path.join(ACTIVE, 'source.json');
+      const item = (doc: Record<string, any>, key: string) => doc.frontier.find((entry: { key: string }) => entry.key === key);
+      expect(full('source').frontier[0]).toMatchObject({ prior: { since: 1, until: 2, reopened: 'again' }, since: 2 });
+      const cases: Record<string, (doc: Record<string, any>) => void> = {
+        // Within the document revision (2) but past the item's own edit (1).
+        'since-past-edit': (doc) => { item(doc, 'settled').since = 2; },
+        'prior-not-before-until': (doc) => { item(doc, 'reopened').prior.since = 2; },
+        'basis-ghost': (doc) => { item(doc, 'settled').basis = ['ghost']; },
+        'raised-by-ghost': (doc) => { item(doc, 'settled').raisedBy = 'ghost'; },
+        'reopened-without-note': (doc) => { delete item(doc, 'reopened').prior.reopened; },
+      };
+      for (const [id, edit] of Object.entries(cases)) {
+        writeStored('active', id, source, edit);
+        expectError(() => service.read({ id }), 'exploration_corrupt');
+        expectError(() => service.update({ id, expectedRevision: 2, goal: 'g' }, PRIMARY), 'exploration_corrupt');
+      }
+    });
   });
 
   describe('retries', () => {
@@ -341,7 +537,7 @@ describe('ExplorationService', () => {
       // A replay reports the revision it committed, while status, counts and stagnation describe the exploration now.
       expect(replay).toEqual({
         id: 'retry', status: 'active', scopeMapped: true, lastProgressRevision: 2, stagnantRevisions: 0,
-        counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 1, confirmed: 1, hypothesis: 0, refuted: 0 },
+        counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 1, confirmed: 1, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0 },
         committedRevision: first.committedRevision, currentRevision: 2, replayed: true,
       });
       expect(first.committedRevision).toBe(1);
@@ -354,6 +550,30 @@ describe('ExplorationService', () => {
       expect(service.update(close, PRIMARY)).toMatchObject({ replayed: false, committedRevision: 3 });
       expect(service.update(close, PRIMARY)).toMatchObject({ replayed: true, committedRevision: 3, currentRevision: 3, status: 'concluded' });
       expectError(() => service.update({ ...close, conclusion: 'other' }, PRIMARY), 'operation_conflict');
+    });
+
+    it('replays a receipt stored in a v1 file after the next write migrated it', () => {
+      const request = { id: 'legacy-retry', expectedRevision: 0, operationId: 'create', goal: 'Explore legacy-retry', frontier: [{ key: 'a', target: 'A', state: 'open' as const }] };
+      // The schema-v1 writer (b58431c) stored this hash for `request`: SHA-256 of
+      // {"expectedRevision":0,"frontier":[{"key":"a","state":"open","target":"A"}],"goal":"Explore legacy-retry","id":"legacy-retry"}.
+      // It is pinned, not recomputed, so a normalization change that rehashes v1-era requests fails here.
+      const v1RequestHash = 'b6748ec5255d145e9101ffa3d52042454c7c6205bf9b9997675aaf06bb0d85e5';
+      const author = { owner: 'opencode-v1', sessionId: 'ses_primary', agent: 'hive-master' };
+      const at = '2026-01-01T00:00:00.000Z';
+      const file = path.join(ACTIVE, 'legacy-retry.json');
+      fs.mkdirSync(ACTIVE, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({
+        schemaVersion: 1, id: 'legacy-retry', goal: 'Explore legacy-retry', status: 'active', revision: 1, lastProgressRevision: 0,
+        createdAt: at, updatedAt: at, createdBy: author, updatedBy: author,
+        frontier: [{ key: 'a', target: 'A', state: 'open', updatedRevision: 1 }],
+        observations: [],
+        receipts: [{ operationId: 'create', owner: 'opencode-v1', sessionId: 'ses_primary', requestHash: v1RequestHash, committedRevision: 1 }],
+      }, null, 2));
+      service.update({ id: 'legacy-retry', expectedRevision: 1, goal: 'migrated' }, PRIMARY);
+      const migrated = fs.readFileSync(file, 'utf8');
+      expect(JSON.parse(migrated)).toMatchObject({ schemaVersion: 2, revision: 2, receipts: [{ operationId: 'create', requestHash: v1RequestHash, committedRevision: 1 }] });
+      expect(service.update(request, PRIMARY)).toMatchObject({ replayed: true, committedRevision: 1, currentRevision: 2 });
+      expect(fs.readFileSync(file, 'utf8')).toBe(migrated);
     });
 
     it('keeps a bounded receipt ring', () => {
@@ -724,7 +944,7 @@ describe('ExplorationService', () => {
       create('good-b', { frontier: [{ key: 'k', target: 't', state: 'open' }] });
       const active = path.join(EXPLORATIONS, 'active');
       fs.writeFileSync(path.join(active, 'broken.json'), '{not json');
-      fs.writeFileSync(path.join(active, 'future.json'), JSON.stringify({ schemaVersion: 2, id: 'future' }));
+      fs.writeFileSync(path.join(active, 'future.json'), JSON.stringify({ schemaVersion: 3, id: 'future' }));
       fs.writeFileSync(path.join(active, 'renamed.json'), fs.readFileSync(path.join(active, 'good-a.json')));
       fs.writeFileSync(path.join(active, 'huge.json'), 'x'.repeat(EXPLORATION_LIMITS.maxDocBytes + 1));
       fs.writeFileSync(path.join(active, 'good-a.json.tmp.1.2'), '{');
@@ -966,8 +1186,71 @@ describe('ExplorationService', () => {
       const file = path.join(EXPLORATIONS, 'active', 'full.json');
       expect(fs.statSync(file).size).toBeLessThanOrEqual(EXPLORATION_LIMITS.activeMaxDocBytes);
       expect(brief('full').revision).toBe(revision);
-      // The full view of a document at the cap still fits a 64 KiB response.
-      expect(Buffer.byteLength(JSON.stringify(full('full')))).toBeLessThan(64 * 1024);
+    });
+
+    it('keeps the compact full view under 64 KiB for a dense exploration with links, history and stale items', () => {
+      create('dense-full');
+      let revision = 1;
+      const tryUpdate = (extra: Partial<ExplorationUpdateInput>): boolean => {
+        try {
+          service.update({ id: 'dense-full', expectedRevision: revision, ...extra }, PRIMARY);
+          revision += 1;
+          return true;
+        } catch (error) {
+          if ((error as ExplorationError).reason !== 'exploration_full') throw error;
+          return false;
+        }
+      };
+      // 128-byte keys and capped text everywhere a link, note or settlement can carry it.
+      const obsKey = (index: number) => `o${String(index).padStart(3, '0')}`.padEnd(128, 'k');
+      const item = (index: number) => ({ key: `f${String(index).padStart(3, '0')}`.padEnd(128, 'k'), target: 't'.repeat(256), question: 'q'.repeat(512), refs: Array.from({ length: 8 }, () => 'f'.repeat(512)) });
+      const basis = (index: number) => Array.from({ length: Math.min(8, index + 1) }, (_, back) => obsKey(index - back));
+      let rounds = 0;
+      for (let index = 0; ; index++) {
+        const observation = { key: obsKey(index), summary: 's'.repeat(512), status: 'confirmed' as const, refs: Array.from({ length: 8 }, () => 'r'.repeat(512)), ...(index > 0 ? { supersedes: obsKey(index - 1) } : {}) };
+        if (!tryUpdate({ observations: [observation], frontier: [{ ...item(index), state: 'covered', evidence: 'e'.repeat(1024), basis: basis(index), raisedBy: obsKey(index) }] })) break;
+        if (!tryUpdate({ frontier: [{ ...item(index), state: 'open', reopen: 'n'.repeat(1024) }] })) break;
+        if (!tryUpdate({ frontier: [{ ...item(index), state: 'blocked', reason: 'b'.repeat(1024), basis: basis(index) }] })) break;
+        rounds += 1;
+      }
+      for (let size = 256, index = 0; size >= 1;) {
+        if (!tryUpdate({ frontier: [{ key: `pad-${index++}`, target: 'p'.repeat(size), state: 'open' }] })) size = Math.floor(size / 2);
+      }
+      const stored = fs.statSync(path.join(ACTIVE, 'dense-full.json')).size;
+      expect(stored).toBeGreaterThan(EXPLORATION_LIMITS.activeMaxDocBytes - 128);
+      const view = full('dense-full');
+      expect(rounds).toBeGreaterThan(0);
+      expect(view.observations.filter((entry) => entry.supersedes !== undefined).length).toBeGreaterThan(0);
+      expect(view.frontier.filter((entry) => entry.prior !== undefined && entry.basis?.length).length).toBeGreaterThan(0);
+      expect(view.counts.stale).toBeGreaterThan(0);
+      // The bound assumes observations carry only stored fields: a derived inverse link such as supersededBy is not sized here.
+      const storedObservationFields = new Set(['key', 'summary', 'status', 'refs', 'supersedes', 'updatedRevision']);
+      expect(view.observations.flatMap((entry) => Object.keys(entry)).filter((field) => !storedObservationFields.has(field))).toEqual([]);
+      expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThan(64 * 1024);
+
+      // A close may grow the stored file into its reserve, up to the 48 KiB cap.
+      service.update({ id: 'dense-full', expectedRevision: revision, status: 'concluded', conclusion: '"'.repeat(1024) }, { ...PRIMARY, sessionId: '"'.repeat(256) });
+      expect(Buffer.byteLength(JSON.stringify(full('dense-full')))).toBeLessThan(64 * 1024);
+    });
+
+    it('reads a hand-compacted stored file of many minimal items in the full view', () => {
+      // The 64 KiB full-view bound covers files the service wrote; a valid compact file within the cap still reads.
+      const author = { owner: 'opencode-v1', sessionId: 's', agent: 'a' };
+      const at = '2026-01-01T00:00:00.000Z';
+      const doc = {
+        schemaVersion: 2, id: 'compact', goal: 'g', status: 'active', revision: 1, lastProgressRevision: 1,
+        createdAt: at, updatedAt: at, createdBy: author, updatedBy: author,
+        frontier: [] as object[], observations: [{ key: 'o', summary: 's', status: 'confirmed', updatedRevision: 1 }], receipts: [],
+      };
+      const item = (index: number) => ({ key: `k${index}`, target: 't', state: 'open', updatedRevision: 1 });
+      while (Buffer.byteLength(JSON.stringify({ ...doc, frontier: [...doc.frontier, item(doc.frontier.length)] })) <= EXPLORATION_LIMITS.maxDocBytes) {
+        doc.frontier.push(item(doc.frontier.length));
+      }
+      fs.mkdirSync(ACTIVE, { recursive: true });
+      fs.writeFileSync(path.join(ACTIVE, 'compact.json'), JSON.stringify(doc));
+      const view = full('compact');
+      expect(view.frontier).toHaveLength(doc.frontier.length);
+      expect(view.frontier[doc.frontier.length - 1]).toMatchObject({ key: `k${doc.frontier.length - 1}`, state: 'open', stale: false });
     });
 
     it('keeps room to close an exploration filled to the active limit, even with worst-case escaping', () => {

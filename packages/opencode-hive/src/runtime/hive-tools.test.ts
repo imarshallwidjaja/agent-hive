@@ -128,7 +128,7 @@ const ORDINARY_OPERATION_SIGNATURES = [
   'hive_worklog_read(ref?:{kind:"feature", featureName:string}|{kind:"session", owner:opencode-v1|opencode-v2, sessionId:string}, view?:brief|history|facts, limit?:number, cursor?:string, maxBytes?:number)',
   'hive_worklog_record(ref:{kind:"feature", featureName:string}|{kind:"session", owner:opencode-v1|opencode-v2, sessionId:string}, operationId:string, title?:string, checkpoint:{summary:string, detail?:string, references?:{kind:"path", path:string, label?:string}|{kind:"url", url:string, label?:string}[], corrects?:number[]}, briefing?:string, expectedRevision?:number)',
   'hive_explore_read(id?:string, view?:brief|full)',
-  'hive_explore_update(id:string, expectedRevision:number, operationId?:string, goal?:string, subject?:string, priorExplorationId?:string, status?:concluded|abandoned, conclusion?:string, reason?:string, frontier?:{key:string, target:string, state:open|covered|blocked|dropped, question?:string, evidence?:string, reason?:string, refs?:string[]}[], observations?:{key:string, summary:string, status:confirmed|hypothesis|refuted, refs?:string[], supersedes?:string}[])',
+  'hive_explore_update(id:string, expectedRevision:number, operationId?:string, goal?:string, subject?:string, priorExplorationId?:string, status?:concluded|abandoned, conclusion?:string, reason?:string, frontier?:{key:string, target:string, state:open|covered|blocked|dropped, question?:string, evidence?:string, reason?:string, refs?:string[], basis?:string[], raisedBy?:string, reopen?:string}[], observations?:{key:string, summary:string, status:confirmed|hypothesis|refuted, refs?:string[], supersedes?:string}[])',
   'hive_councils_list(name?:string)',
   'hive_status(feature?:string, detail?:full)',
   'hive_git_snapshot(directory?:string, repositoryIds?:string[], baseRef?:string, targetRef?:string, range?:string, paths?:string[], maxFiles?:number, maxPatchBytes?:number)',
@@ -1084,7 +1084,7 @@ describe('Exploration operations', () => {
     }, 's1', 'hive-builder');
     expect(created).toEqual({
       id: 'slow-build', status: 'active', scopeMapped: true, stagnantRevisions: 1, lastProgressRevision: 0,
-      counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0 },
+      counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0 },
       committedRevision: 1, currentRevision: 1, replayed: false,
     });
     expect(await callJson('hive_explore_read', { id: 'slow-build' })).toMatchObject({

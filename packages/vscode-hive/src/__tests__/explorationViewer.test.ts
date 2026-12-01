@@ -221,7 +221,7 @@ describe('exploration viewer', () => {
     panel.send({ type: 'refresh' });
     expect([lastModel(panel).goal, lastModel(panel).changedSince]).toEqual(['Find why login fails', 4]);
 
-    update('flaky-login', 5, { frontier: [{ key: 'cache', target: 'CDN cache', state: 'open' }] });
+    update('flaky-login', 5, { frontier: [{ key: 'cache', target: 'CDN cache', state: 'open', reopen: 'CDN headers changed' }] });
     await run('hive.refresh');
     expect([lastModel(panel).revision, changedKeys(lastModel(panel))]).toEqual([6, ['cache']]);
     // Opening it again reveals the same tab.

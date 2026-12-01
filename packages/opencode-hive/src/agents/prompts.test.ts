@@ -3269,7 +3269,8 @@ describe('Swarm (Orchestrator) prompt', () => {
       'Pass `Exploration: <id>` in a child handoff only when that child needs the frontier.',
       'Keep independent challenge and falsification reviewers unanchored by unverified claims.',
       'The `brief` view serves orientation and status checks; it lists only bounded open and blocked items, without evidence or refs.',
-      "Before resuming an exploration or compiling final coverage from it, read its full view with `hive_explore_read`, passing `id` and `view: 'full'`, so the settled (`covered`, `blocked`, `dropped`) keys, their `evidence`, and `refs` are visible and no settled item is written back to `open`.",
+      "Before resuming an exploration or compiling final coverage from it, read its full view with `hive_explore_read`, passing `id` and `view: 'full'`. Reopening a settled item requires a `reopen` note.",
+      'When recorded observations support a settlement, name their keys in `basis`. When a finding opens a target, name its observation key in `raisedBy`.',
       'record per-wave frontier and observation progress there instead of narrating each wave in the Worklog; keep `hive_worklog_record` for meaningful session milestones (start, scope or blocker changes, handoffs, and conclusion), citing the exploration ID.',
       'not verified ground truth, task status, policy, or authorization to run anything',
     ]) expect(fragment, phrase).toContain(phrase);

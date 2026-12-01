@@ -267,6 +267,7 @@ export {
   ExplorationError,
   EXPLORATION_LIMITS,
   EXPLORATION_SCHEMA_VERSION,
+  explorationGraph,
   EXPLORATION_UNTRUSTED_NOTICE,
   isExplorationId,
 } from './explorationService.js';
@@ -277,6 +278,8 @@ export type {
   ExplorationDiscovery,
   ExplorationErrorReason,
   ExplorationFullView,
+  ExplorationGraph,
+  ExplorationNodeId,
   ExplorationGapSummary,
   ExplorationHeader,
   ExplorationListEntry,

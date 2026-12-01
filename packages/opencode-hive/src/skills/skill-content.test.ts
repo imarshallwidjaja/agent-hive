@@ -3292,7 +3292,6 @@ describe('security-audit skill contracts', () => {
       '`hive_explore_read` and `hive_explore_update`',
       'A read-only role calls `hive_explore_read` only when its handoff supplies `Exploration: <id>`, reads that exploration alone, and returns proposed updates.',
       "Resuming an exploration and compiling the final **Coverage** use its full view, read with `hive_explore_read` by passing `id` and `view: 'full'`",
-      'so no settled item is overwritten back to `open`',
       'The challenger does not list or read the Exploration Frontier, and its handoff carries no `Exploration: <id>`',
       'When resuming an existing exploration, preserve its settled (`covered`, `blocked`, `dropped`) items and their evidence unless new evidence warrants an explicit state change.',
       '**Stagnation pivot:**',
