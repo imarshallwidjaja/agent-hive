@@ -268,6 +268,7 @@ export {
   EXPLORATION_LIMITS,
   EXPLORATION_SCHEMA_VERSION,
   explorationGraph,
+  explorationStaleCauses,
   EXPLORATION_UNTRUSTED_NOTICE,
   isExplorationId,
 } from './explorationService.js';
@@ -288,6 +289,7 @@ export type {
   ExplorationObservationSummary,
   ExplorationReadResult,
   ExplorationServiceOptions,
+  ExplorationStaleCause,
   ExplorationStatus,
   ExplorationUpdateInput,
   ExplorationUpdateResult,

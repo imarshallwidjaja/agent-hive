@@ -445,10 +445,9 @@ const SCRIPT = `
   }
 
   function targetButton(t) {
-    const state = TARGET_STATES[t.state] ? t.state : 'unknown';
-    const meta = [el('span', '', TARGET_STATES[t.state] || t.state), el('code', '', t.key)];
+    const meta = [el('span', '', TARGET_STATES[t.state]), el('code', '', t.key)];
     if (t.stale) meta.push(el('span', 'stale-tag', 'Stale'));
-    return nodeButton('t', t.key, 'target state-' + state + (t.changed ? ' changed' : ''), t.target, meta, t.changed ? t.updatedRevision : null);
+    return nodeButton('t', t.key, 'target state-' + t.state + (t.changed ? ' changed' : ''), t.target, meta, t.changed ? t.updatedRevision : null);
   }
 
   function observationButton(o) {

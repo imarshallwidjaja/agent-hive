@@ -8,6 +8,7 @@ import {
   ExplorationError,
   ExplorationService,
   explorationGraph,
+  explorationStaleCauses,
 } from './explorationService.js';
 import type {
   ExplorationBriefView,
@@ -315,6 +316,10 @@ describe('ExplorationService', () => {
       expect(view.observations[0]).not.toHaveProperty('supersededBy');
       expect(brief('stale').counts).toMatchObject({ stale: 3, settledWithoutBasis: 2 });
       expect(brief('stale').gaps.items.map((item) => item.key)).toEqual(['todo', 'waiting']);
+      expect(explorationStaleCauses({ status: 'refuted', updatedRevision: 4 }, ['n1', 'n2'], { updatedRevision: 3 })).toEqual([
+        { kind: 'superseded', by: ['n1', 'n2'] }, { kind: 'refuted' }, { kind: 'changed', revision: 4 },
+      ]);
+      expect(explorationStaleCauses({ status: 'hypothesis', updatedRevision: 3 }, [], { updatedRevision: 3 })).toEqual([]);
     });
 
     it('clears a stale settlement when the item is re-based onto the superseding observation', () => {

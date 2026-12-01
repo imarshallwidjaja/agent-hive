@@ -76,7 +76,6 @@ type Placement = 'active' | 'closed';
 const CLOSING_STATUSES: readonly ExplorationClosingStatus[] = ['concluded', 'abandoned'];
 const FRONTIER_STATES: readonly FrontierItemState[] = ['open', 'covered', 'blocked', 'dropped'];
 const OBSERVATION_STATUSES: readonly ObservationStatus[] = ['confirmed', 'hypothesis', 'refuted'];
-const SETTLED_STATES: ReadonlySet<FrontierItemState> = new Set(['covered', 'blocked', 'dropped']);
 
 interface FrontierTarget {
   key: string;
@@ -916,10 +915,33 @@ function discoverPlacement(directory: string): string[] {
 // Projections
 // ============================================================================
 
+/** Why one basis observation makes its frontier item stale, in this order: superseded, refuted, changed. */
+export type ExplorationStaleCause =
+  | { kind: 'superseded'; by: string[] }
+  | { kind: 'refuted' }
+  | { kind: 'changed'; revision: number };
+
+/**
+ * The stale causes one basis observation contributes to a frontier item; empty when it contributes none.
+ * `supersededBy` lists the observations that name this one in `supersedes`. Any change to the item, such as
+ * re-basing it, moves its updatedRevision past every earlier basis edit.
+ */
+export function explorationStaleCauses(
+  observation: Pick<Observation, 'status' | 'updatedRevision'>,
+  supersededBy: readonly string[],
+  item: Pick<FrontierItem, 'updatedRevision'>,
+): ExplorationStaleCause[] {
+  const causes: ExplorationStaleCause[] = [];
+  if (supersededBy.length) causes.push({ kind: 'superseded', by: [...supersededBy] });
+  if (observation.status === 'refuted') causes.push({ kind: 'refuted' });
+  if (observation.updatedRevision > item.updatedRevision) causes.push({ kind: 'changed', revision: observation.updatedRevision });
+  return causes;
+}
+
 function deriveItems(doc: ExplorationDocument) {
-  const observations = new Map(doc.observations.map((item) => [item.key, { item, superseded: false }]));
+  const observations = new Map(doc.observations.map((item) => [item.key, { item, supersededBy: [] as string[] }]));
   for (const { item } of observations.values()) {
-    if (item.supersedes !== undefined) observations.get(item.supersedes)!.superseded = true;
+    if (item.supersedes !== undefined) observations.get(item.supersedes)!.supersededBy.push(item.key);
   }
   const counts: ExplorationCounts = {
     frontierTotal: doc.frontier.length, open: 0, covered: 0, blocked: 0, dropped: 0,
@@ -929,10 +951,9 @@ function deriveItems(doc: ExplorationDocument) {
   const frontier = doc.frontier.map((item) => {
     counts[item.state]++;
     if (item.state !== 'open' && !item.basis?.length) counts.settledWithoutBasis++;
-    // Any change to the item, such as re-basing it, moves its updatedRevision past every earlier basis edit.
     const stale = item.basis?.some((key) => {
-      const { item: observation, superseded } = observations.get(key)!;
-      return superseded || observation.status === 'refuted' || observation.updatedRevision > item.updatedRevision;
+      const { item: observation, supersededBy } = observations.get(key)!;
+      return explorationStaleCauses(observation, supersededBy, item).length > 0;
     }) ?? false;
     if (stale) counts.stale++;
     return { ...item, stale };
@@ -1370,7 +1391,7 @@ export class ExplorationService {
 
     // Settling a frontier item is progress; widening the frontier or rewording an item is not.
     const frontier = upsertKeyedItems(current?.frontier ?? [], request.frontier, (input, previous) => stampFrontier(input, previous, revision),
-      (prior, input) => SETTLED_STATES.has(input.state) && prior?.state !== input.state);
+      (prior, input) => input.state !== 'open' && prior?.state !== input.state);
     // Every observation change, including what it supersedes, is progress.
     const observations = upsertKeyedItems(current?.observations ?? [], request.observations, (input) => ({ ...input, updatedRevision: revision }), () => true);
     assertObservationLinks(observations.items, frontier.items, INPUT_VALIDATOR);

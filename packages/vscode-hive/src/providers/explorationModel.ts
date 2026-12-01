@@ -1,5 +1,5 @@
 import type { ExplorationCounts, ExplorationFullView, ExplorationStatus, FrontierItemState, ObservationStatus } from 'hive-core';
-import { explorationGraph, getNativeObservationOwnerLabel } from 'hive-core';
+import { explorationGraph, explorationStaleCauses, getNativeObservationOwnerLabel } from 'hive-core';
 import { formatTimestamp } from './worklogPresentation.js';
 
 /** The settlement a frontier target held before its current state, kept when it was reopened or replaced. */
@@ -101,17 +101,15 @@ export function buildExplorationModel(view: ExplorationFullView, changedSince: n
   for (const node of graph.nodes) if (node.kind === 'observation') chains.set(node.key, { root: node.root, depth: node.depth });
   const observations = new Map(view.observations.map((item) => [item.key, item]));
 
-  /** Mirrors the stale rule in hive-core, one sentence per basis observation and condition. */
+  /** One sentence per basis observation and stale cause that hive-core reports. */
   const staleReason = (item: ExplorationFullView['frontier'][number]): string | null => {
     if (!item.stale) return null;
     const sentences: string[] = [];
     for (const key of item.basis ?? []) {
-      const observation = observations.get(key)!;
-      const replacements = supersededBy.get(key);
-      if (replacements) sentences.push(`Basis observation ${key} is superseded by ${replacements.join(', ')}.`);
-      if (observation.status === 'refuted') sentences.push(`Basis observation ${key} is recorded as refuted.`);
-      if (observation.updatedRevision > item.updatedRevision) {
-        sentences.push(`Basis observation ${key} changed in revision ${observation.updatedRevision}, after this target last changed in revision ${item.updatedRevision}.`);
+      for (const cause of explorationStaleCauses(observations.get(key)!, supersededBy.get(key) ?? [], item)) {
+        if (cause.kind === 'superseded') sentences.push(`Basis observation ${key} is superseded by ${cause.by.join(', ')}.`);
+        else if (cause.kind === 'refuted') sentences.push(`Basis observation ${key} is recorded as refuted.`);
+        else sentences.push(`Basis observation ${key} changed in revision ${cause.revision}, after this target last changed in revision ${item.updatedRevision}.`);
       }
     }
     return sentences.join(' ');
