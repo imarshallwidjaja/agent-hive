@@ -500,7 +500,9 @@ function parseFrontierState(value: Record<string, unknown>, field: string, itemK
     return { state };
   }
   const basis = stringList(value.basis, `${field}.basis`, v, LIMITS.basisMax, (entry, at) => key(entry, at, v));
-  const links = basis === undefined ? {} : { basis };
+  // A repeated key adds no link, so it is dropped in first-seen order; a stored file written before this rule
+  // normalizes on read instead of yielding duplicate graph edges.
+  const links = basis === undefined ? {} : { basis: [...new Set(basis)] };
   if (state === 'covered') {
     if (evidence === undefined) throw v.invalid(`${field}: a covered item needs evidence.`, details);
     return { state, evidence, ...links };

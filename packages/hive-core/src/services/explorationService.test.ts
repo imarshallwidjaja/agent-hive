@@ -243,6 +243,23 @@ describe('ExplorationService', () => {
       expectError(() => service.update({ id: 'links', expectedRevision: 2, frontier: [{ ...target, raisedBy: 'other' }] }, PRIMARY), 'invalid_argument');
     });
 
+    it('stores a repeated basis key once, in first-seen order, and normalizes a stored duplicate on read', () => {
+      const target = { key: 't', target: 'job', state: 'covered' as const, evidence: 'ran' };
+      create('dedupe', {
+        frontier: [{ ...target, basis: ['a', 'a'] }],
+        observations: [{ key: 'a', summary: 'a', status: 'confirmed' }, { key: 'b', summary: 'b', status: 'confirmed' }],
+      });
+      expect(full('dedupe').frontier[0]!.basis).toEqual(['a']);
+      expect(explorationGraph(full('dedupe')).edges).toEqual([{ kind: 'basis', from: 'frontier:t', to: 'observation:a' }]);
+      service.update({ id: 'dedupe', expectedRevision: 1, frontier: [{ ...target, basis: ['b', 'a', 'b'] }] }, PRIMARY);
+      expect(full('dedupe').frontier[0]!.basis).toEqual(['b', 'a']);
+      const file = path.join(ACTIVE, 'dedupe.json');
+      const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+      doc.frontier[0].basis = ['a', 'b', 'a'];
+      fs.writeFileSync(file, JSON.stringify(doc, null, 2));
+      expect(full('dedupe').frontier[0]!.basis).toEqual(['a', 'b']);
+    });
+
     it('closes a v1 frontier filled to the active cap within its close reserve', () => {
       const doc = fillLegacyToActiveCap('legacy');
       service.update({ id: 'legacy', expectedRevision: 1, status: 'concluded', conclusion: 'done' }, PRIMARY);

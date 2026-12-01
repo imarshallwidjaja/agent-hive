@@ -9,6 +9,7 @@ mock.module('hive-core', () => hiveCore);
 mock.module('vscode', () => vscodeTestDouble);
 
 const { activate } = await import('../extension');
+const { buildExplorationModel } = await import('../providers/explorationModel.js');
 
 const TEST_ROOT_BASE = `/tmp/vscode-hive-exploration-viewer-${process.pid}`;
 const AGENT = { owner: 'opencode-v2', sessionId: 'ses_fixture', agent: 'hive-builder' } as const;
@@ -228,6 +229,90 @@ describe('exploration viewer', () => {
     await run('hive.exploration.open', { explorationId: 'flaky-login' });
     expect(ui.webviewPanels).toHaveLength(1);
     expect(panel.reveals).toBe(1);
+  });
+
+  it('sends settlement history, basis and raisedBy links both ways, staleness and supersedes chain positions', async () => {
+    update('audit', 0, {
+      goal: 'Audit the upload surface',
+      frontier: [
+        { key: 'mime', target: 'MIME sniffing', state: 'covered', evidence: 'Types are checked server-side.', basis: ['sniff'] },
+        { key: 'size', target: 'Size limits', state: 'blocked', reason: 'Proxy config not in repo.' },
+        { key: 'paths', target: 'Path traversal', state: 'covered', evidence: 'Names are hashed.' },
+        { key: 'quota', target: 'Upload quota', state: 'covered', evidence: 'The proxy enforces it.', basis: ['proxy'] },
+      ],
+      observations: [
+        { key: 'sniff', summary: 'Server sniffs content types', status: 'confirmed' },
+        { key: 'proxy', summary: 'A proxy may cap body size', status: 'hypothesis' },
+      ],
+    });
+    update('audit', 1, {
+      frontier: [{ key: 'zip', target: 'Archive extraction', state: 'open', raisedBy: 'sniff' }],
+      observations: [{ key: 'sniff-2', summary: 'Sniffing skips archives', status: 'confirmed', supersedes: 'sniff' }],
+    });
+    update('audit', 2, {
+      frontier: [
+        { key: 'size', target: 'Size limits', state: 'open', reopen: 'Proxy config was found.' },
+        { key: 'paths', target: 'Path traversal', state: 'dropped', reason: 'Uploads moved to object storage.' },
+      ],
+      observations: [
+        { key: 'sniff-3', summary: 'Archives are rejected', status: 'refuted', supersedes: 'sniff-2' },
+        { key: 'proxy', summary: 'A proxy may cap body size', status: 'refuted' },
+      ],
+    });
+    start();
+    await run('hive.exploration.open', 'audit');
+    const [panel] = ui.webviewPanels;
+    panel.send({ type: 'ready' });
+    const model = lastModel(panel);
+
+    const target = (key: string) => model.targets.find((node: any) => node.key === key);
+    expect(model.targets.map((node: any) => [node.key, node.state, node.since, node.basis, node.raisedBy, node.stale])).toEqual([
+      ['mime', 'covered', 1, ['sniff'], null, true],
+      ['size', 'open', 3, [], null, false],
+      ['paths', 'dropped', 3, [], null, false],
+      ['quota', 'covered', 1, ['proxy'], null, true],
+      ['zip', 'open', 2, [], 'sniff', false],
+    ]);
+    expect(target('mime').staleReason).toBe('Basis observation sniff is superseded by sniff-2.');
+    expect(target('quota').staleReason).toBe('Basis observation proxy is recorded as refuted. Basis observation proxy changed in revision 3, after this target last changed in revision 1.');
+    expect(target('zip').staleReason).toBeNull();
+    expect(target('mime').prior).toBeNull();
+    expect(target('size').prior).toEqual({ state: 'blocked', evidence: null, reason: 'Proxy config not in repo.', since: 1, until: 3, reopened: 'Proxy config was found.' });
+    expect(target('paths').prior).toEqual({ state: 'covered', evidence: 'Names are hashed.', reason: null, since: 1, until: 3, reopened: null });
+    expect(model.observations.map((node: any) => [node.key, node.chainRoot, node.chainDepth, node.supersededBy, node.supports, node.raised])).toEqual([
+      ['sniff', 'sniff', 0, ['sniff-2'], ['mime'], ['zip']],
+      ['proxy', 'proxy', 0, [], ['quota'], []],
+      ['sniff-2', 'sniff', 1, ['sniff-3'], [], []],
+      ['sniff-3', 'sniff', 2, [], [], []],
+    ]);
+    expect([model.counts.stale, model.supersededCount]).toEqual([2, 2]);
+  });
+
+  it('gives a stale reason exactly when hive-core marks a target stale, for each stale condition alone and combined', () => {
+    const cases = ['superseded', 'refuted', 'edited', 'refuted-edited', 'fresh'];
+    update('stale-matrix', 0, {
+      goal: 'Check every stale condition',
+      frontier: cases.map((key) => ({ key, target: key, state: 'covered', evidence: 'ran', basis: [key] })),
+      observations: cases.map((key) => ({ key, summary: key, status: key === 'refuted' ? 'refuted' : 'confirmed' })),
+    });
+    update('stale-matrix', 1, {
+      observations: [
+        { key: 'superseded-2', summary: 'replacement', status: 'confirmed', supersedes: 'superseded' },
+        { key: 'edited', summary: 'edited later', status: 'confirmed' },
+        { key: 'refuted-edited', summary: 'refuted later', status: 'refuted' },
+      ],
+    });
+    const view = service.read({ id: 'stale-matrix', view: 'full' }) as never as Parameters<typeof buildExplorationModel>[0];
+    const model = buildExplorationModel(view, null);
+    const coreStale = Object.fromEntries(view.frontier.map((item) => [item.key, item.stale]));
+    expect(coreStale).toEqual({ superseded: true, refuted: true, edited: true, 'refuted-edited': true, fresh: false });
+    for (const target of model.targets) expect([target.key, target.staleReason !== null && target.staleReason !== '']).toEqual([target.key, coreStale[target.key]]);
+    const reason = (key: string) => model.targets.find((target) => target.key === key)!.staleReason;
+    expect(reason('superseded')).toBe('Basis observation superseded is superseded by superseded-2.');
+    expect(reason('refuted')).toBe('Basis observation refuted is recorded as refuted.');
+    expect(reason('edited')).toBe('Basis observation edited changed in revision 2, after this target last changed in revision 1.');
+    expect(reason('refuted-edited')).toBe('Basis observation refuted-edited is recorded as refuted. Basis observation refuted-edited changed in revision 2, after this target last changed in revision 1.');
+    expect(reason('fresh')).toBeNull();
   });
 
   it('accepts only the narrow webview requests and opens a prior exploration only when it exists', async () => {
