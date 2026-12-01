@@ -1717,6 +1717,35 @@ describe('skill content', () => {
     expect(skill!.template).toContain('expected output');
   });
 
+  it('scopes wide mode (swarm scouting) to coverage claims without relaxing Scout fan-out rules', () => {
+    const skill = BUILTIN_SKILLS.find((entry) => entry.name === 'parallel-exploration')!;
+    const wide = skill.template.match(/## Wide Mode \(Swarm Scouting\)\n([\s\S]*?)(?=\n## )/)?.[1] ?? '';
+
+    expect(skill.description).toContain('Scout fan-out');
+    expect(skill.description).toContain('wide mode (swarm scouting) for research that must support a coverage claim');
+    expect(wide).toContain('Wide mode (swarm scouting) is a modifier');
+    expect(wide).toContain('Its purpose is coverage and recall, not speed or cost.');
+    // Trigger: an explicit request, or fan-out supporting a deliverable that claims exhaustive coverage; ordinary signals keep the existing wave rule.
+    expect(wide).toContain('Use wide mode when the operator requests wide mode or swarm scouting.');
+    expect(wide).toContain('Also use it for Scout fan-out that must support a deliverable claiming exhaustive coverage');
+    expect(wide).toContain('An unknown target location does not by itself trigger wide mode, and ordinary named gaps from a completed wave do not either; later waves keep the rule in section 5.');
+    expect(wide).toContain('Do not create artificial fan-out only to enter wide mode.');
+    // Wide mode inherits the fan-out and section 2 selection rules instead of restating them.
+    expect(wide).toContain('The fan-out rules above and the section 2 researcher selection apply unchanged; wide mode adds no preference for a bulk or cheap descriptor and no routing by slice size.');
+    // A slice is complete only once its stated boundary is searched; the manifest separates unsearched ground from searched ground with no match.
+    expect(wide).toContain('states the slice\'s assigned coverage boundary and its completion criterion. Negative results complete a slice only after that boundary has been searched.');
+    expect(wide).toContain('requires a bounded coverage manifest next to the findings: the searches and queries run, the paths and symbols covered, the exclusions, and the negative results, with no excerpts');
+    expect(wide).toContain('distinguish "not searched" from "searched with no match"');
+    expect(wide).toContain('its manifest names the unsearched remainder and the blocker or gap');
+    expect(wide).toContain('The primary may add one cross-cutting slice over the same scope only as a distinct question that uses a materially different search method, named explicitly in its Context Packet');
+    expect(wide).toContain('Do not add duplicate slices that repeat the same method over the same scope.');
+    expect(wide).toContain('Synthesis compares the coverage manifests, reconciles overlaps in findings, and names the remaining coverage gaps. Do not make the coverage claim until those gaps are closed, or qualify the claim explicitly with them.');
+    // The Exploration Frontier guidance owns the exploration lifecycle; Scouts get open gaps only and never write it.
+    expect(wide).toContain('When an Exploration is already in use under the primary\'s Exploration Frontier guidance, pass a Scout open gap items from it, never recorded observations.');
+    expect(wide).toContain('The primary remains its only writer');
+    expect(wide).not.toMatch(/hive_explore_update|open one|close the exploration/i);
+  });
+
   it('registers planless ad-hoc orchestration for both primary modes', () => {
     const skill = BUILTIN_SKILLS.find((entry) => entry.name === 'orchestrating-ad-hoc-work');
 

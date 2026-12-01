@@ -3509,6 +3509,15 @@ describe('Scout (Explorer/Researcher) prompt', () => {
     expect(SCOUT_BEE_PROMPT).toContain('return to the caller with bounded findings and named retrieval gaps');
     expect(SCOUT_BEE_PROMPT).not.toContain('return to Hive with recommended next steps');
   });
+
+  it('keeps a stated coverage boundary open until it is searched or named as a gap', () => {
+    expect(SCOUT_BEE_PROMPT).toContain('When the assignment states a coverage boundary and a completion criterion that requires searching that boundary, the criterion takes precedence over the first four stop conditions above and the Speed and Efficiency rules that call for an immediate answer.');
+    expect(SCOUT_BEE_PROMPT).toContain('Enough evidence, repeated information, rounds with no new data, or a direct answer, partial or complete, completes the slice only when that boundary has also been searched.');
+    expect(SCOUT_BEE_PROMPT).toContain('Without such a criterion, the ordinary stop rules apply.');
+    expect(SCOUT_BEE_PROMPT).toContain('answer immediately rather than running the full research protocol, unless an assigned coverage criterion still requires searching its boundary.');
+    expect(SCOUT_BEE_PROMPT).toContain('The criterion does not override the scope-broadening or risky-exploration stop or the one-context-window limit: if scope keeps broadening, continued exploration feels risky, or the context window would be exceeded before the boundary is searched, stop and return bounded findings with the unsearched remainder as a named retrieval gap.');
+    expect(SCOUT_BEE_PROMPT).not.toContain('takes precedence over the stop conditions above');
+  });
 });
 
 describe('Plan reviewer prompt', () => {

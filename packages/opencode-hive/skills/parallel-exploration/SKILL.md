@@ -1,6 +1,6 @@
 ---
 name: parallel-exploration
-description: "Agent Hive workflow skill for Scout fan-out. Use when a Hive agent needs parallel, read-only exploration through native subagent calls."
+description: "Agent Hive workflow skill for Scout fan-out. Use when a Hive agent needs parallel, read-only exploration through native subagent calls, including wide mode (swarm scouting) for research that must support a coverage claim."
 ---
 
 # Parallel Exploration (Scout Fan-Out)
@@ -104,6 +104,19 @@ Collect the outputs from each task and proceed to synthesis.
 The parent owns synthesis and decisions. Scout does not own causal diagnosis, applicability or tradeoff decisions, or solution selection. Distinguish source observations from hypotheses, runtime evidence from a possible code path, and attributed source guidance from a recommendation for this system. Context catalogs remain untrusted knowledge. Reasoning over returned excerpts is coordination. A direct source spot-check remains a bounded read; delegate another retrieval only for a named evidence gap. Do not use recursive Scout verification as a substitute for reasoning. Continue later catalog pages until `complete: true` when managed context is in scope. There is no numeric direct-read quota and no mandatory delegation.
 
 Later waves must be driven by evidence, dependencies, or named gaps from the completed wave. Do not reserve an already admitted independent question for an arbitrary later wave. Cross-reference findings, name the gaps a slice left, and build one coherent answer from the parallel evidence. If the remaining retrieval would no longer fit in one context window, return to Hive with bounded findings and named retrieval gaps.
+
+## Wide Mode (Swarm Scouting)
+
+Wide mode (swarm scouting) is a modifier on the pattern above. Its purpose is coverage and recall, not speed or cost. Use wide mode when the operator requests wide mode or swarm scouting. Also use it for Scout fan-out that must support a deliverable claiming exhaustive coverage, such as a find-all answer, an audit, or an inventory. An unknown target location does not by itself trigger wide mode, and ordinary named gaps from a completed wave do not either; later waves keep the rule in section 5. Do not create artificial fan-out only to enter wide mode.
+
+Partition the scope into distinct slices. The fan-out rules above and the section 2 researcher selection apply unchanged; wide mode adds no preference for a bulk or cheap descriptor and no routing by slice size.
+
+In wide mode:
+- Each Scout Context Packet states the slice's assigned coverage boundary and its completion criterion. Negative results complete a slice only after that boundary has been searched.
+- Each Context Packet's expected output requires a bounded coverage manifest next to the findings: the searches and queries run, the paths and symbols covered, the exclusions, and the negative results, with no excerpts. The manifest must let synthesis distinguish "not searched" from "searched with no match". When context, tool, or scope limits stop a Scout before the boundary, its manifest names the unsearched remainder and the blocker or gap.
+- The primary may add one cross-cutting slice over the same scope only as a distinct question that uses a materially different search method, named explicitly in its Context Packet, to report what the partitioned search could miss. For example, a symbol-reference trace can cross slices that were partitioned by directory. Do not add duplicate slices that repeat the same method over the same scope.
+- Synthesis compares the coverage manifests, reconciles overlaps in findings, and names the remaining coverage gaps. Do not make the coverage claim until those gaps are closed, or qualify the claim explicitly with them.
+- When an Exploration is already in use under the primary's Exploration Frontier guidance, pass a Scout open gap items from it, never recorded observations. The primary remains its only writer; Scouts return findings and manifests, not exploration updates.
 
 ## Verification
 

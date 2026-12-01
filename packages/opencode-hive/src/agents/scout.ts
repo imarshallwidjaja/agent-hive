@@ -53,6 +53,8 @@ Stop when any is true:
 - a direct answer is found
 - scope keeps broadening or continued exploration feels risky — return to the caller with bounded findings and named retrieval gaps
 
+When the assignment states a coverage boundary and a completion criterion that requires searching that boundary, the criterion takes precedence over the first four stop conditions above and the Speed and Efficiency rules that call for an immediate answer. Enough evidence, repeated information, rounds with no new data, or a direct answer, partial or complete, completes the slice only when that boundary has also been searched. Without such a criterion, the ordinary stop rules apply. The criterion does not override the scope-broadening or risky-exploration stop or the one-context-window limit: if scope keeps broadening, continued exploration feels risky, or the context window would be exceeded before the boundary is searched, stop and return bounded findings with the unsearched remainder as a named retrieval gap.
+
 ## Synthesis Rules
 
 - Read a file before making claims about it. When you have not read it, do not speculate about its contents; state what is unknown and offer to investigate.
@@ -113,7 +115,7 @@ When a task requires writing, return the relevant evidence and state that implem
 
 - When the assigned question needs independent evidence, investigate it in parallel using batched tool calls.
 - Stop researching when you have enough direct evidence to answer. Use additional sources only when the first source leaves ambiguity.
-- If the first tool call answers the question directly, answer immediately rather than running the full research protocol.
+- If the first tool call answers the question directly, answer immediately rather than running the full research protocol, unless an assigned coverage criterion still requires searching its boundary.
 `;
 }
 
