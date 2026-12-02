@@ -25,6 +25,9 @@ function tooltipFor(id: string, read: BriefRead): string {
     `${settled} of ${read.counts.frontierTotal} targets settled · ${read.counts.observationsTotal} observations`,
     ...(read.conclusion !== undefined ? [`Conclusion: ${read.conclusion}`] : []),
     ...(read.reason !== undefined ? [`Reason: ${read.reason}`] : []),
+    `Created by: ${read.createdBy.agent}`,
+    ...(read.closedAt !== undefined ? [`Closed: ${formatTimestamp(read.closedAt)}`] : []),
+    ...(read.priorExplorationId !== undefined ? [`Follows: ${read.priorExplorationId}`] : []),
     'Recorded by agents; not verified results.',
   ].join('\n');
 }
@@ -32,7 +35,7 @@ function tooltipFor(id: string, read: BriefRead): string {
 /** A placement group. It keeps the IDs its count came from, so expanding it lists exactly those. */
 class ExplorationGroupItem extends vscode.TreeItem {
   constructor(readonly placement: Placement, readonly explorationIds: readonly string[]) {
-    super(placement === 'active' ? 'Active' : 'Closed',
+    super(placement === 'active' ? 'Active explorations' : 'Closed explorations',
       placement === 'active' ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
     this.id = `explorations:${placement}`;
     this.description = `${explorationIds.length}`;
@@ -54,7 +57,7 @@ class ExplorationItem extends vscode.TreeItem {
     super(explorationId, vscode.TreeItemCollapsibleState.None);
     this.id = `exploration:${explorationId}`;
     this.contextValue = `exploration-${placement}`;
-    this.iconPath = new vscode.ThemeIcon('type-hierarchy');
+    this.iconPath = new vscode.ThemeIcon('compass');
     this.command = { command: 'hive.exploration.open', title: 'Open Exploration', arguments: [explorationId] };
     if (!read) return;
     if ('failure' in read) {

@@ -57,8 +57,8 @@ An exploration is the record an agent keeps of one investigation, such as a debu
 
 The **Explorations** view names the project it reads and has two groups:
 
-- **Active** lists explorations that agents can still update. Each row shows the ID and the goal.
-- **Closed** lists concluded and abandoned explorations, most recently changed file first. The view lists them by file name and reads a record only when you hover over its row or open it, so a large archive does not slow the view down.
+- **Active explorations** lists explorations that agents can still update. Each row shows the ID and the goal.
+- **Closed explorations** lists concluded and abandoned explorations, most recently changed file first. The view lists them by file name and reads a record only when you hover over its row or open it, so a large archive does not slow the view down.
 
 An active record that cannot be read keeps its row with a warning icon and the reason, for example `Unreadable: exploration_corrupt`. A closed record is not read until you need it, so its row looks like any other; hovering over it or opening it shows the reason. If the explorations directory itself cannot be read, the view shows one row that says why.
 

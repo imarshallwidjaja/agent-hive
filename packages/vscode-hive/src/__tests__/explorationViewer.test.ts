@@ -77,7 +77,7 @@ describe('exploration viewer', () => {
 
   it('discovers active and closed explorations at cold start and reads closed records only on demand', async () => {
     seedLogin();
-    update('old-audit', 0, { goal: 'Audit the upload surface' });
+    update('old-audit', 0, { goal: 'Audit the upload surface', priorExplorationId: 'first-audit' });
     update('old-audit', 1, { status: 'concluded', conclusion: 'No exploitable path found.' });
     update('gave-up', 0, { goal: 'Profile the build' });
     update('gave-up', 1, { status: 'abandoned', reason: 'Superseded by the bundler change.' });
@@ -95,7 +95,7 @@ describe('exploration viewer', () => {
       start();
       expect(ui.treeViews.find((view) => view.id === 'hive.explorations').description).toBe(path.basename(root));
       const groups = tree().getChildren();
-      expect(groups.map((group: any) => [group.label, group.description, group.collapsibleState])).toEqual([['Active', '2', 2], ['Closed', '3', 1]]);
+      expect(groups.map((group: any) => [group.label, group.description, group.collapsibleState])).toEqual([['Active explorations', '2', 2], ['Closed explorations', '3', 1]]);
       expect(reads.count).toBe(0);
 
       const [active, torn] = tree().getChildren(groups[0]);
@@ -117,9 +117,15 @@ describe('exploration viewer', () => {
       expect(reads.count).toBe(5);
       expect(shown[0].tooltip).toContain('Reason: Superseded by the bundler change.');
       expect(shown[2].tooltip).toContain('Conclusion: No exploitable path found.');
+      // A closed follow-up names its author agent, when it closed, and the exploration it follows; no session ID.
+      expect(shown[2].tooltip).toContain('Created by: hive-builder');
+      expect(shown[2].tooltip).toMatch(/\nClosed: \S/);
+      expect(shown[2].tooltip).toContain('Follows: first-audit');
+      expect(shown[2].tooltip).not.toContain(AGENT.sessionId);
+      expect(shown[0].tooltip).not.toContain('Follows:');
       // A corrupt closed record says why on hover; the row itself keeps its plain listing.
       expect(shown[1].tooltip).toContain('Unreadable: exploration_corrupt');
-      expect(shown.map((item: any) => [item.description, item.iconPath.id])).toEqual([[undefined, 'type-hierarchy'], [undefined, 'type-hierarchy'], [undefined, 'type-hierarchy']]);
+      expect(shown.map((item: any) => [item.description, item.iconPath.id])).toEqual([[undefined, 'compass'], [undefined, 'compass'], [undefined, 'compass']]);
       expect(closed.map((element: any) => [element.tooltip, element.description])).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined]]);
       // A tooltip that is already there is kept without another read.
       tree().resolveTreeItem(shown[0], closed[0]);
