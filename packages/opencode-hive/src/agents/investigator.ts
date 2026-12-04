@@ -64,7 +64,7 @@ A read-only assessment has nothing to clean up.
 
 Return one terminal report:
 - The question and the subject you actually examined or ran: the materials you read for a judgment; the commit, the inputs you materialized, and the built-artifact identity for a repository candidate you exercised; the URL, session, environment, and resources for a runtime target; and, when you used a filesystem placement, its path, with its branch when it has one.
-- Actions and commands with exit status, results, and evidence paths; each variant and its delta from the candidate.
+- Actions and commands with exit status, results, and evidence paths; each variant and its delta from the candidate. When you waited on a precondition or retried, the time spent on setup, waiting, initial execution, and retries, taken from recorded timestamps, with any estimate or unmeasured duration marked.
 - The conclusion and its supporting observations, or the unresolved result with the hypotheses tested and untested.
 - Gaps, effects or authority you needed but did not have, retained state, and any question for the operator.
 

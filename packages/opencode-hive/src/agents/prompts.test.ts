@@ -67,17 +67,14 @@ function tableRow(section: string, label: string): string {
   return section.split('\n').find((line) => line.startsWith(`| ${label} |`)) ?? '';
 }
 
-// Each ceiling sits about 1% above a primary's default v2 request without a user system override: its role body, the
-// shared Hive system prompt and the largest request-time host guidance it can receive. The background report fact is
-// excluded, because it reaches a request-prompt role only when a user override replaced the host prompt. The ceilings
-// keep a rule stated once from quietly gaining a second copy. The hive-master ceiling is
-// still below its composed size before its restated rules were removed (117,295). Swarm and Hive Builder ceilings were
-// raised by about 1,400 characters when they gained the one shared Grilling Command Mode Exception, which states the
-// skill's precedence over their question(), quota, round-cap and turn-ending rules, so they are now above their old
-// pre-deduplication sizes (104,048 and 76,828) and rely on that documented addition plus slack. The Hive Builder
-// ceiling was raised again, from 78,250 to 78,600, when the shared Review Routing rule gained its hill-climb case and
-// Hive Builder gained its one-line `hill-climbing` pointer; its composed size was then 78,367. Swarm absorbed the
-// Review Routing case within its existing ceiling. Lowering a ceiling is fine; raising one needs a stated reason.
+// Each ceiling sits a few hundred characters above a primary's default v2 request without a user system override: its
+// role body, the shared Hive system prompt and the largest request-time host guidance it can receive. The background
+// report fact is excluded, because it reaches a request-prompt role only when a user override replaced the host prompt.
+// The ceilings keep a rule stated once from quietly gaining a second copy. The latest raise, 1,742 characters per
+// primary, came from the shared experiment method (earlier-run control scoping, state-, capacity- and timing-aware
+// serialization, wait and retry timing) and the known primary's operator-update rule in Native Subagent Wait; the
+// composed sizes were then 118,363 (hive-master), 106,718 (swarm-orchestrator) and 80,099 (hive-builder). Lowering a
+// ceiling is fine; raising one needs a stated reason.
 describe('role prompt size ratchet', () => {
   it('keeps each deduplicated primary prompt within its composed character ceiling on OpenCode v2', () => {
     const v2 = createHostProfile('opencode-v2');
@@ -86,9 +83,9 @@ describe('role prompt size ratchet', () => {
       'hive_worktree_inspect', 'hive_adhoc_worktree_inspect', 'hive_checkout_inspect']);
     const system = renderHiveSystemPrompt(v2) + renderRequestGuidance(v2, { child: false, tools: primaryTools, reads: CODEMODE_READ_TOOLS });
     const ceilings: Array<[string, string, number]> = [
-      ['hive-master', renderQueenBeePrompt(v2), 116_900],
-      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 105_000],
-      ['hive-builder', renderHiveBuilderPrompt(v2), 78_600],
+      ['hive-master', renderQueenBeePrompt(v2), 118_650],
+      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 107_000],
+      ['hive-builder', renderHiveBuilderPrompt(v2), 80_350],
     ];
     for (const [name, body, ceiling] of ceilings) expect(body.length + system.length, name).toBeLessThanOrEqual(ceiling);
   });
@@ -2277,11 +2274,17 @@ describe('Review runtime exercise', () => {
       'use a faithful disposable file copy, such as an export of the commit, at a scratch path the assignment names, not a raw Git worktree',
       'Reproducing the submitted code in a placement is not authoring a fix',
       'confirm the placement matches the named candidate and inputs',
-      'A worktree isolates files, not processes or credentials, so serialize experiments that share a resource',
+      'A worktree isolates files, not processes or credentials.',
+      'Using what you know at dispatch, serialize experiments that share a mutable resource, that together would exceed the host\'s memory or devices or push a run past its time limit, or where one run\'s result is a timing comparison and the other competes for the resources it measures; let the others overlap, even when they slow each other.',
+      'When a run you placed overlapped a timing on its measured resources, record the overlap with the timing and label the timing not comparable.',
+      'When you point the worker at an earlier run\'s folder, scripts, or procedure, state what this run must establish and which of that run\'s controls, such as gates, waits, or repeats, it keeps; the rest of that procedure is reference for setup and paths, not steps to repeat.',
+      'If none carry over, say so.',
+      'When the run waited on a precondition or retried, it reports the time spent on setup, waiting, initial execution, and retries from recorded timestamps, and marks any estimate or unmeasured duration.',
       'tracked generated outputs in a disposable placement; they are not a patch to the candidate',
       'only if the candidate is stable, no live or uncertain writer overlaps it, and the worker leaves its tracked and untracked state as found; otherwise report the gap and the proof it leaves open, or ask under Authority',
       'the operator instruction and scope that cover the run',
-      'the effects, resources, and scratch paths the worker may use, the evidence destination, its stopping conditions, and who cleans up. For a repository run, also name the filesystem placement path and, for a Hive worktree, its branch',
+      'the effects, resources, and scratch paths the worker may use, the evidence destination, its stopping conditions, and who cleans up.',
+      'For a repository run, also name the filesystem placement path and, for a Hive worktree, its branch',
       'An assessment from source names the materials and the question and omits the run and placement fields',
       'A runtime target names the URL, session, or environment and its resources, with no filesystem path unless the run needs one',
       'stops the processes and resources it started',
@@ -2325,6 +2328,7 @@ describe('Investigator prompt', () => {
       'implementing it is a separate assignment',
       'Label each one: what you changed from the candidate, why, and what it showed.',
       'no checkout, reset, branch switch, or new Git worktree',
+      'When you waited on a precondition or retried, the time spent on setup, waiting, initial execution, and retries, taken from recorded timestamps, with any estimate or unmeasured duration marked.',
     ]) expect(INVESTIGATOR_PROMPT, phrase).toContain(phrase);
   });
 
@@ -4488,8 +4492,25 @@ describe('host-rendered policy', () => {
       expect(wait).toContain('Only a settled child of a resumable role (`forager-worker`, `forager-investigator`, `architect-planner`, or a custom agent derived from one) may be continued with `sessionID`, on the same `agent` and the same task or investigation');
       expect(wait).toContain('Scouts, reviewers, advisors, and `hive-helper` are one-shot.');
       expect(wait).toContain('A new task, an independent review or challenge pass, and a retry after a dead end always omit `sessionID`.');
-      expect(wait).toContain('Call `hive_background_status` only when a child\'s or its descendants\' liveness is uncertain');
+      expect(wait).toContain('Call `hive_background_status` only when a child\'s or its descendants\' liveness is uncertain (an interrupted run, a timeout, a restart, or an operator question or instruction about running work).');
       expect(wait).toContain('Call `hive_background_cancel` only to stop a wrong, stale, or unneeded child.');
+      // A known primary owns operator updates about running work.
+      const updates = [
+        'A report\'s arrival alone is not news for the operator.',
+        'Send them an unprompted update only when something changed that they would act on or expect to hear: an action they asked for was started or submitted, a measured result of the work they asked for, exceeded scope or a blocker, a decision or approval they must make, completion moving materially later than they were told or would expect, or the outcome of the work they asked for.',
+        'Otherwise write nothing about the report, or at most one short line.',
+        'When the operator asks about running work or gives an instruction about it, read its current state before you answer or act: whether it is still running, its newest activity, and any evidence it has written so far; say what you could not establish.',
+      ];
+      for (const phrase of updates) expect(wait, phrase).toContain(phrase);
+      // A primary that holds only the live child tools, and cannot launch, still gets the operator-update rule.
+      const liveOnly = renderSubagentWait(host, capabilities(PRIMARY_TOOLS.filter((name) => name !== 'subagent')));
+      expect(liveOnly).toContain(updates[0]);
+      expect(liveOnly).not.toContain('Only a settled child of a resumable role');
+      // An unknown parent can launch but is not a known primary: no live child tools and no operator-update rule.
+      const unknownParent = renderSubagentWait(host, capabilities(PRIMARY_TOOLS, { child: undefined }));
+      expect(unknownParent).toContain('wait for the child\'s final report instead');
+      expect(unknownParent).not.toContain('arrival alone is not news for the operator');
+      expect(unknownParent).not.toContain('hive_background_');
       // Each live child tool is named only where the request carries it.
       const cancelOnly = renderSubagentWait(host, capabilities(PRIMARY_TOOLS.filter((name) => name !== 'hive_background_status')));
       expect(cancelOnly).toContain('Call `hive_background_cancel` only to stop a wrong, stale, or unneeded child.');
@@ -4497,12 +4518,14 @@ describe('host-rendered policy', () => {
       const statusOnly = renderSubagentWait(host, capabilities(PRIMARY_TOOLS.filter((name) => name !== 'hive_background_cancel')));
       expect(statusOnly).toContain('Call `hive_background_status` only when');
       expect(statusOnly).not.toContain('hive_background_cancel');
+      expect(statusOnly).toContain('arrival alone is not news for the operator');
 
       // A delegated Architect child waits and hands an unresolved helper to its parent, without the primary-only tools.
       const child = renderSubagentWait(host, capabilities(ARCHITECT_CHILD_TOOLS, { child: true }));
       expect(child).toContain('wait for the child\'s final report instead');
       expect(child).toContain("When a helper's liveness is uncertain (an interrupted run, a timeout, a restart), report the unresolved helper and its identity to your parent instead of launching an overlapping helper.");
       expect(child).not.toContain('hive_background_');
+      expect(child).not.toContain('arrival alone is not news for the operator');
       // A role that cannot delegate gets no wait section at all.
       expect(renderSubagentWait(host, capabilities(['shell', 'execute', 'hive_status'], { child: true }))).toBe('');
     }

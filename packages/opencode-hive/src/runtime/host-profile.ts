@@ -183,10 +183,10 @@ export function renderRequestGuidance(profile: HostProfile, capabilities: Reques
  * Empty where a blocking call exists, or when the request can neither delegate nor, as a known primary, read or stop
  * an existing child. Policy text stays host-neutral; this section is the one owner of the wait rule, the continuation
  * limit Hive enforces at dispatch, and when to use the live child tools (a primary that holds them) or hand an
- * unresolved helper to the parent (a delegated child). A primary that holds a live child tool but cannot launch still
- * gets the report facts and its live child steps, without the continuation rule it could not act on. Skills point here
- * instead of restating it. It names the report's `state` attribute, not the message's tag, which differs between host
- * versions.
+ * unresolved helper to the parent (a delegated child). For a known primary it also owns operator updates about running
+ * work. A primary that holds a live child tool but cannot launch still gets the report facts, the operator-update rule,
+ * and its live child steps, without the continuation rule it could not act on. Skills point here instead of restating
+ * it. It names the report's `state` attribute, not the message's tag, which differs between host versions.
  */
 export function renderSubagentWait(profile: HostProfile, capabilities: RequestCapabilities): string {
   if (!profile.backgroundSubagents) return '';
@@ -195,7 +195,7 @@ export function renderSubagentWait(profile: HostProfile, capabilities: RequestCa
   const primary = capabilities.child === false;
   const launch = capabilities.tools.has(profile.nativeTask.tool);
   const live = [
-    ...(primary && capabilities.tools.has('hive_background_status') ? ["Call `hive_background_status` only when a child's or its descendants' liveness is uncertain (an interrupted run, a timeout, a restart)."] : []),
+    ...(primary && capabilities.tools.has('hive_background_status') ? ["Call `hive_background_status` only when a child's or its descendants' liveness is uncertain (an interrupted run, a timeout, a restart, or an operator question or instruction about running work)."] : []),
     ...(primary && capabilities.tools.has('hive_background_cancel') ? ['Call `hive_background_cancel` only to stop a wrong, stale, or unneeded child.'] : []),
   ];
   if (!launch && live.length === 0) return '';
@@ -204,6 +204,9 @@ export function renderSubagentWait(profile: HostProfile, capabilities: RequestCa
       ? `When a helper's liveness is uncertain (an interrupted run, a timeout, a restart), report the unresolved helper and its identity to your parent instead of launching an overlapping helper.`
       : '';
   const closing = [launch ? renderContinuationRule(profile) : '', liveness].filter(Boolean).join('\n\n');
+  const operatorUpdates = primary
+    ? `A report's arrival alone is not news for the operator. Send them an unprompted update only when something changed that they would act on or expect to hear: an action they asked for was started or submitted, a measured result of the work they asked for, exceeded scope or a blocker, a decision or approval they must make, completion moving materially later than they were told or would expect, or the outcome of the work they asked for. Otherwise write nothing about the report, or at most one short line. When the operator asks about running work or gives an instruction about it, read its current state before you answer or act: whether it is still running, its newest activity, and any evidence it has written so far; say what you could not establish.\n\n`
+    : '';
   return `\n## Native Subagent Wait
 
 On this host every \`${call}\` call runs its child in the background and returns a launch receipt (status \`running\` and the child's \`${continuationField}\`), not the child's result. The host later posts a subagent report message for that \`${continuationField}\` each time the child stops, with a \`state\` attribute:
@@ -212,7 +215,7 @@ On this host every \`${call}\` call runs its child in the background and returns
 
 When an instruction calls a \`${call}\` call blocking or treats its return as the result, wait for the child's final report instead. Until it arrives, continue only independent work, then end your turn; do not poll, sleep, or repeat the launch, and make no lifecycle decision (accept, integrate, retry, replace, clean up) from a launch receipt or an interim report.
 
-${closing}\n`;
+${operatorUpdates}${closing}\n`;
 }
 
 /**
