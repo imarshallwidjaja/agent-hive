@@ -139,7 +139,7 @@ Use the feature flow when work needs plan review, a task DAG, and a durable audi
 | `/approve-sync-plan` | Approve the active plan and sync executable tasks. |
 | `/start-execution` | Start execution for an approved and synced plan. |
 | `/implement [steering]` | Implement, as ad-hoc work, the scope this conversation agreed, plus any context or steering typed after the command. |
-| `/hill-climb [steering]` | Run a hill climb toward the measurable goal this conversation agreed: one change at a time, kept only when the agreed check shows it is better. See [Hill climbing](../../docs/OPERATOR-GUIDE.md#hill-climbing). |
+| `/hill-climb [steering]` | Run a hill climb toward the measurable goal this conversation agreed: one change per attempt, kept only when the agreed check shows it is better. See [Hill climbing](../../docs/OPERATOR-GUIDE.md#hill-climbing). |
 | `/merge-to-main [steering]` | Merge the intended work into its main branch: review the combined result against the destination baseline, then verify it on the destination. |
 | `/council` | Convene a configured council of read-only reviewers on a directive and synthesize a recommendation. |
 | `/dash-review [intent]` | Review a folder, inline text, or the current checkout without changing source. |
@@ -654,7 +654,7 @@ Generated/managed shape (for inspection) at `<project>/.hive/repositories.json`:
 | `dispatching-parallel-agents` | Coordinate independent subagent work |
 | `executing-plans` | Execute an approved plan with review checkpoints |
 | `grilling` | Orient on supplied context, explain what is found, and question it until material decisions and evidence are aligned |
-| `hill-climbing` | Prepare or run a hill climb: one current best, one change at a time, kept only when the agreed check shows it is better, with the judge fixed for the climb |
+| `hill-climbing` | Prepare or run a hill climb: one current best, one change per attempt, kept only when the fixed agreed check shows it is better, with independent attempts run in parallel |
 | `hive-config` | Hive runtime layout, state-tool ownership, read-only session forensics, and Agent Hive configuration reference |
 | `how` | Explain current source-grounded behavior and subsystem flow |
 | `humanizer` | Rewrite existing prose without changing its facts or commitments, interview the writer or work from their notes, audit your own or supplied draft, and repair vocabulary, register, attribution, and formatting |

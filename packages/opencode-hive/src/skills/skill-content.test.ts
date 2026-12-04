@@ -1793,7 +1793,8 @@ describe('skill content', () => {
       'Naming another judge, such as tests to use next time, authorizes no run, state, check repair, or baseline.',
       // The judge check precedes the merge, so a changed deciding input never becomes the next baseline.
       'Before an attempt is merged or its score adopted, confirm that its diff leaves the check, the guards, and their deciding inputs unchanged.',
-      'Only a change that the judge measured as strictly better than the current best, with the guards passing, is merged into the climb checkout. A tie is a rejection.',
+      // Only a valid comparison decides; a strict gain with passing guards keeps, any other valid result (a tie included) rejects, and no valid comparison decides nothing.
+      'Merge into the climb checkout only a change the judge measured as strictly better than the current best, by at least the smallest worthwhile gain when the operator made it a keep threshold, with the guards passing. Reject every other valid result; a tie is a rejection. Without a valid comparison, neither keep nor reject (Recording).',
       // Stop conditions apply at every attempt boundary under the terms in force; an explicit extra attempt is a one-attempt grant.
       'Before dispatching any attempt, including the first after the baseline or a resume, check the stop conditions under the terms in force at that moment',
       'when the baseline already meets the goal, start no attempt',
@@ -1806,6 +1807,33 @@ describe('skill content', () => {
       "Before discarding a rejected attempt's worktree and branch, record its result and keep its check output somewhere that outlives the worktree. `/hill-climb` authorizes discarding only a rejected attempt whose result is recorded;",
       'a climb started by a plain-language request retains its rejected attempts until the operator explicitly authorizes discarding them.',
       'A kept attempt whose merge failed, an attempt with no valid comparison, and anything that is not a climb attempt stay retained unless the operator explicitly says to discard them.',
+      // Only a goal that cannot be climbed stops before attempts; a whole redesign the judge can measure as one attempt is ordinary.
+      'stop before any attempt and ask the operator to choose one: route the goal to investigation or design work, revise the terms, or explicitly proceed with the climb under the same keep rule.',
+      'A large change, even a whole redesign, that the judge can measure as one submitted attempt is an ordinary attempt.',
+      // The smallest worthwhile gain is operator-set, governs what the operator chooses, and is a keep threshold only explicitly.
+      'It is a keep threshold only when the operator explicitly makes it one; then a valid comparison must also show at least that gain for a keep. When none is set, do not derive one from the baseline or its spread.',
+      // Costly judges repeat the baseline; no budget is invented.
+      'Repeat the baseline to confirm the score is stable; if the repeats differ, the judge is noisy.',
+      'When the operator set no budget, report the cost of one comparison; do not invent a budget.',
+      // Counterbalancing and finalist confirmation belong to noisy judges only.
+      'Only a noisy judge needs a comparison rule, settled as part of its noise handling before any candidate is chosen for comparison. The rule runs the current best and the candidate in counterbalanced order, adds repeats only for a comparison it marks as borderline, and confirms a finalist with fresh runs against the current best before keeping it.',
+      'A deterministic judge compares one run of the candidate with the recorded current best.',
+      // A screen needs operator approval and separately authorized project-verification work, and never decides alone.
+      'Use it only once the operator approves it. A screen that does not exist yet is built before attempts start, by separately authorized `project-verification` work',
+      'no candidate is kept, rejected, or discarded on its screen result alone',
+      // Parallel attempts: required when eligible, bounded by full-judge capacity, with a recorded serial reason; screening only with an approved screen.
+      'When at least two credible directions are independent and the budget and resources allow it, research and implement them in parallel, each writer in its own worktree, and screen them only with an approved development screen.',
+      'When directions run one after another, record the concrete reason.',
+      // Protection of a full run covers only competing work.
+      'run no build, screen, or other measurement that competes for the resources it uses; work isolated on other hosts or resources may continue.',
+      // Budgets count attempts in flight; after a keep only still-worthwhile siblings are requalified, and low priority never rejects.
+      'Count attempts already in flight against the attempt budget and the other stop conditions before dispatching more.',
+      'Reconcile and requalify (The Loop, step 3) only a sibling still worth its cost against the new current best',
+      'A low-ranked direction stays open; low priority is not rejection.',
+      // Cost-based stopping applies only with a budget set.
+      'a budget is set and no remaining direction justifies the cost of a full comparison within what remains of it.',
+      // Resume accounts for running and retained attempts before any duplicate dispatch.
+      'Before dispatching or requalifying an attempt, account for the attempts still running or retained',
     ]) expect(skill.template, phrase).toContain(phrase);
     // The blanket rule that refused grilling's advance request must not return, and the section the pointer names must exist.
     expect(skill.template).not.toContain('earlier history, or a bare confirmation authorizes nothing');
