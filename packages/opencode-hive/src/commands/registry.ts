@@ -6,14 +6,9 @@ export const HIVE_COMMANDS = [
     description: 'Deepen and reframe a prompt or rough idea into a sharper rewritten prompt, without acting on it',
   },
   {
-    key: 'interview',
-    name: '/interview',
-    description: 'Clarify an idea toward shared understanding, with no fixed next step',
-  },
-  {
     key: 'grill',
     name: '/grill',
-    description: 'Pressure-test supplied context until scope and acceptance criteria are agreed, then recommend the next step unless the operator already asked for the next stage',
+    description: 'Pressure-test an idea or supplied context into shared understanding, checking its facts between questions, then recommend the next step unless the operator already asked for one',
   },
   {
     key: 'investigate',

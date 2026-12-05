@@ -565,7 +565,11 @@ describe('skill content', () => {
       'Falsify before settling',
       'including those inside operator answers',
       'with a proportional check that could disprove it',
-      'Stay read-only unless the invocation already authorizes more',
+      // Conversation scope forbids durable workflow state, not the temporary metadata an invocation may allow.
+      'This interaction is conversation-scoped: persist no durable workflow state and create no resume infrastructure.',
+      // The invoking request owns authority; the skill alone grants no experiment.
+      'The invoking request owns authority: loading this skill grants none, so without a grant from that request your evidence work stays read-only.',
+      'look for a discriminating counterexample, or run an experiment the invocation authorizes',
       'Resolve a discoverable fact before asking a question that depends on it',
       'Accepting an operator preference settles the preference, not the facts it assumes: check only those factual premises, and research nothing to validate the preference itself',
       // Pause/stop, confirmation transport, and corrections returning through validation.
@@ -588,7 +592,7 @@ describe('skill content', () => {
       ],
       'operator cancels, pauses, or stops': [
         'Treat an explicit operator cancellation, pause, or stop as a stop',
-        'If the operator pauses or stops, stop asking, state settled and unresolved material items, including questions left unanswered or cancelled, and leave alignment unconfirmed',
+        'If the operator pauses or stops, stop asking and starting evidence work, stop and clean up what you started where that is safe, and state settled and unresolved material items, including questions left unanswered or cancelled and anything still running or retained; leave alignment unconfirmed',
       ],
       // A consequential answer becomes a decision consequence in the operator's terms; a plain preference stays plain.
       'an answer returns': [
@@ -599,17 +603,40 @@ describe('skill content', () => {
       ],
       // Research is scheduled by dependency and split into owned, non-overlapping slices with no global lane count, and
       // every material lane settles before the close.
+      // Evidence work runs actively between questions, scheduled by dependency, with no schedule, quota, or per-answer ban.
       'research scheduling': [
-        'Dependency, not a fixed order, decides when research runs: never ask a question or draw a conclusion before the evidence it depends on',
+        'Gather evidence actively between questions: research what the subject depends on, verify the factual premises in each answer, and, where the invocation authorizes local disposable experiments, run one when reading cannot settle a material premise',
+        'Dependency, not a fixed order, decides when evidence work runs: never ask a question or draw a conclusion before the evidence it depends on',
         'reading as far as a sound first question needs',
         'Use a direct read for a cheap, known lookup',
         'Split slow or material evidence needs into independently answerable, non-overlapping slices. Each slice has one owner',
-        'Independent slices may fan out; never start a duplicate lane for a slice already covered, or a lane per operator answer',
-        'No global minimum or maximum number of lanes, fixed research timing, or forced delegation applies',
+        'Independent slices may fan out; never start a duplicate lane for a slice already covered.',
+        'No fixed schedule, lane minimum or maximum, or forced delegation applies',
+        "Run experiments under your instructions' Experiments method where you have it, including its placement, evidence, and serialization of runs that share a mutable resource, and keep one writer per worktree or shared resource. An operator or assignment instruction not to work in the background still holds.",
         'Incorporate each result before any question or conclusion that depends on it',
-        'Before you ask for alignment confirmation, every material lane must be settled: its result incorporated, its failure recorded as an explicit gap, or the lane stopped as unneeded',
-        'When settlement cannot be established, report the gap and leave alignment unconfirmed',
+        'When a result changes the premise of an earlier answer, say which answer and ask about it again',
         'never turn a discoverable fact into an operator question because delegation is unavailable',
+      ],
+      // Every lane and owned resource settles before confirmation; unknown settlement or a refused cleanup blocks it.
+      'settlement before confirmation': [
+        'Before you ask for alignment confirmation, settle and clean up everything you started, even when its evidence became moot or its report already arrived: children, your own shell commands and other processes, scratch copies, and experiment placements',
+        // Stopping and cleanup are required whatever the outcome; the result or the gap is a separate obligation.
+        'Whatever the outcome, establish that its processes and descendants have stopped and that its owned resources are cleaned up. Separately, incorporate its result, or disclose a failed or stopped lane as an explicit gap.',
+        'Unknown settlement or cleanup counts as unsettled',
+        'When cleanup refuses or completes only partly, keep the retained resource as an open blocker; never force the cleanup or interrupt a writer whose state is unclear',
+        'While anything is unsettled, report it and leave alignment unconfirmed',
+        'If the operator says `wrap up`, stop expanding the frontier and starting evidence work, settle what is running',
+        'stop and clean up what you started where that is safe',
+        'anything still running or retained; leave alignment unconfirmed',
+      ],
+      // The skill owns the one brief and the next-step recommendation; acceptance criteria apply only to work.
+      'brief and next step': [
+        '- constraints and scope, with acceptance criteria when the subject is work to build or change',
+        '- open risks, including evidence gaps and retained resources',
+        'Once the operator confirms alignment, recommend the next step the result calls for: a direct answer or decision when that settles it, `/implement` when the scope is clear enough to build as ad-hoc work, `/hive-plan` when it needs a reviewed plan and task breakdown, `/hill-climb` when the goal is a measurable result to improve step by step against an existing check, `/investigate` when an open question needs evidence first, or none',
+        'When that step needs a different agent from the one running, name the agent to select instead of switching',
+        'When more than one step fits, give the main alternative with a pro and a con for each',
+        'When the operator already asked upfront for the next stage, name that stage instead of recommending one; it proceeds under the Separate Action Boundary without a second request',
       ],
       // The brief and current records carry wording, corrections, and non-answers; a transcript is opt-in.
       'operator confirms Aligned': [
@@ -674,7 +701,7 @@ describe('skill content', () => {
       'bare confirmation is understanding only': [
         'A bare confirmation is understanding only',
         'requires a separate operator request',
-        'Grilling itself creates no Hive feature, plan, or other Hive state',
+        'Grilling itself creates no Hive feature, plan, or other durable Hive state',
       ],
       'upfront instruction authorizes one next stage': [
         '"then create a plan after alignment"',
@@ -686,10 +713,12 @@ describe('skill content', () => {
     for (const [scenario, phrases] of Object.entries(dialogue)) {
       for (const phrase of phrases) expect(skill!.template, `${scenario}: ${phrase}`).toContain(phrase);
     }
-    // The skill stays endpoint-neutral: commands choose the endpoint, so neither one is named as the method's end.
+    // The skill stays usable outside `/grill` (hill-climb preparation loads it), so it names no invoking command.
     expect(skill!.template).not.toContain('/implementation-brief');
     expect(skill!.template).not.toContain('/interview');
     expect(skill!.template).not.toContain('/grill');
+    expect(skill!.template).not.toContain('The invoking command may name further content');
+    expect(skill!.template).not.toContain('a lane per operator answer');
     expect(skill!.template).toContain('operator decisions, operator preferences, assumptions');
     expect(skill!.template).not.toContain('operator decisions and preferences');
     expect(skill!.template).toContain('discoverable facts');
@@ -697,7 +726,7 @@ describe('skill content', () => {
     expect(skill!.template).toContain('three-way alignment confirmation');
     expect(skill!.template).toContain('No fixed question cap');
     expect(skill!.template).toContain('conversation-scoped');
-    expect(skill!.template).toContain('If research is unavailable or fails');
+    expect(skill!.template).toContain('If research or an experiment is unavailable or fails');
     expect(skill!.template).toContain('keep the fact unresolved');
     expect(skill!.template).toContain('carry it as an explicit assumption');
     expect(skill!.template).toContain('Never guess');
@@ -1775,13 +1804,15 @@ describe('skill content', () => {
       // Authority: the command or an explicit run request, never loading; preparation starts nothing.
       "`/hill-climb`, or the operator's explicit request in this turn to run a hill climb, authorizes the loop below as ad-hoc work.",
       // Matched: an upfront request in the same grilling interaction runs once after confirmed alignment, as grilling's boundary allows.
-      'made up front in the same `/grill` or `/interview` interaction and not withdrawn since, is that request in advance under the `grilling` skill\'s Separate Action Boundary: it starts the climb once, after the operator confirms alignment and the grilling ends.',
+      'made up front in the same `/grill` interaction and not withdrawn since, is that request in advance under the `grilling` skill\'s Separate Action Boundary: it starts the climb once, after the operator confirms alignment and the grilling ends.',
       // Unmatched: other history, a recommendation, or a confirmation without that request starts nothing.
       'Loading this skill, any other earlier history, a recommendation, or a bare confirmation authorizes nothing.',
       // A start in words carries no command-only grant or implied costly effect.
       'A request in words is a plain-language start: it carries no grant that only `/hill-climb` gives, such as discarding rejected attempts (Recording), and implies no paid or external effect and no onward delivery.',
       'for example during `/grill` before alignment is confirmed',
-      'start nothing: no baseline measurement, branch, notebook, or worker',
+      'start no climb: no baseline measurement, climb branch, notebook, or attempt worker',
+      // Preparation forbids starting a climb, not a premise check the invoking request already covers.
+      'A premise check the invoking request already covers, such as a `/grill` verification experiment, starts no climb and is not a baseline; this skill grants no experiment of its own.',
       // Open decisions use the grilling method through a native load, not a copy of it.
       'load the native `grilling` skill, or reuse it if already loaded',
       // Naming a costly effect is not consent to it.
@@ -1868,7 +1899,7 @@ describe('skill content', () => {
       "Selecting an agent that can implement, such as Hive Builder, and asking again is the operator's choice",
       // Authority: the explicit request, not loading, history or a bare alignment confirmation.
       "The operator's explicit request in this turn authorizes implementing the agreed outcome and the current additional instructions",
-      'Loading this skill, earlier history, and a bare confirmation at the end of `/grill` or `/interview` authorize nothing by themselves',
+      'Loading this skill, earlier history, and a bare confirmation at the end of `/grill` authorize nothing by themselves',
       'New scope, an external effect such as push, publish, or deploy, and any Hive feature, plan, or task need their own authority',
       // Scope reconstruction and gap closing.
       'newer instructions overriding older ones',
@@ -3671,24 +3702,24 @@ describe('host sections in packaged skills', () => {
   it('runs grilling research beside the questions on v2 and before the dependent question on v1', () => {
     const v1 = rendered('grilling/SKILL.md', OPENCODE_V1_PROFILE);
     const v2 = rendered('grilling/SKILL.md', V2);
-    expect(v2).toContain('After a launch, continue with the next operator question or check that does not depend on that lane.');
-    expect(v2).toContain('Wait for an outstanding final report only at a true dependency barrier, when every remaining material question or conclusion depends on pending evidence.');
-    // Confirmation waits on settlement itself, separately from any evidence dependency or report already received.
-    expect(v2).toContain('Alignment confirmation depends on the settlement of every lane you launched, even when no remaining question needs its evidence, the evidence became moot, or its terminal report already arrived.');
-    expect(v2).toContain('A terminal report ends the wait for that report. Settlement after it is a separate check of the whole child tree under `## Native Subagent Wait`.');
+    // v2 keeps asking independent questions while children and background shell commands run, and waits only at a barrier.
+    // Overlap is conditional: an explicit no-background instruction keeps the loop serial.
+    expect(v2).toContain('A `subagent()` call returns a launch receipt, and a long `shell` command can run in the background. Unless you were told not to work in the background, keep asking the operator questions and running checks that do not depend on a launched lane.');
+    expect(v2).toContain('Wait only at a true dependency barrier, when every remaining material question or conclusion depends on pending evidence; then end the turn without polling or launching a duplicate lane, and resume the same loop when the result arrives.');
+    // Runtime semantics stay with the wait section instead of being copied.
+    expect(v2).toContain('`## Native Subagent Wait` in your system prompt, where present, defines final reports and settlement.');
+    // Confirmation waits on settlement of the whole child tree and of background shell commands, even after a terminal report.
+    expect(v2).toContain('`## Native Subagent Wait` defines when a child is settled; its final report alone may not show that.');
     expect(v2).toContain("When a lane's work is known to be still running, end the turn and wait for it to settle before you ask for confirmation, without polling or launching a duplicate lane.");
     // The shared confirmation gate survives host rendering on both hosts.
     for (const host of [v1, v2]) {
-      expect(host).toContain('Before you ask for alignment confirmation, every material lane must be settled: its result incorporated, its failure recorded as an explicit gap, or the lane stopped as unneeded.');
-      expect(host).toContain('When settlement cannot be established, report the gap and leave alignment unconfirmed.');
+      expect(host).toContain('Before you ask for alignment confirmation, settle and clean up everything you started');
+      expect(host).toContain('While anything is unsettled, report it and leave alignment unconfirmed.');
     }
-    expect(v2).toContain('end the turn and wait for the child\'s final report instead of polling or launching a duplicate lane, and resume the same loop when it arrives');
     expect(v1).toContain('A `task()` call blocks until its child returns, so research does not run while you ask.');
     expect(v1).toContain('never describe research as running in the background');
-    expect(v1).toContain('A returned `task()` call settles its lane.');
-    // v2 settlement covers the whole child tree, so a failed or cancelled lane whose descendants may still run is not settled.
-    expect(v2).toContain('A lane is settled only when its whole child tree has settled under those rules, including after an error or cancellation report or a stop as unneeded: a failed result stays an explicit gap, but it does not settle a lane whose shell commands or descendant work may still run.');
-    expect(v1).not.toMatch(/child tree|Alignment confirmation depends on the settlement/);
+    expect(v1).toContain('A returned `task()` call settles its child.');
+    expect(v1).not.toMatch(/child tree|Background `shell`/);
     // The shared overview stays host-neutral, so v1 never hears that research overlaps its questions.
     expect(v1).not.toMatch(/launch receipt|After a launch|beside the questions|runs in the background|while (they|it) runs?/);
   });

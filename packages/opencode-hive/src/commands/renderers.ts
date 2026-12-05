@@ -82,14 +82,6 @@ function missingSkillStop(skill: string): string {
   return `If the \`${skill}\` skill is unavailable, disabled, or ambiguous, say what is missing and stop. Do not search generated skill caches for a copy, switch agents, or improvise the method.`;
 }
 
-/** `/grill` and `/interview` share the method; only their endpoint and output differ. */
-function grillingInstructions(context: HiveCommandContext): Pick<CommandSectionInput, 'doItems' | 'doNotItems'> {
-  return {
-    doItems: [`Load the \`grilling\` skill with ${skillCall(context.host, 'grilling')} and run the whole interaction as its continuous loop in this invocation.`],
-    doNotItems: [missingSkillStop('grilling')],
-  };
-}
-
 export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
   sharpen(args, context) {
     return renderHybridCommand('sharpen', context, {
@@ -104,22 +96,15 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
     });
   },
 
-  interview(args, context) {
-    return renderHybridCommand('interview', context, {
-      details: ['Command: /interview', `Topic: ${topicOrCurrent(args, 'clarify the operator idea')}`],
-      ...grillingInstructions(context),
-      outputItems: [
-        "## Interview Summary and ## Recommended Next Step, then the skill's three-way alignment confirmation; or the missing-skill stop reason.",
-      ],
-    });
-  },
-
   grill(args, context) {
     return renderHybridCommand('grill', context, {
-      details: ['Command: /grill', `Context: ${topicOrCurrent(args, 'the context supplied in this conversation')}`],
-      ...grillingInstructions(context),
+      details: [operatorText('grill', args)],
+      doItems: [
+        `Load the \`grilling\` skill with ${skillCall(context.host, 'grilling')} and run the whole interaction as its continuous loop in this invocation, with the operator text above as the subject. Blank text means the idea or context this conversation is about.`,
+      ],
+      doNotItems: [missingSkillStop('grilling')],
       outputItems: [
-        "The skill's alignment brief, then the skill's three-way alignment confirmation; or the missing-skill stop reason.",
+        'The outcome the `grilling` skill defines, or the missing-skill stop reason.',
       ],
     });
   },

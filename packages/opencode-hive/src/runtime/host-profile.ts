@@ -191,7 +191,6 @@ export function renderRequestGuidance(profile: HostProfile, capabilities: Reques
 export function renderSubagentWait(profile: HostProfile, capabilities: RequestCapabilities): string {
   if (!profile.backgroundSubagents) return '';
   const call = nativeCall(profile);
-  const { continuationField } = profile.nativeTask;
   const primary = capabilities.child === false;
   const launch = capabilities.tools.has(profile.nativeTask.tool);
   const live = [
@@ -209,11 +208,11 @@ export function renderSubagentWait(profile: HostProfile, capabilities: RequestCa
     : '';
   return `\n## Native Subagent Wait
 
-On this host every \`${call}\` call runs its child in the background and returns a launch receipt (status \`running\` and the child's \`${continuationField}\`), not the child's result. The host later posts a subagent report message for that \`${continuationField}\` each time the child stops, with a \`state\` attribute:
-- \`state="running"\` is interim: the child stopped while its own background work (a \`${profile.shell.tool}\` command, a helper subagent, a script) still runs. Its text is not the result.
-- \`state="completed"\` is the final report, and its text is the child's result. \`state="error"\` and \`state="cancelled"\` end that execution: handle them as a failed or interrupted worker run. Any \`${profile.shell.tool}\` commands and descendant jobs the child had already moved to the background may still run, so confirm that the child's tree has settled before you start overlapping work.
+A \`${call}\` call returns a launch receipt, not the child's result. Each report on that child carries a \`state\` attribute:
+- \`state="running"\` is interim: the child stopped while its own background work still runs. Its text is not the result.
+- \`state="completed"\` is the final report, and its text is the child's result. \`state="error"\` and \`state="cancelled"\` are final reports of a failed or interrupted worker run.
 
-When an instruction calls a \`${call}\` call blocking or treats its return as the result, wait for the child's final report instead. Until it arrives, continue only independent work, then end your turn; do not poll, sleep, or repeat the launch, and make no lifecycle decision (accept, integrate, retry, replace, clean up) from a launch receipt or an interim report.
+A child is settled when no job, queued inbox input, or active execution remains in its session tree; after an interrupted or uncertain run its final report does not show that, so check before overlapping work. Where an instruction calls a \`${call}\` call blocking or treats its return as the result, wait for the child's final report instead, and make no lifecycle decision (accept, integrate, retry, replace, clean up) from a launch receipt or an interim report. When told not to run work in the background, wait through interim reports for each launch's final report before other work; checking or stopping it when the operator asks or its liveness is uncertain stays allowed.
 
 ${operatorUpdates}${closing}\n`;
 }
@@ -228,14 +227,14 @@ function renderBackgroundShell(profile: HostProfile, capabilities: RequestCapabi
   if (!profile.backgroundSubagents || !capabilities.tools.has(shell)) return '';
   return `\n## Background Shell Commands
 
-Whether a \`${shell}\` command that outlives its timeout stops or keeps running in the background follows the \`${shell}\` tool's description and the host's configuration. Interrupting a session does not stop \`${shell}\` commands or descendant jobs it already moved to the background. Treat a backgrounded command as running until its completion is reported, and keep one active writer or mutating \`${shell}\` command per worktree or shared resource.\n`;
+Whether a \`${shell}\` command that outlives its timeout stops or keeps running in the background follows the \`${shell}\` tool's description and the host's configuration. Interrupting a session does not stop \`${shell}\` commands or descendant jobs it already moved to the background. Treat a backgrounded command as running until its completion is reported, and keep one active writer or mutating \`${shell}\` command per worktree or shared resource. When told not to work in the background, run \`${shell}\` commands in the foreground.\n`;
 }
 
 /** Which settled children may be continued, as `dispatch.ts` admits them. Shared by the wait section and unbound text. */
 function renderContinuationRule(profile: HostProfile): string {
   const { agentField, continuationField } = profile.nativeTask;
   const resumable = [...RESUMABLE_SUBAGENT_ROLES].map((role) => `\`${role}\``).join(', ');
-  return `A \`${continuationField}\` follow-up cannot deliver new evidence or scope to a child whose final report you have not received, whatever its role: keep that material until the final report arrives, then decide whether another pass is needed. Only a settled child of a resumable role (${resumable}, or a custom agent derived from one) may be continued with \`${continuationField}\`, on the same \`${agentField}\` and the same task or investigation, for one or two bounded follow-ups. Scouts, reviewers, advisors, and \`hive-helper\` are one-shot. A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${continuationField}\`.`;
+  return `Hold new evidence or scope for a child until its final report, though the launch receipt offers a \`${continuationField}\` follow-up. Hive continues only a settled child: one of a resumable role (${resumable}, or a custom agent derived from one) may be continued with \`${continuationField}\`, on the same \`${agentField}\` and the same task or investigation, for one or two bounded follow-ups. Scouts, reviewers, advisors, and \`hive-helper\` are one-shot. A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${continuationField}\`.`;
 }
 
 /**
@@ -245,7 +244,7 @@ function renderContinuationRule(profile: HostProfile): string {
 export function subagentWaitInstruction(profile: HostProfile): string {
   if (!profile.backgroundSubagents) return '';
   const { continuationField } = profile.nativeTask;
-  return `On this host every \`${nativeCall(profile)}\` call returns a launch receipt (status \`running\` and the child's \`${continuationField}\`), not the child's result. Wait for the child's final report, a subagent report with \`state="completed"\`, \`state="error"\`, or \`state="cancelled"\`, before any decision that depends on it; a \`state="running"\` report is an interim stop, and an error or cancellation report is a failed or interrupted run. ${renderContinuationRule(profile)}`;
+  return `A \`${nativeCall(profile)}\` call returns a launch receipt (status \`running\` and the child's \`${continuationField}\`), not the child's result. Wait for the child's final report, a subagent report with \`state="completed"\`, \`state="error"\`, or \`state="cancelled"\`, before any decision that depends on it; a \`state="running"\` report is an interim stop, and an error or cancellation report is a failed or interrupted run. ${renderContinuationRule(profile)}`;
 }
 
 /**

@@ -17,14 +17,9 @@ const EXPECTED_COMMANDS = [
     description: 'Deepen and reframe a prompt or rough idea into a sharper rewritten prompt, without acting on it',
   },
   {
-    key: 'interview',
-    name: '/interview',
-    description: 'Clarify an idea toward shared understanding, with no fixed next step',
-  },
-  {
     key: 'grill',
     name: '/grill',
-    description: 'Pressure-test supplied context until scope and acceptance criteria are agreed, then recommend the next step unless the operator already asked for the next stage',
+    description: 'Pressure-test an idea or supplied context into shared understanding, checking its facts between questions, then recommend the next step unless the operator already asked for one',
   },
   {
     key: 'investigate',
@@ -179,9 +174,10 @@ describe('HIVE_COMMANDS', () => {
           ? [
               "When a worker's lifecycle is uncertain (no final report, a cancellation acknowledgement, or an error or cancellation report or closed record), inspect, wait, or ask instead of launching an overlapping writer",
               // An unbound command can run under a non-Hive agent without the wait section, so it carries the rules itself.
-              `every \`${host.nativeTask.tool}()\` call returns a launch receipt (status \`running\` and the child's \`${host.nativeTask.continuationField}\`), not the child's result`,
+              `A \`${host.nativeTask.tool}()\` call returns a launch receipt (status \`running\` and the child's \`${host.nativeTask.continuationField}\`), not the child's result`,
               'a `state="running"` report is an interim stop, and an error or cancellation report is a failed or interrupted run',
-              `Only a settled child of a resumable role (\`forager-worker\`, \`forager-investigator\`, \`architect-planner\`, or a custom agent derived from one) may be continued with \`${host.nativeTask.continuationField}\`, on the same \`${host.nativeTask.agentField}\` and the same task or investigation, for one or two bounded follow-ups`,
+              `Hold new evidence or scope for a child until its final report, though the launch receipt offers a \`${host.nativeTask.continuationField}\` follow-up`,
+              `Hive continues only a settled child: one of a resumable role (\`forager-worker\`, \`forager-investigator\`, \`architect-planner\`, or a custom agent derived from one) may be continued with \`${host.nativeTask.continuationField}\`, on the same \`${host.nativeTask.agentField}\` and the same task or investigation, for one or two bounded follow-ups`,
               'Scouts, reviewers, advisors, and `hive-helper` are one-shot',
               `A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${host.nativeTask.continuationField}\``,
             ]
@@ -222,60 +218,48 @@ describe('HIVE_COMMANDS', () => {
     }
   });
 
-  it('routes /grill into the shared continuous grilling loop and /interview into the same engine on every host', () => {
+  it('routes /grill into the grilling loop as a thin adapter whose body owns the experiment grant, on every host', () => {
+    const prose = '  is the retry "fix" sound? -- $ARGUMENTS-style text\n\nan idea, not a spec\n';
     for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
       }));
-      const grill = commands.grill.run('a migration proposal');
-      const interview = commands.interview.run('an idea');
-      expect(grill).toContain('Context: a migration proposal');
-      // Each payload names its own command, so the primaries' grilling exception can tell it was invoked.
-      expect(grill).toContain('Command: /grill\n');
-      expect(interview).toContain('Command: /interview\n');
-      expect(grill).not.toContain('/interview');
-      for (const output of [grill, interview]) {
-        expect(output).toContain(`Load the \`grilling\` skill with ${skillCall(host, 'grilling')} and run the whole interaction as its continuous loop in this invocation.`);
-        // The missing-skill stop is both a do-not rule and a permitted output, so the two sections agree.
-        expect(output).toContain('If the `grilling` skill is unavailable, disabled, or ambiguous, say what is missing and stop.');
-        expect(output).toContain('; or the missing-skill stop reason.');
-        // The wrappers defer to the skill instead of restating its method, transport, falsification policy, or close.
-        for (const methodPhrase of ['Falsify before settling', 'per turn', 'Get your bearings', 'a short pro, a short con', 'does not settle a decision', 'highest-ambiguity', 'compact progress', 'one material', 'readback', 'verified facts', 'Verify repository facts']) {
-          expect(output, methodPhrase).not.toContain(methodPhrase);
-        }
+      expect(commands.grill.agent).toBeUndefined();
+      const grill = commands.grill.run(prose);
+      // The operator text is wrapped whole and names the command, so the primaries' grilling exception can tell it ran.
+      expect(grill).toContain(`Operator text after /grill (blank when none):\n<operator-text>\n${prose}\n</operator-text>`);
+      expect(grill.split('<operator-text>').length).toBe(2);
+      expect(grill).toContain(`Load the \`grilling\` skill with ${skillCall(host, 'grilling')} and run the whole interaction as its continuous loop in this invocation, with the operator text above as the subject. Blank text means the idea or context this conversation is about.`);
+      // The missing-skill stop is both a do-not rule and a permitted output, so the two sections agree.
+      expect(grill).toContain('If the `grilling` skill is unavailable, disabled, or ambiguous, say what is missing and stop.');
+      // The skill owns the outcome (brief, confirmation, next step or an already-requested stage), so the wrapper only points at it.
+      expect(grill).toContain('The outcome the `grilling` skill defines, or the missing-skill stop reason.');
+      expect(grill).not.toContain('next-step recommendation');
+      // The adapter defers to the skill for the method, the brief, and the next-step menu instead of restating them.
+      for (const methodPhrase of ['Falsify before settling', 'per turn', 'Get your bearings', 'a short pro, a short con', 'does not settle a decision', 'one material', 'readback', '/hive-plan when', '/implement when', 'acceptance criteria', 'tell me which one to select']) {
+        expect(grill, methodPhrase).not.toContain(methodPhrase);
       }
-      // /grill settles scope and acceptance criteria on supplied context, then recommends the step the result warrants
-      // instead of always handing off to /hive-plan; it still runs none of those steps itself.
-      expect(grill).toContain('settle the scope, constraints, non-goals, and acceptance criteria the next step will need, with the consequences of the decisions that shape them');
-      // The wrapper's output contract carries no unconditional recommendation; the body owns its condition.
-      expect(grill).toContain("The skill's alignment brief, then the skill's three-way alignment confirmation; or the missing-skill stop reason.");
-      expect(grill).toContain("Once we're aligned, unless I already asked for the next stage, recommend the next step the result calls for");
-      // The earlier wrapper output item and the unconditional body sentence must not return beside the conditional body.
-      expect(grill).not.toContain('After confirmation, recommend the next step');
-      expect(grill).not.toContain("Once we're aligned, recommend the next step");
-      for (const nextStep of ['a direct answer when that settles it', '/implement when the scope is clear enough to build as ad-hoc work', '/hive-plan when it needs a reviewed plan and task breakdown', '/hill-climb when the goal is a measurable result to improve step by step against an existing check', '/investigate when an open question needs evidence first']) {
-        expect(grill, nextStep).toContain(nextStep);
-      }
-      // Under a role that cannot run the recommended step, /grill names the selection instead of switching.
-      expect(grill).toContain("Recommend it with the agent I'm on in mind: if that step needs another agent, such as one that can implement ad-hoc work for /implement, tell me which one to select; don't switch for me");
-      expect(grill).toContain("During grilling, don't implement anything, create a Hive feature or other Hive state, or show me your internal dependency frontier");
-      expect(grill).toContain("Follow-on work after alignment follows the skill's separate-action boundary");
-      expect(grill).not.toContain('name `/hive-plan` as the handoff');
-      expect(grill).not.toContain('plan-ready');
-      expect(grill).not.toContain('grilling does not run it');
-      expect(grill).not.toContain('Aim the alignment at a plan');
-      expect(grill).not.toContain('disagreements, and open questions');
-      expect(grill).not.toContain('implementation-brief');
-      // /interview stays flexible: no mandatory brief funnel, any fitting next step, and its own output contract.
-      expect(interview).toContain("## Interview Summary and ## Recommended Next Step, then the skill's three-way alignment confirmation; or the missing-skill stop reason.");
-      expect(interview).not.toContain('acceptance criteria');
-      expect(interview).toContain('such as an answer, ad-hoc work, `/hive-plan`, or none');
-      expect(interview).toContain('let the idea decide the endpoint: an answer, a decision, ad-hoc work, or a plan');
-      expect(interview).toContain('When more than one next step is reasonable, add the main alternative with a pro and con for each');
-      expect(interview).toContain("Follow-on work after alignment follows the skill's separate-action boundary");
-      expect(interview).not.toContain('/implementation-brief');
-      expect(interview).not.toContain('Context For');
+      // The body speaks as the operator, covers ideas as well as supplied context, and lets the subject set the endpoint.
+      for (const required of [
+        'Grill me on this until we both understand it the same way.',
+        'It may be an idea or context I supplied; pressure-test it and let it decide where we end up, whether that is an answer, a decision, or work to hand on',
+        // The invocation, not the skill, grants local disposable verification experiments without a per-run question.
+        'Check the facts as we go, including the ones in my answers.',
+        'you may run local, disposable experiments that verify a premise without asking me each time',
+        // Anything that may write runs only in a disposable placement or scratch copy; the operator checkout gets read-only probes.
+        'Anything that may write, including builds, installs, and test runs, runs only in a Hive ad-hoc experiment placement you create and clean up yourself or in a scratch copy outside my checkout; in my checkout, run read-only probes only.',
+        'If neither can carry an experiment faithfully, tell me the gap instead of running it in my checkout.',
+        "This doesn't cover a product patch, a commit or merge, or durable Hive state: no feature, plan, task, context, Worklog, exploration, constraint, route change, or retained checkout.",
+        // Evidence retention stays in the body because an unmanaged agent may lack the Experiments method.
+        "Keep the evidence outside anything you dispose of, and settle and clean up what you started, as the skill requires, before you ask me to confirm alignment; a cleanup that doesn't complete stays open as a blocker and is never forced.",
+        'Anything paid, external, or non-disposable needs my explicit go-ahead; ordinary public-source research and the delegation your role already allows stay fine.',
+        "Your role's tools still decide what you can actually run or send, and this covers this /grill invocation only.",
+        "During grilling, don't implement anything or show me your internal dependency frontier.",
+        "Follow-on work after alignment follows the skill's separate-action boundary.",
+      ]) expect(grill, required).toContain(required);
+      expect(commands.grill.run('')).toContain('<operator-text>\n\n</operator-text>');
+      expect(grill).not.toMatch(/\btask\(|subagent\(|subagent_type/);
     }
   });
 

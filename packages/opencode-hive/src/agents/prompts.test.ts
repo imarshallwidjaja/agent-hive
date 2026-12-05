@@ -1273,7 +1273,7 @@ describe('Multi-plan feature routing guidance', () => {
   });
 });
 
-describe('/grill and /interview primary-agent mode exception', () => {
+describe('/grill primary-agent mode exception', () => {
   const routedPrimaryPrompts = [
     ['Hive', QUEEN_BEE_PROMPT],
     ['Architect', ARCHITECT_BEE_PROMPT],
@@ -1300,6 +1300,8 @@ describe('/grill and /interview primary-agent mode exception', () => {
   const grillingOverrides = [
     "The skill's question transport and turn-ending rules override this prompt's conflicting `question()` and turn-ending rules",
     "The skill's Research Scheduling overrides delegation, concurrency, fan-out, and quota defaults, and its absence of a fixed question cap overrides search and round caps",
+    // Overlapping evidence work keeps the resource safety rules it would otherwise override.
+    'Experiments serialization, one writer per resource, and an explicit no-background instruction still hold',
   ];
 
   it('gives the skill precedence over conflicting primary rules once in every public primary', () => {
@@ -1310,11 +1312,12 @@ describe('/grill and /interview primary-agent mode exception', () => {
       }
     }
     for (const phrase of [
-      'load and follow the `grilling` skill; the command sets the endpoint and the skill owns the method',
+      'When `/grill` is invoked, load and follow the `grilling` skill; the command states what the invocation authorizes and the skill owns the method',
       'For that invocation the skill takes precedence over conflicting rules elsewhere in this prompt',
-      'Automatic planning, phase routing, execution, and Hive-state persistence are suspended: create no Hive state, implement nothing, and start no follow-on work',
+      // Workflow persistence stops; only the command-covered experiment placement's own metadata may be written.
+      'Automatic planning, phase routing, execution, and Hive-state persistence are suspended: implement nothing, start no follow-on work, and persist no Hive state beyond the metadata of an experiment placement you create and clean up under the command',
       'As the primary you ask the questions yourself; a delegated child still returns its clarification question to its parent',
-      "Your role's tool and delegation limits still apply; this exception grants no authority",
+      "Your role's tool and delegation limits still apply; this exception grants no authority beyond the command's",
       "The skill's Separate Action Boundary governs what follows confirmed alignment",
       'only when the operator invokes another command or explicitly requests another action',
     ]) expect(GRILLING_COMMAND_EXCEPTION_PROMPT, phrase).toContain(phrase);
@@ -1337,7 +1340,7 @@ describe('/grill and /interview primary-agent mode exception', () => {
       'create no feature, plan, task, or draft, do not select a feature, and do not delegate plan authoring in its place',
       // Preparing a climb is conversation; a /hill-climb invocation ends with the named limit.
       'A `/hill-climb` invocation ends with that named limit; preparing a climb belongs to conversation that does not invoke the command',
-      'A plain implementation request, execution of an approved feature plan, and `/grill`, `/interview`, or `/hive-plan` follow the rules elsewhere in this prompt',
+      'A plain implementation request, execution of an approved feature plan, and `/grill` or `/hive-plan` follow the rules elsewhere in this prompt',
     ];
     for (const [name, prompt] of routedPrimaryPrompts) {
       for (const phrase of required) expect(prompt, `${name}: ${phrase}`).toContain(phrase);
@@ -2147,6 +2150,9 @@ describe('Review runtime exercise', () => {
       'An authorized implementation, debugging, investigation, or feasibility mission covers the local disposable setup its experiments need',
       'and goal-driven exploration inside it, with no further question',
       'Planning or advice alone does not cover running arbitrary code',
+      // `/grill` is the one advice command whose invocation covers disposable premise checks, and never the original-checkout fallback.
+      'A `/grill` invocation covers the local disposable premise checks its command allows.',
+      'When the placement cannot carry the candidate faithfully, a `/grill` experiment reports the gap; any other worker may run in the original checkout only if',
       'ask the operator once, naming its purpose, candidate, and effects; a child session returns that request to its parent',
       'A new paid, external, or non-disposable effect',
       'needs authority that names it',
@@ -3723,8 +3729,14 @@ describe('README.md documentation', () => {
         expect(content).toContain('each answer returns to the same run, which keeps researching, checking, and asking until you confirm alignment or stop it');
         expect(content).toContain('each plain chat question waits for your reply and the next turn resumes the same loop');
         expect(content).toContain('a plain preference is simply noted as settled');
-        expect(content).toContain('Every material research lane settles before the confirmation');
-        expect(content).toContain('each owned by a direct read or, when useful and permitted, one bounded research child, never duplicated and never started per answer');
+        // Every lane and owned resource settles and is cleaned up before confirmation; an unsettled one blocks it.
+        expect(content).toContain('reports what is left as an open blocker and leaves alignment unconfirmed');
+        expect(content).toContain('no fixed schedule or lane count');
+        expect(content).not.toContain('never started per answer');
+        // The invocation, not the skill, authorizes disposable experiments, and `/interview` is gone.
+        expect(content).toContain('local, disposable experiments');
+        expect(content).toContain('skill alone authorizes no experiment');
+        expect(content).toContain('`/interview` has been removed');
         // Delegation is optional per slice; the earlier wording forced a child for every slice.
         expect(content).not.toContain('one bounded research child for each independent evidence slice');
         // The /grill recommendation follows the command body's condition instead of always firing.
@@ -3734,17 +3746,18 @@ describe('README.md documentation', () => {
         expect(content).toContain('delegated child');
       }
       // Dedicated mode selects the planner as the primary for grilling; the commands are not routed to a delegated Architect.
-      expect(readmeContent).toContain('| `/interview`, `/grill` | Runs under the selected primary; binds none.');
+      expect(readmeContent).toContain('| `/grill` | Runs under the selected primary; binds none.');
 
-      expect(rootReadmeContent).toContain('Pressure-test supplied context into confirmed decisions, constraints, scope and acceptance criteria, then get a recommended next step unless you already asked for the next stage');
+      expect(rootReadmeContent).toContain('Pressure-test an idea or supplied context into confirmed shared understanding, with facts checked between questions, then get a recommended next step unless you already asked for the next stage');
       // Each /grill summary row carries the recommendation's condition itself; a detailed paragraph elsewhere does not count.
       for (const [doc, content] of [['README.md', rootReadmeContent], ['packages/opencode-hive/README.md', readmeContent], ['docs/OPERATOR-GUIDE.md', operatorGuideContent]] as const) {
-        const rows = content.split('\n').filter((line) => /^\| `\/grill[ `]/.test(line));
+        const rows = content.split('\n').filter((line) => /^\| `\/grill[ `]/.test(line) && !line.includes('Runs under the selected primary'));
         expect(rows, doc).toHaveLength(1);
         expect(rows[0], doc).toContain('unless you already asked for the next stage');
       }
       expect(rootReadmeContent).not.toContain('Plan-ready alignment');
-      expect(rootReadmeContent).toContain('Flexible clarification of an idea, including ad-hoc work');
+      // `/interview` is removed with no alias; no summary table offers it.
+      for (const content of [rootReadmeContent, readmeContent, operatorGuideContent]) expect(content).not.toMatch(/^\| `\/interview/m);
       expect(rootReadmeContent).not.toContain('implementation-brief handoff');
     });
   });
@@ -4481,15 +4494,24 @@ describe('host-rendered policy', () => {
     for (const host of [V2_CODEMODE, V2_DIRECT]) {
       const wait = renderSubagentWait(host, capabilities(PRIMARY_TOOLS));
       expect(renderRequestGuidance(host, capabilities(PRIMARY_TOOLS))).toContain(wait);
-      expect(wait).toContain('every `subagent()` call runs its child in the background and returns a launch receipt (status `running` and the child\'s `sessionID`), not the child\'s result.');
+      // The stock tool already explains background launch and polling; the section keeps Hive's terms and contracts.
+      expect(wait).toContain('A `subagent()` call returns a launch receipt, not the child\'s result.');
+      for (const stock of ['runs its child in the background', 'do not poll, sleep, or repeat the launch', 'continue only independent work, then end your turn']) expect(wait, stock).not.toContain(stock);
       // The report is named by its `state` attribute, not by a message tag that differs between host versions.
       expect(wait).not.toContain('<subagent');
-      expect(wait).toContain('- `state="running"` is interim: the child stopped while its own background work (a `shell` command, a helper subagent, a script) still runs. Its text is not the result.');
-      expect(wait).toContain('- `state="completed"` is the final report, and its text is the child\'s result. `state="error"` and `state="cancelled"` end that execution: handle them as a failed or interrupted worker run. Any `shell` commands and descendant jobs the child had already moved to the background may still run, so confirm that the child\'s tree has settled before you start overlapping work.');
+      expect(wait).toContain('- `state="running"` is interim: the child stopped while its own background work still runs. Its text is not the result.');
+      expect(wait).toContain('- `state="completed"` is the final report, and its text is the child\'s result. `state="error"` and `state="cancelled"` are final reports of a failed or interrupted worker run.');
+      // Settled is the term skills point at; an error or cancellation does not settle a child whose tree may still run.
+      // Settled matches the host reads Hive admits a continuation on: jobs, queued inbox input and active executions in the tree.
+      expect(wait).toContain('A child is settled when no job, queued inbox input, or active execution remains in its session tree; after an interrupted or uncertain run its final report does not show that, so check before overlapping work.');
+      // No-background waits serially through interim reports, but a requested status check or stop stays allowed.
+      expect(wait).toContain("When told not to run work in the background, wait through interim reports for each launch's final report before other work; checking or stopping it when the operator asks or its liveness is uncertain stays allowed.");
+      expect(wait).not.toContain('make no other tool call');
       expect(wait).toContain('make no lifecycle decision (accept, integrate, retry, replace, clean up) from a launch receipt or an interim report.');
-      expect(wait).toContain('A `sessionID` follow-up cannot deliver new evidence or scope to a child whose final report you have not received, whatever its role: keep that material until the final report arrives, then decide whether another pass is needed.');
-      // The resumable roles come from the role policy Hive enforces at dispatch.
-      expect(wait).toContain('Only a settled child of a resumable role (`forager-worker`, `forager-investigator`, `architect-planner`, or a custom agent derived from one) may be continued with `sessionID`, on the same `agent` and the same task or investigation');
+      // The stock receipt invites a follow-up to a running child; the agent holds it, and dispatch admits only a settled child.
+      expect(wait).toContain('Hold new evidence or scope for a child until its final report, though the launch receipt offers a `sessionID` follow-up.');
+      // The resumable roles come from the role policy Hive enforces at dispatch; the follow-up bound is prompt policy.
+      expect(wait).toContain('Hive continues only a settled child: one of a resumable role (`forager-worker`, `forager-investigator`, `architect-planner`, or a custom agent derived from one) may be continued with `sessionID`, on the same `agent` and the same task or investigation, for one or two bounded follow-ups.');
       expect(wait).toContain('Scouts, reviewers, advisors, and `hive-helper` are one-shot.');
       expect(wait).toContain('A new task, an independent review or challenge pass, and a retry after a dead end always omit `sessionID`.');
       expect(wait).toContain('Call `hive_background_status` only when a child\'s or its descendants\' liveness is uncertain (an interrupted run, a timeout, a restart, or an operator question or instruction about running work).');
@@ -4505,7 +4527,7 @@ describe('host-rendered policy', () => {
       // A primary that holds only the live child tools, and cannot launch, still gets the operator-update rule.
       const liveOnly = renderSubagentWait(host, capabilities(PRIMARY_TOOLS.filter((name) => name !== 'subagent')));
       expect(liveOnly).toContain(updates[0]);
-      expect(liveOnly).not.toContain('Only a settled child of a resumable role');
+      expect(liveOnly).not.toContain('Hive continues only a settled child');
       // An unknown parent can launch but is not a known primary: no live child tools and no operator-update rule.
       const unknownParent = renderSubagentWait(host, capabilities(PRIMARY_TOOLS, { child: undefined }));
       expect(unknownParent).toContain('wait for the child\'s final report instead');
@@ -4538,6 +4560,7 @@ describe('host-rendered policy', () => {
     expect(shell).toContain("Whether a `shell` command that outlives its timeout stops or keeps running in the background follows the `shell` tool's description and the host's configuration.");
     expect(shell).toContain('Interrupting a session does not stop `shell` commands or descendant jobs it already moved to the background.');
     expect(shell).toContain('Treat a backgrounded command as running until its completion is reported, and keep one active writer or mutating `shell` command per worktree or shared resource.');
+    expect(shell).toContain('When told not to work in the background, run `shell` commands in the foreground.');
     expect(shell).not.toContain('Native Subagent Wait');
     expect(renderRequestGuidance(V2_CODEMODE, capabilities(['read'], { child: true, reads: [] }))).not.toContain('Background Shell Commands');
     for (const host of [OPENCODE_V1_PROFILE, V2_CODEMODE]) {

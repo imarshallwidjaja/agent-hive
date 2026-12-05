@@ -5,9 +5,9 @@ description: Use when an operator wants systematic questions, researched facts, 
 
 # Grilling
 
-Bring the operator and yourself to the same understanding: they understand what the evidence shows, and you understand what they decided and why. Work one decision at a time, from evidence where evidence is available. This interaction is conversation-scoped; do not persist state or create resume infrastructure.
+Bring the operator and yourself to the same understanding: they understand what the evidence shows, and you understand what they decided and why. Work one decision at a time, from evidence where evidence is available. This interaction is conversation-scoped: persist no durable workflow state and create no resume infrastructure.
 
-Orient before the first question, then run the loop below until no unresolved item could materially change shared understanding, and end the whole dialogue with an explicit three-way confirmation. The invoking command sets the endpoint; this skill owns the method.
+Orient before the first question, then run the loop below until no unresolved item could materially change shared understanding, and end the whole dialogue with an explicit three-way confirmation. This skill owns the method, the alignment brief, and the next-step recommendation. The invoking request owns authority: loading this skill grants none, so without a grant from that request your evidence work stays read-only.
 
 ## Continuous Loop
 
@@ -36,32 +36,42 @@ One invocation is one continuing loop: ask, take in the answer, state its conseq
 - Research discoverable facts instead of asking the operator. Label assumptions rather than presenting them as facts.
 - After every answer or evidence result, recompute the frontier. Accept revised answers, surface contradictions without silently choosing one, and record skipped items as unresolved unless they become immaterial.
 - When the operator corrects your explanation, a fact, or a recommendation, accept it, check its factual claims as below, say what changed in your account, and drop any question it made moot.
-- Falsify before settling. Test each material factual claim or assumption, including those inside operator answers, with a proportional check that could disprove it: read the source, run a read-only check, or look for a discriminating counterexample. Stay read-only unless the invocation already authorizes more. Resolve a discoverable fact before asking a question that depends on it. Accepting an operator preference settles the preference, not the facts it assumes: check only those factual premises, and research nothing to validate the preference itself.
+- Falsify before settling. Test each material factual claim or assumption, including those inside operator answers, with a proportional check that could disprove it: read the source, run a read-only check, look for a discriminating counterexample, or run an experiment the invocation authorizes. Resolve a discoverable fact before asking a question that depends on it. Accepting an operator preference settles the preference, not the facts it assumes: check only those factual premises, and research nothing to validate the preference itself.
 
 ## Research Scheduling
 
-Dependency, not a fixed order, decides when research runs: never ask a question or draw a conclusion before the evidence it depends on.
+Gather evidence actively between questions: research what the subject depends on, verify the factual premises in each answer, and, where the invocation authorizes local disposable experiments, run one when reading cannot settle a material premise. Dependency, not a fixed order, decides when evidence work runs: never ask a question or draw a conclusion before the evidence it depends on.
 
 - Use a direct read for a cheap, known lookup.
-- Split slow or material evidence needs into independently answerable, non-overlapping slices. Each slice has one owner: a direct read, or one bounded research lane when a permitted child is useful. Independent slices may fan out; never start a duplicate lane for a slice already covered, or a lane per operator answer.
-- No global minimum or maximum number of lanes, fixed research timing, or forced delegation applies. When delegation is unavailable, research directly; never turn a discoverable fact into an operator question because delegation is unavailable.
+- Split slow or material evidence needs into independently answerable, non-overlapping slices. Each slice has one owner: a direct read or check, an experiment you run, or one bounded research or experiment lane when a permitted child is useful. Independent slices may fan out; never start a duplicate lane for a slice already covered.
+- No fixed schedule, lane minimum or maximum, or forced delegation applies. When delegation is unavailable, research directly; never turn a discoverable fact into an operator question because delegation is unavailable.
+- Run experiments under your instructions' Experiments method where you have it, including its placement, evidence, and serialization of runs that share a mutable resource, and keep one writer per worktree or shared resource. An operator or assignment instruction not to work in the background still holds.
 
 <!-- hive-host opencode-v1 -->
-A `task()` call blocks until its child returns, so research does not run while you ask. Run the research a question depends on, directly or through a blocking call, before asking that question, and never describe research as running in the background. A returned `task()` call settles its lane.
+A `task()` call blocks until its child returns, so research does not run while you ask. Run the evidence work a question depends on, directly or through a blocking call, before asking that question, and never describe research as running in the background.
 <!-- /hive-host -->
 <!-- hive-host opencode-v2 -->
-A `subagent()` call returns a launch receipt and its child runs in the background. After a launch, continue with the next operator question or check that does not depend on that lane. Wait for an outstanding final report only at a true dependency barrier, when every remaining material question or conclusion depends on pending evidence. Then end the turn and wait for the child's final report instead of polling or launching a duplicate lane, and resume the same loop when it arrives. Your system prompt's `## Native Subagent Wait` section, where present, governs final reports and live child tools. A lane is settled only when its whole child tree has settled under those rules, including after an error or cancellation report or a stop as unneeded: a failed result stays an explicit gap, but it does not settle a lane whose shell commands or descendant work may still run.
-
-Alignment confirmation depends on the settlement of every lane you launched, even when no remaining question needs its evidence, the evidence became moot, or its terminal report already arrived. A terminal report ends the wait for that report. Settlement after it is a separate check of the whole child tree under `## Native Subagent Wait`. When a lane's work is known to be still running, end the turn and wait for it to settle before you ask for confirmation, without polling or launching a duplicate lane.
+A `subagent()` call returns a launch receipt, and a long `shell` command can run in the background. Unless you were told not to work in the background, keep asking the operator questions and running checks that do not depend on a launched lane. Wait only at a true dependency barrier, when every remaining material question or conclusion depends on pending evidence; then end the turn without polling or launching a duplicate lane, and resume the same loop when the result arrives. `## Native Subagent Wait` in your system prompt, where present, defines final reports and settlement.
 <!-- /hive-host -->
 
-Incorporate each result before any question or conclusion that depends on it, and say what it changed. Before you ask for alignment confirmation, every material lane must be settled: its result incorporated, its failure recorded as an explicit gap, or the lane stopped as unneeded. When settlement cannot be established, report the gap and leave alignment unconfirmed.
+Incorporate each result before any question or conclusion that depends on it, and say what it changed. When a result changes the premise of an earlier answer, say which answer and ask about it again.
 
-If research is unavailable or fails, disclose the gap and keep the fact unresolved, or carry it as an explicit assumption when progress requires one. Never guess.
+If research or an experiment is unavailable or fails, disclose the gap and keep the fact unresolved, or carry it as an explicit assumption when progress requires one. Never guess.
+
+## Settlement Before Confirmation
+
+Before you ask for alignment confirmation, settle and clean up everything you started, even when its evidence became moot or its report already arrived: children, your own shell commands and other processes, scratch copies, and experiment placements. Whatever the outcome, establish that its processes and descendants have stopped and that its owned resources are cleaned up. Separately, incorporate its result, or disclose a failed or stopped lane as an explicit gap. Unknown settlement or cleanup counts as unsettled. When cleanup refuses or completes only partly, keep the retained resource as an open blocker; never force the cleanup or interrupt a writer whose state is unclear. While anything is unsettled, report it and leave alignment unconfirmed.
+
+<!-- hive-host opencode-v1 -->
+A returned `task()` call settles its child.
+<!-- /hive-host -->
+<!-- hive-host opencode-v2 -->
+`## Native Subagent Wait` defines when a child is settled; its final report alone may not show that. When a lane's work is known to be still running, end the turn and wait for it to settle before you ask for confirmation, without polling or launching a duplicate lane.
+<!-- /hive-host -->
 
 ## Coverage And Finish
 
-No fixed question cap applies. Move to the alignment brief when no unresolved item could materially change shared understanding. If the operator says `wrap up`, stop expanding the frontier, state unresolved or skipped material items, and prepare alignment from current evidence. If the operator pauses or stops, stop asking, state settled and unresolved material items, including questions left unanswered or cancelled, and leave alignment unconfirmed.
+No fixed question cap applies. Move to the alignment brief when no unresolved item could materially change shared understanding. If the operator says `wrap up`, stop expanding the frontier and starting evidence work, settle what is running, state unresolved or skipped material items, and prepare alignment from current evidence. If the operator pauses or stops, stop asking and starting evidence work, stop and clean up what you started where that is safe, and state settled and unresolved material items, including questions left unanswered or cancelled and anything still running or retained; leave alignment unconfirmed.
 
 Finish with a compact alignment brief covering:
 
@@ -70,12 +80,12 @@ Finish with a compact alignment brief covering:
 - operator preferences
 - established facts with provenance and status
 - assumptions
-- constraints and scope
+- constraints and scope, with acceptance criteria when the subject is work to build or change
 - disagreements, contradictions, and corrections that changed an earlier answer
 - open questions, including any left unanswered or cancelled
-- open risks
+- open risks, including evidence gaps and retained resources
 
-The invoking command may name further content its endpoint needs. Give a full transcript of the questions and answers only when the operator asks for one, and build it from what is still available to you, naming any part that is missing instead of reconstructing it.
+Give a full transcript of the questions and answers only when the operator asks for one, and build it from what is still available to you, naming any part that is missing instead of reconstructing it.
 
 Then require an explicit three-way alignment confirmation, asked through the same question transport as the loop. Give each outcome its cost and benefit, and recommend Aligned only when no material item is open; otherwise recommend the outcome that closes the gap:
 
@@ -83,9 +93,13 @@ Then require an explicit three-way alignment confirmation, asked through the sam
 2. Aligned with named corrections: apply them, check any factual claims they introduce, ask any question they make material, then restate the corrected brief and ask for confirmation again. It costs another round and keeps the brief accurate.
 3. Not aligned: return to the loop with the single most material unresolved question, and confirm again once it settles. It costs the most time and is right when a material item is wrong or missing.
 
+## Next Step
+
+Once the operator confirms alignment, recommend the next step the result calls for: a direct answer or decision when that settles it, `/implement` when the scope is clear enough to build as ad-hoc work, `/hive-plan` when it needs a reviewed plan and task breakdown, `/hill-climb` when the goal is a measurable result to improve step by step against an existing check, `/investigate` when an open question needs evidence first, or none. When that step needs a different agent from the one running, name the agent to select instead of switching. When more than one step fits, give the main alternative with a pro and a con for each. When the operator already asked upfront for the next stage, name that stage instead of recommending one; it proceeds under the Separate Action Boundary without a second request.
+
 ## Separate Action Boundary
 
-Confirmed alignment ends the interaction. A bare confirmation is understanding only: planning, implementation, or any other follow-on work requires a separate operator request. Grilling itself creates no Hive feature, plan, or other Hive state.
+Confirmed alignment ends the interaction. A bare confirmation is understanding only: planning, implementation, or any other follow-on work requires a separate operator request. Grilling itself creates no Hive feature, plan, or other durable Hive state.
 
 An explicit instruction given upfront to continue after alignment, such as "then create a plan after alignment", is that request in advance. It authorizes the one next stage it names, only once alignment is confirmed, and you do not ask for authorization a second time. That stage runs under the active role's existing planning, approval, and tool boundaries; the instruction never implies approval, task sync, or execution.
 

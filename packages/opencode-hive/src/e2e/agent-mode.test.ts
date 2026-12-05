@@ -108,18 +108,15 @@ describe('agent registration', () => {
     // /implement pins no agent, model, variant or subtask, so the host runs it under the session's current selection.
     expect(Object.keys(config.command.implement).sort()).toEqual(['description', 'template']);
     const template: string = config.command.implement.template;
-    // /implement uses the same ordinary template substitution as /grill and /interview.
+    // /implement uses the same ordinary template substitution as /grill.
     expect(template).toContain('<operator-text>\n$ARGUMENTS\n</operator-text>');
     expect(template.match(/\$ARGUMENTS/g)).toHaveLength(1);
     expect(template).not.toMatch(/\$\d+/);
-    for (const name of ['grill', 'interview']) {
-      expect(config.command[name].template).toContain('$ARGUMENTS');
-      // v1 delivers the command's own name in the template, so the primary's grilling exception sees which command ran.
-      expect(config.command[name].template).toContain(`Command: /${name}\n`);
-      expect(Object.keys(config.command[name]).sort(), name).toEqual(['description', 'template']);
-    }
-    // The other unbound operator commands take the same single wrapped substitution and pin no agent.
-    for (const name of ['sharpen', 'hill-climb', 'investigate', 'walkthrough', 'handoff', 'merge-to-main']) {
+    expect(config.command.interview).toBeUndefined();
+    // v1 delivers the command's own name in the template, so the primary's grilling exception sees which command ran.
+    expect(config.command.grill.template).toContain('Operator text after /grill (blank when none):');
+    // The unbound operator commands take the same single wrapped substitution and pin no agent.
+    for (const name of ['grill', 'sharpen', 'hill-climb', 'investigate', 'walkthrough', 'handoff', 'merge-to-main']) {
       expect(Object.keys(config.command[name]).sort(), name).toEqual(['description', 'template']);
       const unboundTemplate: string = config.command[name].template;
       expect(unboundTemplate, name).toContain('<operator-text>\n$ARGUMENTS\n</operator-text>');
