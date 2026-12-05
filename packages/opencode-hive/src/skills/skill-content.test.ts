@@ -594,13 +594,6 @@ describe('skill content', () => {
         'Treat an explicit operator cancellation, pause, or stop as a stop',
         'If the operator pauses or stops, stop asking and starting evidence work, stop and clean up what you started where that is safe, and state settled and unresolved material items, including questions left unanswered or cancelled and anything still running or retained; leave alignment unconfirmed',
       ],
-      // A consequential answer becomes a decision consequence in the operator's terms; a plain preference stays plain.
-      'an answer returns': [
-        "After each answer, state its consequence in ordinary reply text before the next step, in the operator's own terms",
-        'what the answer settles, what it commits to or rules out, which factual premise, evidence, or pending research bears on it, and which decisions or questions became material or moot',
-        'A plain preference needs only the note that it is settled; do not manufacture implementation consequences for it',
-        'When a question gets no answer, say so',
-      ],
       // Research is scheduled by dependency and split into owned, non-overlapping slices with no global lane count, and
       // every material lane settles before the close.
       // Evidence work runs actively between questions, scheduled by dependency, with no schedule, quota, or per-answer ban.
@@ -680,9 +673,10 @@ describe('skill content', () => {
         'Say what a source establishes, what it only suggests, and what you could not find',
         'Never promote an inferred reason to a stated fact',
       ],
-      'every option has pros, cons, and a recommendation': [
-        'Give every option you present a short pro, a short con, and your recommendation with its reason',
+      'every option has grounded benefits, costs, and a recommendation': [
+        "**Explain each option you present.** Give its real benefits and costs, grounded in what you found: the files, behavior, constraints, or evidence that make the difference. Add a concrete example when it makes a cost or benefit easier to see.",
         'when an option has none worth naming, say so instead of inventing one',
+        '**Recommend.** Give your recommendation and the reason it wins here.',
       ],
       'a confident recommendation does not settle a choice': [
         'A recommendation does not settle a decision',
@@ -713,6 +707,63 @@ describe('skill content', () => {
     for (const [scenario, phrases] of Object.entries(dialogue)) {
       for (const phrase of phrases) expect(skill!.template, `${scenario}: ${phrase}`).toContain(phrase);
     }
+    // Each material question arrives inside reply-text explanation: the answer's consequence, why the decision comes
+    // next, the explained options, and a recommendation, in that order, before the one question. Static text
+    // scenarios only; whether a model writes such turns is a live-run question.
+    const turnStart = skill!.template.indexOf('## Question Turns');
+    const turnEnd = skill!.template.indexOf('\n## ', turnStart + 1);
+    expect(turnStart).toBeGreaterThan(-1);
+    const turn = skill!.template.slice(turnStart, turnEnd);
+    const turnScenarios: Record<string, string[]> = {
+      'the explanation lives in reply text before the question': [
+        'Write that explanation as ordinary reply text before the question: before the `question` call when the tool is exposed, or above the plain chat question.',
+        "The question's option labels and descriptions are a compact selection aid that restates the choice; they are not where the explanation lives.",
+      ],
+      'question calls in one turn are never chained without a response': [
+        'When several question calls happen in one turn, write this reply text between each answer and the next call',
+      ],
+      'natural prose, not a repeated template': [
+        'Write them as connected prose shaped by the moment',
+        'with no fixed headings and no template repeated every turn',
+      ],
+      // A consequential answer becomes a decision consequence in the operator's terms; a plain preference stays plain.
+      'an answer returns': [
+        "After each answer, state its consequence in ordinary reply text before the next step, in the operator's own terms",
+        'what the answer settles, what it commits to or rules out, which factual premise, evidence, or pending research bears on it, and which decisions or questions became material or moot',
+        'A plain preference needs only the note that it is settled; do not manufacture implementation consequences for it',
+        'When a question gets no answer, say so',
+        // Length follows the consequence: a short answer that changes a premise still gets its explanation.
+        "Match the length to the consequence, not to the answer's length: a plain preference gets a sentence, and a short answer that corrects a premise or rules out an option gets the explanation that change needs.",
+        'The first question responds to no answer, so open it from what orientation found and never invent an earlier answer.',
+      ],
+      // A clarification is answered first; anything else the message settles is incorporated, and the original
+      // choice returns only while it is still open.
+      'a clarification request is answered before any still-open decision returns': [
+        'When the operator asks for a simpler explanation, an example, or clarification, answer that request first in plainer terms',
+        'A request that only asks for clarification settles nothing.',
+        'When the same message also answers, corrects, or makes the open choice moot, incorporate that as the Interaction Engine describes and recompute the frontier.',
+        'Return to the original decision only while it is still material and unresolved: then say what the simpler account shows about the options, give the recommendation again, and ask it again.',
+        'Rewording the earlier question alone does not answer the request.',
+      ],
+    };
+    for (const [scenario, phrases] of Object.entries(turnScenarios)) {
+      for (const phrase of phrases) expect(turn, `${scenario}: ${phrase}`).toContain(phrase);
+    }
+    const parts = ['**Respond to the previous answer.**', '**Explain why this decision comes next.**', '**Explain each option you present.**', '**Recommend.**', '**Ask exactly one question.**'];
+    const positions = parts.map((part) => turn.indexOf(part));
+    for (const [index, position] of positions.entries()) expect(position, parts[index]).toBeGreaterThan(-1);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(skill!.template).not.toContain('a short pro, a short con');
+    expect(skill!.template).not.toContain('Then return to the same decision');
+    // The worked turn is a disclosed reference; the pointer and shared reference checks live with the other disclosed
+    // references. Its body keeps the assumption label and the reply-text-before-question shape.
+    const example = readSkillReference('grilling', 'question-turn-example.md');
+    for (const phrase of [
+      'The example is illustrative. The subject, the answer, and every platform fact in it are assumed for the example',
+      'The reply text before the next question call:',
+      'The cost moves outside the tool: every CI setup has to provision, scope, and rotate that token itself',
+      'The question call then asks one question, "How should the tool get a token on machines without a system secret store?"',
+    ]) expect(example, phrase).toContain(phrase);
     // The skill stays usable outside `/grill` (hill-climb preparation loads it), so it names no invoking command.
     expect(skill!.template).not.toContain('/implementation-brief');
     expect(skill!.template).not.toContain('/interview');
@@ -2584,6 +2635,7 @@ describe('skill content', () => {
       'context-engineering': 'mutation-and-recovery.md',
       'systematic-debugging': 'diagnostic-techniques.md',
       'project-verification': 'formal-verification.md',
+      grilling: 'question-turn-example.md',
     };
 
     it('points to each reference with a read-when line and a link that stays inside the skill directory', () => {

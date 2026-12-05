@@ -3720,7 +3720,12 @@ describe('README.md documentation', () => {
         expect(content).toContain('a separate operator request');
         expect(content).toContain('"then create a plan after alignment"');
         expect(content).toContain('A named destination authorizes writing only the confirmed alignment brief there');
-        expect(content).toContain('short pro and con and a recommendation');
+        // Each question is preceded by a chat-text explanation; the question's options only summarize it.
+        expect(content).toContain('what each option gains and costs with a concrete example where that helps, and which option it recommends and why');
+        expect(content).toContain("the question's options are only a short summary of that explanation");
+        expect(content).not.toContain('short pro and con and a recommendation');
+        // A clarification does not promise an unconditional re-ask: the decision returns only while it is still open.
+        expect(content).toContain('again only if it is still open');
         expect(content).toContain('ad-hoc work');
         expect(content).toContain('`/hive-plan`');
         expect(content).not.toContain('implementation-brief handoff');

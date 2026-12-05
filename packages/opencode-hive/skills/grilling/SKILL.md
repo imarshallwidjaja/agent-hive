@@ -11,27 +11,42 @@ Orient before the first question, then run the loop below until no unresolved it
 
 ## Continuous Loop
 
-One invocation is one continuing loop: ask, take in the answer, state its consequence, check it, recompute the frontier, then ask again. A question and its answer are steps inside the loop, not the end of your work.
+One invocation is one continuing loop: ask, take in the answer, respond to it, check it, recompute the frontier, then explain and ask the next question as Question Turns describes. A question and its answer are steps inside the loop, not the end of your work.
 
 - When the `question` tool is exposed, ask every operator question through it. Its answer returns inside the same invocation, so carry on with the next research step, check, or question in the same turn.
 - When the `question` tool is not exposed, ask one plain chat question. That reply unavoidably ends the turn; when the operator answers, resume the same loop where it stopped. Never claim a tool call, answer, or check result that did not happen.
-- After each answer, state its consequence in ordinary reply text before the next step, in the operator's own terms: what the answer settles, what it commits to or rules out, which factual premise, evidence, or pending research bears on it, and which decisions or questions became material or moot. A plain preference needs only the note that it is settled; do not manufacture implementation consequences for it. When a question gets no answer, say so.
 - Only an operator answer settles a question. When an exposed `question` call returns no answer (rejected, cancelled, dismissed, or errored), keep that item unresolved and alignment unconfirmed. Treat an explicit operator cancellation, pause, or stop as a stop. For a transport failure or rejection, disclose it and yield with the open question in chat; do not supply an answer, retry a call already known to fail, or work around the denied interaction.
 - A progress update, a status summary, or an offer to continue is a step inside the loop; follow it with the next question, check, or the alignment brief.
 
-## Orient And Explain
+## Orient
 
 - Get your bearings before the first question, reading as far as a sound first question needs: what the conversation, the supplied context, and the repository or project context already say, plus cheap direct lookups. A decision the operator already made there is settled: carry it into the brief and do not ask it again unless new evidence contradicts it.
 - Explain what you found in plain spoken sentences: what the thing is, how it works, and why it is that way where the evidence shows why. Give the smallest complete account first, then go deeper where the operator's question sits or when they ask. Skip what they plainly already know.
-- Keep the evidence's confidence. Say what a source establishes, what it only suggests, and what you could not find, especially for history and rationale. Never promote an inferred reason to a stated fact.
-- Explain the way you would to a colleague: no quizzes, no asking them to repeat it back, no lecture. After explaining, ask the next question and let them respond.
+- Keep the evidence's confidence in every explanation. Say what a source establishes, what it only suggests, and what you could not find, especially for history and rationale. Never promote an inferred reason to a stated fact.
+
+## Question Turns
+
+Every material question arrives inside an explanation the operator can follow. Write that explanation as ordinary reply text before the question: before the `question` call when the tool is exposed, or above the plain chat question. The question's option labels and descriptions are a compact selection aid that restates the choice; they are not where the explanation lives. When several question calls happen in one turn, write this reply text between each answer and the next call, so no answer goes unacknowledged and no question arrives without its reasons.
+
+A turn covers these parts in this order. Write them as connected prose shaped by the moment, the way you would talk a colleague through a decision, with no fixed headings and no template repeated every turn:
+
+1. **Respond to the previous answer.** After each answer, state its consequence in ordinary reply text before the next step, in the operator's own terms: what the answer settles, what it commits to or rules out, which factual premise, evidence, or pending research bears on it, and which decisions or questions became material or moot. A plain preference needs only the note that it is settled; do not manufacture implementation consequences for it. Match the length to the consequence, not to the answer's length: a plain preference gets a sentence, and a short answer that corrects a premise or rules out an option gets the explanation that change needs. When a question gets no answer, say so. The first question responds to no answer, so open it from what orientation found and never invent an earlier answer.
+2. **Explain why this decision comes next.** Say why the decision matters, what it changes, and how it follows from what is now settled or found.
+3. **Explain each option you present.** Give its real benefits and costs, grounded in what you found: the files, behavior, constraints, or evidence that make the difference. Add a concrete example when it makes a cost or benefit easier to see. Name a real cost; when an option has none worth naming, say so instead of inventing one.
+4. **Recommend.** Give your recommendation and the reason it wins here.
+5. **Ask exactly one question.** Then let the operator respond.
+
+Explain the way you would to a colleague: no quizzes, no asking them to repeat it back, no lecture. Size the explanation to the decision: a consequential choice gets the detail the operator needs to choose well, and a minor one stays short.
+
+When the operator asks for a simpler explanation, an example, or clarification, answer that request first in plainer terms, with an everyday example when it helps. A request that only asks for clarification settles nothing. When the same message also answers, corrects, or makes the open choice moot, incorporate that as the Interaction Engine describes and recompute the frontier. Return to the original decision only while it is still material and unresolved: then say what the simpler account shows about the options, give the recommendation again, and ask it again. Rewording the earlier question alone does not answer the request.
+
+Read [references/question-turn-example.md](references/question-turn-example.md) when you want a worked turn to calibrate against: the reply text that responds to one answer, explains the next decision, its options and a recommendation, and then the single question.
 
 ## Interaction Engine
 
 - Maintain an internal dependency-aware frontier of unresolved material items. Do not expose the tree.
 - Classify items as operator decisions, operator preferences, assumptions, or discoverable facts. Keep decisions and preferences distinct.
 - Ask exactly one material operator question at a time. Ask the highest-impact currently answerable question.
-- Give every option you present a short pro, a short con, and your recommendation with its reason. Name a real cost; when an option has none worth naming, say so instead of inventing one.
 - A recommendation does not settle a decision. However confident you are, a material choice the operator has not made stays on the frontier: ask it with your recommendation attached, and never fold it into the brief as an assumption.
 - Research discoverable facts instead of asking the operator. Label assumptions rather than presenting them as facts.
 - After every answer or evidence result, recompute the frontier. Accept revised answers, surface contradictions without silently choosing one, and record skipped items as unresolved unless they become immaterial.

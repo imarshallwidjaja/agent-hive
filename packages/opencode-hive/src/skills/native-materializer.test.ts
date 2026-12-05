@@ -333,6 +333,7 @@ describe('prepareNativeHiveSkills - materialization behavior', () => {
       ['black-box-testing', 'adoption.md'],
       ['black-box-testing', 'migration.md'],
       ['black-box-testing', 'expected-file-example.md'],
+      ['grilling', 'question-turn-example.md'],
     ];
     for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2')]) {
       const worktree = createTempDir();
