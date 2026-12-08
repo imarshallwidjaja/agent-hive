@@ -3381,6 +3381,10 @@ describe('modern-web-guidance skill contracts', () => {
       'unpinned `@latest` CDN URLs',
       'pinned to an exact version and protected with Subresource Integrity',
       'this skill adds no `### Modern Web Guidance` section',
+      'For a read-only modal report or detail viewer that belongs to the current view and closes when the user leaves that view',
+      'After Close, or a Back that only dismisses the viewer, confirm focus returns to the opener while the opener is visible and usable.',
+      'If browser Back can hide or remove the opener, navigate in the page to the view, open the viewer, and press Back. Confirm the viewer closes and focus lands on a visible element in the destination view.',
+      'Rely on native focus return where it meets these outcomes, and add focus code only for a path that misses its outcome.',
     ]) expect(skill, phrase).toContain(phrase);
     const axes = [
       '**UX and form factor**', '**HTML semantics and overlays**', '**CSS architecture, visual design, and dark mode**',
