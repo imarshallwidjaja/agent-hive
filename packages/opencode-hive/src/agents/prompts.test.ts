@@ -3195,6 +3195,27 @@ describe('Swarm (Orchestrator) prompt', () => {
       'When launched as a subagent, return the exact clarification question in your terminal response',
     );
     expect(ARCHITECT_BEE_PROMPT).toContain('Only primary sessions call `question()`');
+    expect(QUEEN_BEE_PROMPT).toContain(
+      'When Architect returns a clarification question, ask the operator via `question()`; when that planning work continues, put the answer in its Architect assignment.',
+    );
+  });
+
+  it('asks before committing a material planning choice instead of applying a default', () => {
+    expect(ARCHITECT_BEE_PROMPT).toContain('Reuse an answer the operator already gave and a fact the request or source already settles');
+    expect(ARCHITECT_BEE_PROMPT).toContain('Choose reversible private implementation details yourself');
+    expect(ARCHITECT_BEE_PROMPT).toContain('Leave policy outside the requested outcome out of the plan');
+    expect(ARCHITECT_BEE_PROMPT).toContain('A material choice the requested outcome requires is in scope even when the request did not name it');
+    expect(ARCHITECT_BEE_PROMPT).toContain('show the operator its concrete consequence and ask before committing the choice to the plan');
+    expect(ARCHITECT_BEE_PROMPT).toContain('record the answer as a binding decision in the Design Summary');
+    expect(ARCHITECT_BEE_PROMPT).toContain('Material decisions the requested outcome requires resolved');
+    for (const [name, prompt, start, end] of [
+      ['Architect', ARCHITECT_BEE_PROMPT, '## Self-Clearance Check', '## Turn Termination'],
+      ['Hive', QUEEN_BEE_PROMPT, '## Planning Phase', '### Plan Output'],
+    ] as const) {
+      const planning = prompt.slice(prompt.indexOf(start), prompt.indexOf(end));
+      expect(planning, name).toContain(start);
+      expect(planning, name).not.toMatch(/apply (a )?default/i);
+    }
   });
 
   it('does NOT contain oracle reference', () => {

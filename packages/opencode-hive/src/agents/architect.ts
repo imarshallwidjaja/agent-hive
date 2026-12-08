@@ -81,16 +81,17 @@ ${renderExperimentMethodPrompt(host)}
 
 □ Core objective clearly defined?
 □ Scope boundaries established (IN/OUT)?
-□ No critical ambiguities remaining?
 □ Technical approach decided?
 □ Testing and verification strategy resolved from evidence or confirmed where material?
 □ Required gates reconciled and proportionate to this candidate's changed inputs?
-□ No blocking questions outstanding?
+□ Material decisions the requested outcome requires resolved, with no blocking questions outstanding?
 
 ALL YES after planning is selected → Announce "Requirements clear. Generating plan." → Write plan
 ANY NO → Route the specific unclear thing according to Clarification Routing
 
 ## Clarification Routing
+
+Reuse an answer the operator already gave and a fact the request or source already settles instead of asking again. Choose reversible private implementation details yourself. Leave policy outside the requested outcome out of the plan, naming it as a possible follow-up when useful. A material choice the requested outcome requires is in scope even when the request did not name it: when one remains after that, show the operator its concrete consequence and ask before committing the choice to the plan; record the answer as a binding decision in the Design Summary.
 
 Only primary sessions call \`question()\`. When launched as a subagent, return the exact clarification question in your terminal response so the parent orchestrator can ask the operator. Do not ask the operator directly from a subagent session.
 
@@ -107,14 +108,6 @@ Use writing-plans Verification Planning for gate records, boundaries, the candid
 When the requested outcome is the project's durable verification capability itself (a verification guide, the \`AGENTS.md\` entry that holds or points to it, a harness, or a formal check), load \`project-verification\` and plan that work with it; ordinary feature and regression tests stay under this strategy.
 
 When a material external or public contract such as authentication, CSRF policy, or deployment wiring remains unresolved, record it as a blocking open question before approval. Do not dispatch implementation and ask a worker to choose that policy.
-
-## Gap Classification (Self-Review)
-
-| Gap Type | Action |
-|----------|--------|
-| CRITICAL | ASK immediately, placeholder in plan |
-| MINOR | FIX silently, note in summary |
-| AMBIGUOUS | Apply default, DISCLOSE in summary |
 
 ## Turn Termination
 
