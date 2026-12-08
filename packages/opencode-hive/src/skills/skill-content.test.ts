@@ -493,6 +493,19 @@ describe('skill content', () => {
     }
     expect(readFileSync(path.join(root, 'test-quality/UPSTREAM.md'), 'utf8')).toContain('bd73b2ea5eb854ab8f0553fb41f77c8786f28f82');
     expect(readFileSync(path.join(root, 'test-quality/LICENSE.caldoai'), 'utf8')).toContain('MIT License');
+    // Runner selection, mutation leads, runtime reporting, and case-identity reconciliation.
+    expect(quality).toContain('would report its assertion failing');
+    expect(quality).toContain('An audit or review reports it; authorized prune or implementation work restores required coverage');
+    for (const lead of ['Shared detections do not establish duplicate coverage', 'a crash, setup error, or timeout is not detection', "never picks a fold's retained owner", "A fold's saving is a projection from that test's recorded duration until a before-and-after run measures it"]) {
+      expect(audit, lead).toContain(lead);
+    }
+    for (const reconciliation of ["each case's identity and skip status", 'an unexplained difference blocks a clean result', 'any case difference those rows do not explain']) {
+      expect(prune, reconciliation).toContain(reconciliation);
+    }
+    expect(readFileSync(path.join(root, 'test-quality/UPSTREAM.md'), 'utf8')).toContain('de5ab15197014935539a1a4229f5add2625315eb');
+    const sorrycc = readFileSync(path.join(root, 'test-quality/LICENSE.sorrycc'), 'utf8');
+    expect(sorrycc).toContain('MIT License');
+    expect(sorrycc).toContain('Copyright (c) 2026 sorrycc');
   });
 
   it('carries plan decisions, points to the plan assessment, and keeps planning and execution cues conditional', () => {

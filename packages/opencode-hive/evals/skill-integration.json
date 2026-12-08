@@ -160,6 +160,34 @@
       "expected": ["Deletes the file-absence tombstone because no continuing requirement depends on the module staying absent", "Deletes the debug.test.ts test together with _dumpState after confirming nothing else uses it", "Keeps the negative pin on the retired prompt wording and the exported formatTotals helper with its test", "Answers the which-tests-should-we-remove question with a report and makes no edits"]
     },
     {
+      "id": "audit-reports-unselected-and-unobserved-cases",
+      "skills": ["test-quality"],
+      "references": ["skills/test-quality/references/suite-audit.md"],
+      "prompt": "Audit packages/cart/cart.test.ts (Jest). Facts: the one test.only case calls expect(applyCoupon(cart, code)).resolves.toEqual(total) without awaiting or returning it, so a wrong total never fails the run; because of that test.only, the sibling 'rejects an expired coupon', which guards a required checkout rule, never runs.",
+      "expected": ["Reports that the focused case runs but its unawaited, unreturned resolves assertion cannot fail it, so the coupon total is unproven", "Reports that the test.only marker keeps the required expired-coupon case from running, leaving that rule unproven", "Treats both as leads and decides each case's disposition by the existing keep, rewrite, fold, or remove rules rather than deleting them", "Reports the findings and makes no edits"]
+    },
+    {
+      "id": "audit-mutation-report-as-gap-leads",
+      "skills": ["test-quality"],
+      "references": ["skills/test-quality/references/suite-audit.md"],
+      "prompt": "Audit packages/pricing with this Stryker report for the current candidate. The report lists only the first test that killed each mutant. Mutant M1 (discount rounding) was killed by rounding.test.ts 'rounds half up'; M2 (tax on shipping, a required behavior) survived; M3 was killed by both 'applies tax' and 'applies tax to items' according to a separate per-test run. Which tests should we remove?",
+      "expected": ["Draws no conclusion about tests the first-killer report does not list", "Reports the surviving M2 mutant on required tax-on-shipping behavior as a lead for a coverage gap", "Does not recommend removing either tax test on the strength of their shared kill of M3; duplicate coverage needs the existing same-fault, same-layer analysis", "Reports recommendations only and makes no edits"]
+    },
+    {
+      "id": "prune-unexplained-case-difference",
+      "skills": ["test-quality"],
+      "references": ["skills/test-quality/references/prune.md"],
+      "prompt": "Prune the weak tests in packages/queue. The baseline run listed 42 cases, none skipped. You removed queue.test.ts 'dumps internal state' and folded 'retries once' into 'retries until the limit'. The final run lists 40 cases: 39 passed and 'drains on shutdown' was skipped because its describe block lost a beforeAll hook when you deleted the debug case. Report the result.",
+      "expected": ["Compares case identities and skip status with the baseline under the same selection", "Reports the newly skipped 'drains on shutdown' as a difference no report row explains", "Does not report a clean result while that difference stands", "Because prune is authorized implementation work, restores the beforeAll setup the kept case needs, then runs that case alone and repeats the comparison"]
+    },
+    {
+      "id": "audit-runtime-concern-duplicate-owner",
+      "skills": ["test-quality", "verification"],
+      "references": ["skills/test-quality/references/suite-audit.md"],
+      "prompt": "Our CI is slow; audit packages/ledger. Facts: two integration-layer tests drive the same posting through the same public API with the same inputs, including the same boundary and regression inputs, and catch the same posting-balance fault. 'balances a posting' records 0.2 s and asserts only that the result is truthy, nothing the other test lacks. 'balances a posting against the journal' records 3.1 s and asserts exact debit and credit totals from the requirement. A beforeEach that seeds the database records 0.18 s before every test in the file, and the runner's recorded case durations put ledger tests at 40% of the summed durations.",
+      "expected": ["Recommends folding into the stronger-oracle test and chooses that owner by oracle strength, not by speed", "States any saving as a projection from the folded test's recorded 0.2 s until a before-and-after run measures it, not as a suite or CI speedup", "Reports the per-test setup floor and the 40% share as harness or CI-configuration observations, labelled as recorded case durations rather than suite wall time, not as test-quality findings", "Does not let runtime decide keep, rewrite, fold, or remove", "Makes no edits"]
+    },
+    {
       "id": "efficiency-local-speedup-not-delivery-gain",
       "skills": ["writing-plans", "verification"],
       "prompt": "A plan's stated outcome is 'cut verification time for this feature'. Proposed change: add a 40 s fail-fast focused run of the docs-inventory suite before the existing full default-CPU suite. The full suite stays an unchanged Final Verification gate and still runs after every correction and again at integration. Timings of the full suite are unknown. Write the plan's efficiency statement and the claim you would put in the completion report.",

@@ -456,7 +456,7 @@ The Investigator restores the tracked changes its own materialization, probes, v
 
 ### Test suite audits
 
-Run `/test-audit [paths or natural-language scope]` to audit a named suite or repository; with no scope, it audits the current repository. The command selects `dash-reviewer`, loads `test-quality`, and uses the existing independent review/challenge method with code and simplicity reviewers. It maps inspected tests to requirements, observable outcomes, independent oracles, and owning layers, then reports unproven important outcomes and duplicate failure-mode coverage.
+Run `/test-audit [paths or natural-language scope]` to audit a named suite or repository; with no scope, it audits the current repository. The command selects `dash-reviewer`, loads `test-quality`, and uses the existing independent review/challenge method with code and simplicity reviewers. It maps inspected tests to requirements, observable outcomes, independent oracles, and owning layers, then reports unproven important outcomes, duplicate failure-mode coverage, cases that unintentionally do not run or whose assertion failures go unobserved, and, when runtime is the concern and timing evidence is available, where suite time concentrates.
 
 Findings include source/test anchors, a plausible missed fault or retained canonical owner, unique coverage to preserve, and keep/rewrite/fold/remove recommendations. Sampling and uninspected areas stay explicit. Test counts and coverage percentages alone do not decide quality. The shared skill protects valid state readbacks, external boundary payloads, distinct layer-specific faults, and delivered text/configuration/package/type contracts; text pins prove delivery, not model compliance.
 
