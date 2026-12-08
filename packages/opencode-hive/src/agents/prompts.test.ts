@@ -996,10 +996,16 @@ describe('Worker assignment contract', () => {
     }
     expect(WORKER_ASSIGNMENT_PROMPT).toContain('known facts with file and line references');
     expect(WORKER_ASSIGNMENT_PROMPT).toContain('what done looks like');
-    expect(WORKER_ASSIGNMENT_PROMPT).toContain('do not write "based on your findings" or "as discussed above"');
-    expect(WORKER_ASSIGNMENT_PROMPT).toContain('assign bounded discovery first');
+    expect(WORKER_ASSIGNMENT_PROMPT).toContain('Do not write "based on your findings" or "as discussed above"');
     expect(WORKER_ASSIGNMENT_PROMPT).toContain('cite the report paths the worker must read and why');
     expect(WORKER_ASSIGNMENT_PROMPT).toContain('mandatory findings and requirements, and operator decisions directly in the assignment');
+  });
+
+  it('settles assignment-level unknowns before dispatch and leaves an unknown fix cause to the implementation worker', () => {
+    expect(WORKER_ASSIGNMENT_PROMPT).toContain('Before dispatch, settle what blocks the assignment: facts by evidence or bounded discovery, operator-only decisions by the operator');
+    expect(WORKER_ASSIGNMENT_PROMPT).toContain('An unknown cause alone does not block a scoped ad-hoc fix');
+    expect(WORKER_ASSIGNMENT_PROMPT).toContain('attempted fixes, and what is uncertain');
+    expect(WORKER_ASSIGNMENT_PROMPT).not.toContain('When key facts are unknown, assign bounded discovery first');
   });
 
   it('briefs every lane, single or decomposed, with the claim, affected consumers, and binding gates from verification', () => {
@@ -2067,7 +2073,6 @@ describe('Primary retrieval and reasoning ownership', () => {
       ['Hive Builder', HIVE_BUILDER_PROMPT],
     ] as const) {
       expect(prompt, name).toContain('best-fit available Investigator or advisor');
-      expect(prompt, name).toContain("diagnosis coupled to an implementation lane stays with that lane's Forager");
       expect(prompt, name).toContain('a fix needs separately authorized implementation');
     }
 
@@ -3384,7 +3389,10 @@ describe('Forager (Worker/Coder) prompt', () => {
 
   it('resolves discoverable facts and returns a precise question for real conflicts', () => {
     expect(FORAGER_BEE_PROMPT).toContain('Resolve discoverable facts yourself');
-    expect(FORAGER_BEE_PROMPT).toContain('Read the referenced files, callers, sibling patterns, and owning tests before editing');
+    expect(FORAGER_BEE_PROMPT).toContain('Read the referenced files, callers, sibling patterns, and owning tests before editing (an ad-hoc fix chooses its reads under Fix)');
+    // Neither unconditional pre-edit rule may stay in force for an ad-hoc fix.
+    expect(FORAGER_BEE_PROMPT).not.toContain('owning tests before editing, and check');
+    expect(FORAGER_BEE_PROMPT).not.toContain('Orient, plan, edit, and verify; a failed verification');
     expect(FORAGER_BEE_PROMPT).toContain('Do not speculate about code you have not read');
     expect(FORAGER_BEE_PROMPT).toContain('return a precise question instead of choosing between the conflicting constraints or guessing');
   });
@@ -3395,6 +3403,14 @@ describe('Forager (Worker/Coder) prompt', () => {
     }
     expect(FORAGER_BEE_PROMPT).toContain('check each acceptance criterion against recorded evidence for the candidate you verified');
     expect(FORAGER_BEE_PROMPT).toContain('Done, Blocked, or Cancelled');
+  });
+
+  it('establishes a fix cause before writing the fix and reuses supplied evidence only after confirming it applies', () => {
+    expect(FORAGER_BEE_PROMPT).toContain('what first went wrong and why, before you write the fix; diagnostic probes may come first');
+    expect(FORAGER_BEE_PROMPT).toContain('attributed evidence you can inspect counts once you confirm it applies to the current candidate, inputs, and proposed change and its callers');
+    expect(FORAGER_BEE_PROMPT).toContain("Read the assignment's references and honor required independent checks. Account for affected callers with applicable evidence or direct inspection.");
+    expect(FORAGER_BEE_PROMPT).not.toContain("the change's callers stay required reads");
+    expect(FORAGER_BEE_PROMPT).toContain('an ad-hoc fix orders its reads and probes under Fix until its cause is established');
   });
 
   it('adds a new external dependency only when the assignment or plan explicitly authorizes it', () => {
