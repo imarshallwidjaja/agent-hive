@@ -52,6 +52,7 @@ Unless the assignment also grants implementation authority, verifying reports an
 - Session recency neither proves nor invalidates evidence. Establish whether the tested candidate and relevant inputs still apply.
 - Verify the claim being made, not a nearby claim. Build proves build. Lint proves lint. Tests prove only what they exercise.
 - Check the real thing, not a proxy: read the written value, exercise the changed flow, or inspect the delivered artifact. If an observation is suspicious, investigate the observation method while preserving the original failure; do not explain a failed check away.
+  - Example: for an editable offline workshop, the check used only the packaged HTML file, opened away from the source assets and stored browser state. After a text edit and save, the reopened copy retained the edit, opened the attached report at the reviewer notes, navigated to the annual scores, and downloaded bytes identical to the original.
 
 ## Evidence Protocol
 
