@@ -206,6 +206,16 @@ The rewrite preserves the supplied severity label. A correctness reviewer might 
 
 Each affirmative sentence states supported scope without claiming it is exhaustive. If the request asks whether the charts forecast usage, answer that question directly.
 
+**Illustrative material beside a live exercise**
+
+Source: A workshop slide quotes feedback written as an illustration; no one filed it as an issue. The live exercise runs on a Landsat 9 scene. The results slide shows a Sentinel-2A result recorded in an earlier run.
+
+Before: "Illustrative feedback, not a filed issue. Live exercise: Landsat 9 scene. Result from the run."
+
+After: "Illustrative feedback. Live exercise: Landsat 9 scene. Sentinel-2A result recorded in an earlier run."
+
+"Illustrative" already says what the feedback is, and no audience action depends on whether it was filed, so the exclusion goes. The audience watches a live Landsat 9 run, so "recorded in an earlier run" stays: without it, they would read the result as the output of the exercise in front of them.
+
 A runbook guard keeps its form. "Do not fail over while replication lag exceeds 30 s" stays as written, because "fail over when lag is under 30 s" turns a guard into a trigger.
 
 A caption can say "Search composer" without calling the image illustrative or high quality. When documenting a button by its exact product label, retain that quoted label. Ordinary interface copy can be revised when requested.
