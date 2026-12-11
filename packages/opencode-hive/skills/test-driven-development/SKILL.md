@@ -1,6 +1,6 @@
 ---
 name: test-driven-development
-description: Use when TDD has been selected by the operator, plan, repository policy, or as a useful design technique for behavior examples
+description: Use when TDD has been selected by the operator, plan or repository policy, or a behavior example must drive an unsettled design. A known fix with a regression test alone does not select TDD.
 ---
 
 # Test-Driven Development

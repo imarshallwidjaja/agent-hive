@@ -1,6 +1,6 @@
 ---
 name: dispatching-parallel-agents
-description: "Agent Hive workflow skill for coordinating independent Hive subagent work. Use when 2+ tasks can run without shared state."
+description: Use when an Agent Hive primary or delegated planner is dispatching two or more independent subagent assignments. Implementation and its regression test are one assignment.
 ---
 
 # Dispatching Parallel Agents
@@ -99,7 +99,7 @@ In feature-task mode, one implementation assignment normally maps to one numbere
 In feature-task mode, create each Forager worktree with `hive_worktree_create`, passing the feature explicitly, and capture the destination from its inspection-shaped result; later checkpoints remain required. Start each assignment's first non-empty line with `Hive task: <task-folder>`. Independent Forager worktrees may be created and dispatched under one parent. In ad-hoc mode, consume the ready wave from `orchestrating-ad-hoc-work`.
 
 Every `subagent()` call runs in the background and returns a launch receipt; independent foreground work may continue while it runs, and dependent work waits for the child's final report under the system prompt's `## Native Subagent Wait`.
-Before native `subagent()` dispatch, call `hive_feature_select` only when the selected route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain.
+Before feature-mode native `subagent()` dispatch, call `hive_feature_select` only when the selected route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain. A plain ad-hoc run with no active feature leaves an unset route alone.
 Reuse a matching selection across a same-feature batch only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature, with no later explicit-null or other-feature selection, or when this session's `hive.session` session instruction entry shows that feature as the selected route; that entry survives compaction. When neither is visible (for example at session start or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target.
 Explicit null suppresses fallback and stays featureless unless the dispatch intentionally targets a feature.
 For ad-hoc work, call `hive_adhoc_worktree_create`, then issue the next native `subagent()` call unchanged with a Forager or Forager-derived agent.

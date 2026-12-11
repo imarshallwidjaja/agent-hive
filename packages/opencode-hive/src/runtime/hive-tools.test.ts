@@ -298,7 +298,10 @@ describe('ordinary Hive operation metadata', () => {
       expect(expectedTargets.description, name).toContain('Every composite repo ID → unchanged inspected target');
       expect(expectedTarget.properties.ref.description, name).toContain('null when detached');
       expect(sourceCommits.description, name).toContain('Verified SHA per composite repo');
-      expect(sourceCommit.description, name).toContain('Verified full SHA for single-root/targeted');
+      expect(sourceCommit.description, name).toContain('Exact verified source commit SHA for single-root/targeted');
+      expect(expectedTarget.description, name).toContain('copy target verbatim from create/inspect');
+      expect(schema.properties.message.description, name).toContain('Required for merge/squash: "subject\\n\\nbody". Omit for rebase');
+      expect(schema.properties.cleanup.description, name).toContain('Normal completion: worktree+branch');
       expect(sourceCommits.description, name).toContain('singleton may pass sourceCommit');
       expect(registered.description, name).toContain('verified pin and unchanged');
       // Boundary errors throw, classified failures return success: false, and success: true can still need cleanup recovery.

@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
+description: Use when a failure has an unclear cause, is intermittent, or persists after a fix. Skip when the failing test directly identifies the faulty code and its cause.
 ---
 
 # Systematic Debugging
@@ -18,28 +18,6 @@ NO FIXES WITHOUT CAUSAL EVIDENCE FIRST
 ```
 
 Until you can say what is wrong, where it first goes wrong, and why that produces the symptom, you cannot propose fixes. How much investigation that takes depends on what the evidence already shows; the bar below says when to stop.
-
-## When to Use
-
-Use for ANY technical issue:
-- Test failures
-- Bugs in production
-- Unexpected behavior
-- Performance problems
-- Build failures
-- Integration issues
-
-**Use this ESPECIALLY when:**
-- Under time pressure (emergencies make guessing tempting)
-- "Just one quick fix" seems obvious
-- You've already tried multiple fixes
-- Previous fix didn't work
-- You don't fully understand the issue
-
-**Don't skip when:**
-- Issue seems simple (simple bugs have root causes too)
-- You're in a hurry (rushing guarantees rework)
-- Manager wants it fixed NOW (systematic is faster than thrashing)
 
 ## The Causal-Evidence Bar
 

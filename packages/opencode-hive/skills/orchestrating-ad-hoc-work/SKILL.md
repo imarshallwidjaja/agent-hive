@@ -1,6 +1,6 @@
 ---
 name: orchestrating-ad-hoc-work
-description: Use when an execution primary coordinates onward delivery, or Agent Hive Builder or a unified Hive primary coordinates ad-hoc work with multiple independently verifiable outcomes, dependency waves, shared write/runtime resources, background execution, or expected multiple worker attempts or turns.
+description: Use when an execution primary coordinates onward delivery, or Agent Hive Builder or a unified Hive primary coordinates multiple outcomes, dependencies between assignments, shared resources, background execution, or expected multiple worker attempts or turns.
 ---
 
 # Orchestrating Ad-Hoc Work

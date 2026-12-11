@@ -119,21 +119,21 @@ function parsedTargetExpectations(
 // results; the merge service and normalizeMergePins below enforce them.
 const mergeOptionArgs = {
   historyIntent: z.enum(['preserve-source', 'rewrite-private'])
-    .describe('merge preserves ancestry; squash/rebase attest all source-only history is private and rewritable.'),
+    .describe('preserve-source: keep ancestry; rewrite-private: attest all source-only history is private and rewritable.'),
   strategy: z.enum(['merge', 'squash', 'rebase']).optional()
     .describe('Default: merge for preserve-source, squash for rewrite-private.'),
   message: z.string().optional()
-    .describe('New merge/squash commit: subject, blank line, body. Omit for rebase.'),
+    .describe('Required for merge/squash: "subject\\n\\nbody". Omit for rebase.'),
   preserveConflicts: z.boolean().optional()
     .describe('False aborts; true leaves MERGE_CONFLICT_PRESERVED until resolved.'),
   cleanup: z.enum(['none', 'worktree', 'worktree+branch']).optional()
-    .describe('Default none; proof-gated. cleanup_only: retry cleanup; inspect_state: verify receipt first.'),
+    .describe('Normal completion: worktree+branch. Default none. cleanup_only: retry cleanup; inspect_state: verify receipt first.'),
   sourceCommit: z.string().optional()
-    .describe('Verified full SHA for single-root/targeted or singleton composite.'),
+    .describe('Exact verified source commit SHA for single-root/targeted or singleton composite.'),
   sourceCommits: z.record(z.string(), z.string()).optional()
     .describe('Verified SHA per composite repo; singleton may pass sourceCommit.'),
   expectedTarget: targetIdentitySchema.optional()
-    .describe('Single repo: copy inspected target. Exactly one target selector (INVALID_ARGUMENTS); reinspect on TARGET_MISMATCH.'),
+    .describe('Single repo: copy target verbatim from create/inspect. Exactly one target selector; reinspect on TARGET_MISMATCH.'),
   expectedTargets: z.record(z.string(), targetIdentitySchema).optional()
     .describe('Every composite repo ID → unchanged inspected target.'),
 };
@@ -273,7 +273,7 @@ function explorationCall(run: () => unknown): unknown {
 function mergeDescription(inspectTool: string): string {
   return `Local merge: clean source and tracked destination; verified pin and unchanged ${inspectTool} target. `
     + 'Invalid pins/selectors throw. Check action/cleanup even on success (ALREADY_INTEGRATED: no-op; COMPOSITE_PARTIAL: no rollback). '
-    + 'Retry only if retryable. reconcile_target in source; OPERATION_RECOVERY_REQUIRED: hive_worktree_recover; CREATE_UNCONFIRMED: inspect before cleanup/recreation.';
+    + 'Do not repeat a completed merge. Retry only if retryable. reconcile_target in source; OPERATION_RECOVERY_REQUIRED: hive_worktree_recover; CREATE_UNCONFIRMED: inspect before cleanup/recreation.';
 }
 
 /** The one line each worktree or checkout mutation keeps in its description; the full rule travels in the result. */
@@ -514,7 +514,7 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
       execute: ({ name, ticket }) => featureService.create(name, ticket),
     }),
     hive_feature_select: operation({
-      description: 'Select a feature for this session, or select null for an explicitly featureless route.',
+      description: 'Change the session feature route; null explicitly clears it. Skip in plain ad-hoc runs with no active feature.',
       args: { feature: z.string().nullable() },
       execute: ({ feature }, invocation) => {
         if (!invocation.sessionID) throw new Error('Session identity is required');

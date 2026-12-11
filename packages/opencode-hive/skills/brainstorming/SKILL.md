@@ -1,6 +1,6 @@
 ---
 name: brainstorming
-description: "Use before creative work such as creating features, building components, adding functionality, or modifying behavior."
+description: Use when design or architecture choices are open, or a user-facing feature needs shaping before planning. Skip well-specified fixes and scoped implementation tasks.
 ---
 
 # Brainstorming Ideas Into Designs

@@ -2,6 +2,8 @@
 
 oc-arkive ships the skill sources in `packages/opencode-hive/skills/`. OpenCode loads them through the native skill tool after Hive materializes eligible directories into its generated cache. Edit packaged source, not generated cache files.
 
+Descriptions govern discretionary loads. Explicit role, operator and repository requirements still apply: for example, adding a straightforward regression test alone does not trigger `test-quality` for an ad-hoc primary, but a Forager assigned a behavior test has a separate role requirement.
+
 ## Owners
 
 | Concern | Owner | Boundary |

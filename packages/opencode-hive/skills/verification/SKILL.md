@@ -1,6 +1,6 @@
 ---
 name: verification
-description: Use when selecting checks that are not already settled, interpreting check results, or before claiming work is complete, fixed, passing, or independently verified; requires applicable command/tool evidence, proportional falsification checks, and concise PASS/FAIL/PARTIAL reporting
+description: Use when the right checks are unclear, their results are ambiguous, or a formal verification report is requested. A routine single-command test run on a local fix does not trigger it.
 ---
 
 # Verification
@@ -15,16 +15,7 @@ Core principle: evidence before claims, always.
 
 ## When To Use
 
-Use this skill when:
-- Selecting the checks for a claim when the assignment, plan, or a binding requirement has not already settled them
-- Interpreting a check result: what it proves, for which candidate, and whether a failure is the product's or the check's
-
-Use this skill before:
-- Claiming work is complete, fixed, passing, or verified
-- Committing, merging, creating a PR, or closing a task
-- Reporting that acceptance criteria are met
-- Confirming a bug fix resolves the reported symptom
-- Producing a standalone verification report
+When the check is already settled and its result is clear, run it and report what it proves. Use the method below when you need to choose checks, resolve ambiguous results or produce a formal verification report.
 
 Do not use this skill for:
 - Plan readiness review; use `plan-reviewer`

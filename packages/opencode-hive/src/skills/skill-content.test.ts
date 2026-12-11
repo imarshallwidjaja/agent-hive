@@ -410,7 +410,7 @@ describe('skill content', () => {
     expect(quality).toContain('Prompt, configuration, and packaging pins can be legitimate');
     expect(quality).not.toContain('returned `undefined`');
     expect(quality).toContain('Loading it does not select TDD');
-    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'test-quality')!.description).toContain('adding or changing a behavior test in implementation work');
+    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'test-quality')!.description).toContain('Adding a straightforward regression test alone does not trigger it');
     const breakStepThree = '3. Reverse only the break edit by hand, never with a checkout, restore, reset, or stash over a file that holds uncommitted work. Rebuild whatever you rebuilt for the break, including tracked build output, confirm the diff holds no trace of the break, and rerun the test green before committing';
     for (const executedBreak of [
       'When your implementation work adds or changes a behavior test, make this edit for real, in this order (a reviewer only reasons about it and runs nothing)',
@@ -439,7 +439,7 @@ describe('skill content', () => {
       expect(quality, contract).toContain(contract);
     }
     // Mode authority stays in SKILL.md; the prune reference adds method only.
-    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'test-quality')!.description).toContain('pruning weak or redundant tests when explicitly asked');
+    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'test-quality')!.description).toContain('explicitly asked to audit a suite or prune duplicate tests');
     for (const authority of ['Suite audit covers `/test-audit`, explicit audit requests, and questions such as "which tests should we remove?"', 'report within the assigned scope and never enter prune mode', 'to prune, rewrite, or remove weak or redundant tests is the implementation request', 'A request to review, audit, investigate, or fix failing tests is not one', 'when no scope is settled, ask instead of defaulting to the whole repository', 'a role that plans before implementing keeps that rule', 'names `test-quality` as a required skill for the worker', 'Pre-existing failures stay findings', 'remove support code only inside the settled scope after checking its consumers and public contracts', 'keep the test or code and report the question that would settle it', 'grants no write access to a reviewer or planner', '](references/prune.md)']) {
       expect(quality, authority).toContain(authority);
     }
@@ -890,9 +890,7 @@ describe('skill content', () => {
     const template = skill!.template;
 
     expect(skill).toBeDefined();
-    expect(skill!.description).toBe(
-      'Use before creative work such as creating features, building components, adding functionality, or modifying behavior.'
-    );
+    expect(skill!.description).toContain('Skip well-specified fixes and scoped implementation tasks');
     for (const qualifier of [
       'wrong behavior',
       'desired behavior',
@@ -1233,8 +1231,7 @@ describe('skill content', () => {
     const skill = BUILTIN_SKILLS.find((entry) => entry.name === 'verification')!;
     const choosing = skill.template.slice(skill.template.indexOf('### Choosing Checks'), skill.template.indexOf('### Candidate and Input Applicability'));
 
-    // Trigger covers selection and interpretation as well as completion; capability setup routes elsewhere.
-    expect(skill.description).toMatch(/^Use when selecting checks that are not already settled, interpreting check results, or before claiming work is complete/);
+    expect(skill.description).toContain('the right checks are unclear, their results are ambiguous, or a formal verification report is requested');
     expect(skill.template).toContain("use `project-verification`, and keep using this skill for that work's proof run and evidence");
     // Independent verify-only work reports and does not repair; authorized builds and scratch effects remain allowed.
     const reportMode = skill.template.slice(skill.template.indexOf('### Verification Report Mode'), skill.template.indexOf('## Iron Laws'));

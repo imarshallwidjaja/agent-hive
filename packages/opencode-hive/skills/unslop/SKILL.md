@@ -1,6 +1,6 @@
 ---
 name: unslop
-description: Use when authoring or reviewing human-facing documents, plans, reports, PRs, product copy, or interfaces. Routine coding, internal evidence handoffs, and brief status replies do not trigger it.
+description: Use when writing or cleaning up operator-facing prose, docs, plans, PRs, reports or UI copy. Skip routine coding, internal worker or reviewer handoffs, and brief status replies.
 ---
 
 # Unslop

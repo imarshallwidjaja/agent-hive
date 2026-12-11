@@ -221,7 +221,7 @@ export function renderCompactionRecovery(capabilities: RequestCapabilities): str
   const code = (name: string) => `\`${name}\``;
   const either = (names: readonly string[]) => names.length > 1 ? `${names.slice(0, -1).join(', ')}, or ${names.at(-1)}` : names[0] ?? '';
   const reselect = primary && tools.has('hive_feature_select')
-    ? ' When that entry already shows the intended selected route, a primary does not call `hive_feature_select` again only because earlier history was compacted. It calls `hive_feature_select` when the route is unset, differs from the dispatch target, or is uncertain.'
+    ? ' When that entry already shows the intended selected route, a primary does not call `hive_feature_select` again only because earlier history was compacted. For feature dispatch it calls `hive_feature_select` when the route is unset, differs from the dispatch target, or is uncertain; ad-hoc runs leave an unset route alone.'
     : '';
   const inspect = [...['hive_worktree_inspect', 'hive_adhoc_worktree_inspect', 'hive_checkout_inspect'].filter((name) => tools.has(name)),
     ...(reads.includes('hive_checkouts_list') ? ['hive_checkouts_list'] : [])].map(code);

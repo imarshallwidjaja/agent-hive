@@ -1,6 +1,6 @@
 import { DEFAULT_HOST_PROFILE, nativeCall, REQUIRED_SKILL_IDENTITY, type HostProfile } from '../runtime/host-profile.js';
 
-export const DIRECT_AD_HOC_WORK = `For a small, self-contained ad-hoc change, implement it yourself inside a temporary Hive ad-hoc worktree. Verify the tests and inspect the diff there, commit only the verified changes, and use your verified source pin and the inspected destination for integration. Delegate independent outcomes, specialist questions, or complex multi-module changes.`;
+export const DIRECT_AD_HOC_WORK = `For a trivial ad-hoc fix as defined under Review Routing (never a feature task), implement it yourself inside a temporary Hive ad-hoc worktree, run its tests, inspect the diff and commit only the verified changes. Delegate independent outcomes, specialist questions or complex changes.`;
 
 /** The ad-hoc orchestration trigger, stated once for Hive Builder and unified Hive. */
 export const AD_HOC_ORCHESTRATION_TRIGGER = `When ad-hoc work has multiple independently verifiable outcomes, dependency waves, shared write/runtime resources, may use background execution, or may require more than one worker attempt or turn, load \`orchestrating-ad-hoc-work\` before any ad-hoc worktree create or delegated dispatch.`;
@@ -41,11 +41,11 @@ export const PLAN_APPROVAL_SYNC_PROMPT = `## Approval and Task Sync
 
 Only the authorized primary approves a reviewed revision. Inspect approval and sync separately; on partial publication inspect affected records before retrying. Refresh started tasks only after their assignment is terminal and scope reconciled. Follow the tool's selected-refresh recovery and writing-plans → \`references/approval-and-sync.md\`.`;
 
-export const IMPLEMENTATION_REVIEW_FLOOR = 'Non-trivial, multi-file, public-contract, persistence, authorization, concurrency or failure-sensitive changes require independent correctness and simplicity review. Add adversarial review for high-risk surfaces: public contracts, persistence/state, branch/worktree/merge lifecycle, background scheduler semantics, auth/security and broad prompt/tool behavior. Only when none of these triggers applies may a small, localized, well-tested single-module change skip independent review; the primary then verifies its tests and diff and records the skip in the result. When unsure, pair. Honor operator-required reviewers and configured companions.';
+export const IMPLEMENTATION_REVIEW_FLOOR = 'Only a trivial, low-risk fix in 1–2 files within one module, with no high-risk trigger or required reviewer, may skip independent review: verify tests and diff and briefly record the skip. All other changes, including any touching 3+ files, require independent correctness and simplicity review. High-risk changes also require adversarial review, even in one file: public/exported signatures, contracts or return shapes, schemas, persistence, state transitions, authorization/security, concurrency, lifecycle (including branch/worktree/merge), background scheduler semantics or broad prompt/tool behavior. Honor operator-required reviewers and configured companions.';
 
 export const REVIEW_ROUTING_PROMPT = `## Review Routing
 
-${IMPLEMENTATION_REVIEW_FLOOR} Review a settled ad-hoc candidate before merge and each integrated feature batch at its boundary. Review the whole hill climb before onward delivery and individual attempts when warranted. Choose the closest configured lens; dispatch independent reviewers together.`;
+${IMPLEMENTATION_REVIEW_FLOOR} Review ad-hoc changes before merge, feature work at each integrated batch boundary unless the plan or operator sets an earlier one, and a hill climb before onward delivery. Choose the closest configured lenses and dispatch them together.`;
 
 export const REVIEW_HANDOFF_PROMPT = `## Review Handoffs
 
