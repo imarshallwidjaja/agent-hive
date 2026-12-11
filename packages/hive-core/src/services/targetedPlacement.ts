@@ -23,11 +23,13 @@
  */
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { matchesCheckoutRepository } from './repositoryName.js';
 import simpleGit, { type SimpleGit } from 'simple-git';
 import { projectRootsMatch } from '../utils/repositoryConfig.js';
 import type { ResolvedRepository } from '../types.js';
 import {
   observeRetainedCheckout,
+  parseRetainedCheckoutId,
   resolveRetainedCheckout,
   RetainedCheckoutError,
 } from './retainedCheckout.js';
@@ -220,7 +222,9 @@ export function targetedSidecars(records: Array<{ path: string; value: unknown }
  * would integrate is unknown. One `for-each-ref` over the `hive-targeted/` namespace.
  */
 export async function unboundTargetedBranches(repository: ResolvedRepository, sidecars: Array<{ metadata: TargetedWorkspaceMetadata }>): Promise<string[]> {
-  const bound = new Set(sidecars.filter(({ metadata }) => metadata.repoId === repository.id).map(({ metadata }) => metadata.branch));
+  const bound = new Set(sidecars
+    .filter(({ metadata }) => matchesCheckoutRepository(repository, metadata.repoId))
+    .map(({ metadata }) => metadata.branch));
   const refs = await simpleGit(repository.path).raw(['for-each-ref', '--format=%(refname:strip=2)', `refs/heads/${TARGETED_BRANCH_NAMESPACE}/`]);
   return refs.split('\n').filter((branch) => branch !== '' && !bound.has(branch));
 }
@@ -286,7 +290,7 @@ export async function readTargetedPlacement(context: RetainedCheckoutContext, sp
   const metadata = await readBinding(context, spec);
   if (!metadata) return null;
   if (!describesTargetedWorker(metadata, spec)) throw placementMismatch(spec, 'names another owner, worktree path or branch');
-  const repository = context.repositories.find((candidate) => candidate.id === metadata.repoId);
+  const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, metadata.repoId));
   if (!repository || !projectRootsMatch(metadata.repositoryPath, repository.path)) {
     throw placementMismatch(spec, `names repository ${metadata.repoId}, which is not configured at ${metadata.repositoryPath}`);
   }
@@ -309,7 +313,7 @@ export async function readTargetedPlacement(context: RetainedCheckoutContext, sp
 export async function targetedRepositoryPath(context: RetainedCheckoutContext, spec: TargetedPlacementSpec): Promise<string | null> {
   const metadata = await readBinding(context, spec);
   if (!metadata) return null;
-  const repository = context.repositories.find((candidate) => candidate.id === metadata.repoId);
+  const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, metadata.repoId));
   if (!repository) throw placementMismatch(spec, `names repository ${metadata.repoId}, which this project does not configure`);
   return repository.path;
 }
@@ -404,7 +408,7 @@ export async function createTargetedPlacement(
   const metadata: TargetedWorkspaceMetadata = {
     schemaVersion: 1,
     mode: spec.mode,
-    repoId: repository.id,
+    repoId: parseRetainedCheckoutId(targetId).repoId,
     worktreePath: spec.worktreePath,
     repositoryPath: repository.path,
     branch: spec.branch,

@@ -38,8 +38,9 @@ function snapshot(root: string): string[] {
 }
 
 async function fixture() {
-  const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-brief-')));
-  tempDirs.push(repoPath);
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-brief-')));
+  tempDirs.push(parent);
+  const repoPath = path.join(parent, 'root');
   await simpleGit().raw(['init', '-b', 'main', repoPath]);
   const git = simpleGit(repoPath);
   await git.raw(['config', 'user.email', 'test@example.com']);

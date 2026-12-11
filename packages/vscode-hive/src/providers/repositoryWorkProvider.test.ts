@@ -63,25 +63,26 @@ describe('RepositoryWorkProvider', () => {
 
   it('shows the project root as a normal repository with its checkout, readiness against the current HEAD, and untracked branches on demand', async () => {
     initGitRepo(testRoot);
+    const repoId = path.basename(testRoot).toLowerCase();
     git(testRoot, 'branch', 'scratch');
     const hiveDir = path.join(testRoot, '.hive');
     const checkouts = new RetainedCheckoutService({ baseDir: testRoot, hiveDir });
-    await checkouts.register({ id: 'root/main' });
-    await checkouts.create({ id: 'root/develop', branch: 'develop', baseRef: 'main' });
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main', purpose: 'Checkout rewrite' });
-    await checkouts.create({ id: 'root/idle', branch: 'idle', baseRef: 'main' });
-    await checkouts.setReadiness('root/feature', { path: feature.path, ref: feature.ref, commit: git(feature.path, 'rev-parse', 'HEAD') }, { state: 'ready', nextTarget: 'root/develop', waitingFor: 'Operator review of the migration notes' });
-    fs.writeFileSync(path.join(hiveDir, 'checkouts', 'root', 'broken.json'), '{');
+    await checkouts.register({ id: `${repoId}/main` });
+    await checkouts.create({ id: `${repoId}/develop`, branch: 'develop', baseRef: 'main' });
+    const feature = await checkouts.create({ id: `${repoId}/feature`, branch: 'feat/x', baseRef: 'main', purpose: 'Checkout rewrite' });
+    await checkouts.create({ id: `${repoId}/idle`, branch: 'idle', baseRef: 'main' });
+    await checkouts.setReadiness(`${repoId}/feature`, { path: feature.path, ref: feature.ref, commit: git(feature.path, 'rev-parse', 'HEAD') }, { state: 'ready', nextTarget: `${repoId}/develop`, waitingFor: 'Operator review of the migration notes' });
+    fs.writeFileSync(path.join(hiveDir, 'checkouts', repoId, 'broken.json'), '{');
     const before = snapshot(hiveDir);
 
     const provider = new RepositoryWorkProvider(testRoot);
     const tree = await render(provider);
     expect(snapshot(hiveDir)).toEqual(before);
-    expect(tree[0]).toBe('root | . · 5 retained');
+    expect(tree[0]).toBe(`${repoId} | . · 5 retained`);
     expect(tree).toContain('  main | Repository checkout · Retained');
     expect(tree).toContain('  feat/x | Ready, waiting → develop · Checkout rewrite');
     expect(tree).toContain('    Waiting for | Operator review of the migration notes');
-    expect(tree).toContain('    Integrates into | develop (root/develop)');
+    expect(tree).toContain(`    Integrates into | develop (${repoId}/develop)`);
     expect(tree).toContain(`    Location | ${feature.path}`);
     expect(tree).toContain('  idle | Retained');
     expect(tree).toContain('    Readiness | Not recorded');
@@ -90,7 +91,7 @@ describe('RepositoryWorkProvider', () => {
     // The registered record for the repository checkout is that checkout, not a second row.
     expect(tree.filter(line => line.startsWith('  main'))).toHaveLength(1);
 
-    const row = await find(provider, 'checkout:root/feature');
+    const row = await find(provider, `checkout:${repoId}/feature`);
     expect(row.location).toEqual({ path: feature.path, ref: 'refs/heads/feat/x', commit: git(feature.path, 'rev-parse', 'HEAD') });
     expect(row.contextValue).toBe('repository-work checkout open path ref commit');
     expect(row.command).toBeUndefined();
@@ -105,7 +106,7 @@ describe('RepositoryWorkProvider', () => {
     expect(moved).toContain('  feat/x | Changed since readiness → develop · Checkout rewrite');
     expect(moved.find(line => line.startsWith('    Readiness | Ready at '))).toContain(' · not current: HEAD is now ');
 
-    const branches = await provider.getChildren(await find(provider, 'repo:root/other-branches'));
+    const branches = await provider.getChildren(await find(provider, `repo:${repoId}/other-branches`));
     expect(branches.map((branch: any) => branch.label)).toEqual(['scratch']);
     expect(branches[0].description).toBe(git(testRoot, 'rev-parse', '--short=7', 'scratch'));
     expect(snapshot(hiveDir)).toEqual(committed);
@@ -113,19 +114,20 @@ describe('RepositoryWorkProvider', () => {
 
   it('puts an unavailable or off-branch checkout ahead of its readiness and names the branch each checkout is bound to', async () => {
     initGitRepo(testRoot);
+    const repoId = path.basename(testRoot).toLowerCase();
     const hiveDir = path.join(testRoot, '.hive');
     const checkouts = new RetainedCheckoutService({ baseDir: testRoot, hiveDir });
-    await checkouts.register({ id: 'root/main' });
+    await checkouts.register({ id: `${repoId}/main` });
     const declareReady = async (id: string, branch: string) => {
       const created = await checkouts.create({ id, branch, baseRef: 'main' });
       await checkouts.setReadiness(id, { path: created.path, ref: created.ref, commit: git(created.path, 'rev-parse', 'HEAD') }, { state: 'ready' });
       return created;
     };
-    const switched = await declareReady('root/switched', 'feat/switched');
-    const detached = await declareReady('root/detached', 'feat/detached');
-    const missing = await declareReady('root/missing', 'feat/missing');
-    const gone = await checkouts.create({ id: 'root/gone', branch: 'feat/gone', baseRef: 'main' });
-    await checkouts.create({ id: 'root/headless', branch: 'feat/headless', baseRef: 'main' });
+    const switched = await declareReady(`${repoId}/switched`, 'feat/switched');
+    const detached = await declareReady(`${repoId}/detached`, 'feat/detached');
+    const missing = await declareReady(`${repoId}/missing`, 'feat/missing');
+    const gone = await checkouts.create({ id: `${repoId}/gone`, branch: 'feat/gone', baseRef: 'main' });
+    await checkouts.create({ id: `${repoId}/headless`, branch: 'feat/headless', baseRef: 'main' });
     // Same commit, other branch: the declared commit still matches, but the checkout is not where it was declared.
     git(switched.path, 'switch', '-c', 'other');
     git(detached.path, 'switch', '--detach');
@@ -148,17 +150,17 @@ describe('RepositoryWorkProvider', () => {
     expect(tree.some(line => line.includes('Ready') && !line.includes('Readiness |'))).toBe(false);
 
     const details = async (id: string) => (await provider.getChildren(await find(provider, id))).map((row: any) => `${row.label} | ${row.description}`);
-    expect((await details('checkout:root/switched')).find(line => line.startsWith('Readiness |'))).toEndWith(' · not current: checkout is off its intended branch');
-    expect((await details('checkout:root/missing')).find(line => line.startsWith('Readiness |'))).toEndWith(' · not current: checkout is missing');
-    expect(await details('checkout:root/gone')).toContain('Readiness | Not recorded');
-    expect(await details('checkout:root/gone')).toContain(`Problem | checkout is missing at ${gone.path}`);
-    expect(await details('repo:root/checkout')).toContain(`HEAD | elsewhere @ ${git(testRoot, 'rev-parse', '--short=7', 'HEAD')}, intended main`);
+    expect((await details(`checkout:${repoId}/switched`)).find(line => line.startsWith('Readiness |'))).toEndWith(' · not current: checkout is off its intended branch');
+    expect((await details(`checkout:${repoId}/missing`)).find(line => line.startsWith('Readiness |'))).toEndWith(' · not current: checkout is missing');
+    expect(await details(`checkout:${repoId}/gone`)).toContain('Readiness | Not recorded');
+    expect(await details(`checkout:${repoId}/gone`)).toContain(`Problem | checkout is missing at ${gone.path}`);
+    expect(await details(`repo:${repoId}/checkout`)).toContain(`HEAD | elsewhere @ ${git(testRoot, 'rev-parse', '--short=7', 'HEAD')}, intended main`);
 
     // Only a managed checkout confirmed absent offers Remove Stale Hive Record, and the row carries its ID.
-    const goneRow = await find(provider, 'checkout:root/gone');
+    const goneRow = await find(provider, `checkout:${repoId}/gone`);
     expect(goneRow.contextValue).toBe('repository-work checkout path ref stale');
-    expect(goneRow.checkoutId).toBe('root/gone');
-    for (const id of ['checkout:root/headless', 'checkout:root/switched', 'repo:root/checkout']) {
+    expect(goneRow.checkoutId).toBe(`${repoId}/gone`);
+    for (const id of [`checkout:${repoId}/headless`, `checkout:${repoId}/switched`, `repo:${repoId}/checkout`]) {
       const row = await find(provider, id);
       expect(row.contextValue).not.toContain('stale');
       expect(row.checkoutId).toBeUndefined();

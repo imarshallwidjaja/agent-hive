@@ -9,6 +9,9 @@ import {
   EXPLORATION_LIMITS,
   EXPLORATION_UNTRUSTED_NOTICE,
   ExplorationError,
+  implicitRepository,
+  matchesCheckoutRepository,
+  projectRepositories,
   NATIVE_OBSERVATION_OWNERS,
   PlanApprovalError,
   RetainedCheckoutError,
@@ -166,7 +169,7 @@ const adhocSourceDirectoryArg = {
 };
 
 const checkoutIdArg = z.string()
-  .describe("Retained checkout ID `<repoId>/<slug>` of lowercase letters, digits, '.', '_' or '-'; without a manifest the repository is `root`.");
+  .describe("Retained checkout ID `<repoId>/<slug>`; without a manifest use the normalized repository directory name. Existing `root/<slug>` IDs stay valid.");
 
 /**
  * Runs one retained checkout call. A refusal the checkout service classifies becomes `success: false` with its reason,
@@ -536,7 +539,7 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
       },
     }),
     hive_repositories_status: operation({
-      description: "Read the project's repository topology; writes nothing. Returns mode, configPath, source, repositories [{ id, path, root? }] and error when the manifest cannot be read or is required. mode 'manifest' lists the manifest's repositories; 'legacy-root' means no manifest and a project root that is one Git repository, listed as id 'root'; 'missing-manifest' means neither. In 'manifest' mode without error, pass these ids as repoIds or repositoryIds where an operation accepts them; in 'legacy-root' mode, omit those arguments.",
+      description: "Read the project's repository topology; writes nothing. Returns mode, configPath, source, repositories [{ id, path, root? }] and error when the manifest cannot be read or is required. mode 'manifest' lists the manifest's repositories; 'legacy-root' means no manifest and a project root that is one Git repository, listed by its normalized directory name; 'missing-manifest' means neither. In 'manifest' mode without error, pass these ids as repoIds or repositoryIds where an operation accepts them; in 'legacy-root' mode, omit those arguments.",
       args: {},
       execute: () => repositoryManifestService.getStatus(),
     }),
@@ -765,9 +768,9 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
         }
         if (normalizedSourceDirectory && options.target !== undefined) throw new Error('target names a retained checkout of the active project and cannot be combined with a foreign sourceDirectory');
         let repoIds = options.repoIds;
-        if (!normalizedSourceDirectory && repoIds?.length === 1) {
-          const status = repositoryManifestService.getStatus();
-          if (status.mode === 'legacy-root' && repoIds[0] === status.repositories[0]?.id) repoIds = undefined;
+        if (!normalizedSourceDirectory && repoIds?.length === 1 && repositoryManifestService.getStatus().mode === 'legacy-root') {
+          const [repository] = projectRepositories(projectRoot, []);
+          if (matchesCheckoutRepository(repository!, repoIds[0]!)) repoIds = undefined;
         }
         const service = adhocService(normalizedSourceDirectory, repoIds);
         const origin = adhocRunOrigin(invocation);
@@ -1234,7 +1237,7 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
           if (repositoryIds !== undefined && !hasManifest()) throw new Error('repositoryIds require a repository manifest');
           if (repositoryIds !== undefined && repositoryIds.length === 0) throw new Error('repositoryIds must not be empty');
           if (repositoryIds !== undefined && new Set(repositoryIds).size !== repositoryIds.length) throw new Error('repositoryIds must not contain duplicates');
-          const available = hasManifest() ? repositoryResolver() : [{ id: 'root', root: projectRoot, path: projectRoot } as any];
+          const available = hasManifest() ? repositoryResolver() : [implicitRepository(projectRoot)];
           const availableIds = new Set(available.map((repo) => repo.id));
           const unknown = repositoryIds?.filter((id) => !availableIds.has(id)) ?? [];
           if (unknown.length) throw new Error(`Unknown repositoryIds: ${unknown.join(', ')}`);

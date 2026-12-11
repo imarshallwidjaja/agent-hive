@@ -730,6 +730,24 @@ describe('ordinary Hive operation results', () => {
 // The operator journey through retained checkouts, from tool arguments to Git: core owns the mutators' edge cases, so
 // these cases pin what the tools pass, return and refuse.
 describe('retained checkout operations', () => {
+  it('targets a saved root checkout in a project without a manifest', async () => {
+    const { root, call, callJson } = await createRuntime();
+    const manifest = path.join(root, '.hive', 'repositories.json');
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, repositories: [{ id: 'root', path: '.' }] }));
+    const { checkout } = await callJson('hive_checkout_create', { id: 'root/release', branch: 'release', baseRef: 'main' });
+    fs.unlinkSync(manifest);
+    const repoId = path.basename(root).toLowerCase();
+    expect(await callJson('hive_adhoc_worktree_create', { runId: 'unbound', repoIds: ['root'] })).toMatchObject({ runId: 'unbound' });
+    expect(await callJson('hive_repositories_status', {})).toMatchObject({ repositories: [{ id: repoId }] });
+    expect((await callJson('hive_checkouts_list', {})).repositories).toMatchObject([{ id: repoId, checkouts: [{ id: 'root/release', present: true }] }]);
+    await callJson('hive_feature_create', { name: 'ship' });
+    expect(await call('hive_task_create', { feature: 'ship', name: 'work', target: 'root/release' })).toBe('01-work');
+    expect(await callJson('hive_worktree_create', { feature: 'ship', task: '01-work' })).toMatchObject({
+      targetBinding: { id: 'root/release', path: checkout.path, status: 'ok' },
+    });
+  });
+
   const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
   const commit = (cwd: string, file: string) => {
     fs.writeFileSync(path.join(cwd, file), `${file}\n`);
@@ -740,24 +758,27 @@ describe('retained checkout operations', () => {
 
   it('binds ad-hoc and task workers to the retained checkout they name and integrates only there', async () => {
     const { root, call, callJson, failure } = await createRuntime();
+    const repoId = path.basename(root).toLowerCase();
+    const releaseId = repoId + '/release';
+    const nextId = repoId + '/next';
     const base = gitIn(root, 'rev-parse', 'HEAD');
-    const release = await callJson('hive_checkout_create', { id: 'root/release', branch: 'release', baseRef: 'main', purpose: 'Release line' });
-    const next = await callJson('hive_checkout_create', { id: 'root/next', branch: 'next', baseRef: 'main' });
-    expect(release).toMatchObject({ success: true, checkout: { id: 'root/release', ownership: 'managed', ref: 'refs/heads/release', path: path.join(root, '.hive', 'checkouts', 'root', 'release') } });
-    expect(await callJson('hive_checkout_create', { id: 'root/release', branch: 'release', baseRef: 'main' })).toEqual(release);
+    const release = await callJson('hive_checkout_create', { id: releaseId, branch: 'release', baseRef: 'main', purpose: 'Release line' });
+    const next = await callJson('hive_checkout_create', { id: nextId, branch: 'next', baseRef: 'main' });
+    expect(release).toMatchObject({ success: true, checkout: { id: releaseId, ownership: 'managed', ref: 'refs/heads/release', path: path.join(root, '.hive', 'checkouts', repoId, 'release') } });
+    expect(await callJson('hive_checkout_create', { id: releaseId, branch: 'release', baseRef: 'main' })).toEqual(release);
     const listed = await callJson('hive_checkouts_list', {});
-    expect(listed.repositories).toEqual([expect.objectContaining({ id: 'root', path: root, implicit: true })]);
-    expect(listed.repositories[0].checkouts.map((view: any) => [view.id, view.onIntendedRef, view.head.commit])).toEqual([['root/next', true, base], ['root/release', true, base]]);
+    expect(listed.repositories).toEqual([expect.objectContaining({ id: repoId, path: root, implicit: true })]);
+    expect(listed.repositories[0].checkouts.map((view: any) => [view.id, view.onIntendedRef, view.head.commit])).toEqual([[nextId, true, base], [releaseId, true, base]]);
 
     // A foreign source cannot carry a target; the active root spelled as sourceDirectory is the project itself.
     const foreign = fs.realpathSync(fs.mkdtempSync(`/tmp/hive-tools-foreign-${process.pid}-`));
     roots.push(foreign);
-    expect(await failure('hive_adhoc_worktree_create', { runId: 'run', sourceDirectory: foreign, target: 'root/release' })).toContain('cannot be combined with a foreign sourceDirectory');
+    expect(await failure('hive_adhoc_worktree_create', { runId: 'run', sourceDirectory: foreign, target: releaseId })).toContain('cannot be combined with a foreign sourceDirectory');
     expect(await failure('hive_adhoc_worktree_create', { runId: 'run', baseRef: base })).toContain('baseRef applies only to a targeted run');
-    const run = await callJson('hive_adhoc_worktree_create', { runId: 'run', sourceDirectory: root, target: 'root/release', baseRef: base });
+    const run = await callJson('hive_adhoc_worktree_create', { runId: 'run', sourceDirectory: root, target: releaseId, baseRef: base });
     expect(run).toMatchObject({
-      mode: 'adhoc-targeted', repoId: 'root', branch: 'hive-targeted/adhoc/run', baseCommit: base,
-      targetBinding: { id: 'root/release', path: release.checkout.path, ref: 'refs/heads/release', status: 'ok' },
+      mode: 'adhoc-targeted', repoId, branch: 'hive-targeted/adhoc/run', baseCommit: base,
+      targetBinding: { id: releaseId, path: release.checkout.path, ref: 'refs/heads/release', status: 'ok' },
       target: { path: release.checkout.path, ref: 'refs/heads/release', commit: base },
     });
     expect(run).not.toHaveProperty('repos');
@@ -780,39 +801,39 @@ describe('retained checkout operations', () => {
       integratedBy: { owner: 'opencode-v2', sessionId: 'session', agent: 'hive-master' },
     });
     // The brief attributes the merged run from its receipt; the preserved source commit is covered, not unattributed.
-    const brief = await callJson('hive_checkout_brief', { id: 'root/release', against: 'root/next' });
+    const brief = await callJson('hive_checkout_brief', { id: releaseId, against: nextId });
     expect(brief).toMatchObject({
       success: true,
       comparison: { status: 'resolved', destinationFrom: 'against', ahead: 2, behind: 0 },
       contributions: { total: 1, items: [{ commit: merged.sha, strategy: 'merge', origin: { kind: 'adhoc', runId: 'run', worklog: { kind: 'session', owner: 'opencode-v2', sessionId: 'session' } }, sources: { kind: 'adhoc', worklogHeader: null } }] },
       unattributedCommits: { total: 0 },
     });
-    expect(await callJson('hive_checkout_brief', { id: 'root/release', against: 'api/next' })).toMatchObject({ success: false, reason: 'invalid_destination' });
+    expect(await callJson('hive_checkout_brief', { id: releaseId, against: 'api/next' })).toMatchObject({ success: false, reason: 'invalid_destination' });
 
     await callJson('hive_feature_create', { name: 'ship' });
     // With a selected feature the origin is that feature's log, and a caller cannot supply its own.
     await callJson('hive_feature_select', { feature: 'ship' });
-    const shipRun = await callJson('hive_adhoc_worktree_create', { runId: 'ship-run', target: 'root/next', origin: { worklog: { kind: 'feature', featureName: 'forged' } } });
+    const shipRun = await callJson('hive_adhoc_worktree_create', { runId: 'ship-run', target: nextId, origin: { worklog: { kind: 'feature', featureName: 'forged' } } });
     expect(JSON.parse(fs.readFileSync(`${shipRun.path}.json`, 'utf8')).origin).toEqual({ worklog: { kind: 'feature', featureName: 'ship' } });
     await callJson('hive_feature_select', { feature: null });
-    expect(await failure('hive_task_create', { feature: 'ship', name: 'bad', target: 'root/next', repos: ['api'] })).toContain('works only in repository root');
-    expect(await call('hive_task_create', { feature: 'ship', name: 'work', target: 'root/next' })).toBe('01-work');
-    expect((await callJson('hive_status', { feature: 'ship' })).tasks[0]).toMatchObject({ folder: '01-work', target: 'root/next' });
+    expect(await failure('hive_task_create', { feature: 'ship', name: 'bad', target: nextId, repos: ['api'] })).toContain('works only in repository ' + repoId);
+    expect(await call('hive_task_create', { feature: 'ship', name: 'work', target: nextId })).toBe('01-work');
+    expect((await callJson('hive_status', { feature: 'ship' })).tasks[0]).toMatchObject({ folder: '01-work', target: nextId });
     const task = await callJson('hive_worktree_create', { feature: 'ship', task: '01-work' });
-    expect(task).toMatchObject({ mode: 'targeted', targetBinding: { id: 'root/next', status: 'ok' }, target: { path: next.checkout.path, ref: 'refs/heads/next' } });
+    expect(task).toMatchObject({ mode: 'targeted', targetBinding: { id: nextId, status: 'ok' }, target: { path: next.checkout.path, ref: 'refs/heads/next' } });
 
     // A targeted task that also lists its one repository is still one worktree: it takes the scalar pin and target.
-    expect(await call('hive_task_create', { feature: 'ship', name: 'listed', target: 'root/next', repos: ['root'] })).toBe('02-listed');
-    const listedTask = await callJson('hive_worktree_create', { feature: 'ship', task: '02-listed', repoIds: ['root'] });
-    expect(listedTask).toMatchObject({ mode: 'targeted', targetBinding: { id: 'root/next', status: 'ok' }, target: { path: next.checkout.path, ref: 'refs/heads/next', commit: base } });
+    expect(await call('hive_task_create', { feature: 'ship', name: 'listed', target: nextId, repos: [repoId] })).toBe('02-listed');
+    const listedTask = await callJson('hive_worktree_create', { feature: 'ship', task: '02-listed', repoIds: [repoId] });
+    expect(listedTask).toMatchObject({ mode: 'targeted', targetBinding: { id: nextId, status: 'ok' }, target: { path: next.checkout.path, ref: 'refs/heads/next', commit: base } });
     expect(listedTask).not.toHaveProperty('repos');
     const listedWork = commit(listedTask.path, 'listed.txt');
     expect(await failure('hive_worktree_merge', {
-      feature: 'ship', task: '02-listed', repoIds: ['root'], historyIntent: 'preserve-source', message: 'feat: listed work\n\nIntegrate the listed task.', expectedTarget: listedTask.target,
+      feature: 'ship', task: '02-listed', repoIds: [repoId], historyIntent: 'preserve-source', message: 'feat: listed work\n\nIntegrate the listed task.', expectedTarget: listedTask.target,
     })).toBe('sourceCommit is required: pass the full source SHA the worker returned for this workspace');
     expect(gitIn(next.checkout.path, 'rev-parse', 'HEAD')).toBe(base);
     expect(await callJson('hive_worktree_merge', {
-      feature: 'ship', task: '02-listed', repoIds: ['root'], historyIntent: 'preserve-source', message: 'feat: listed work\n\nIntegrate the listed task.',
+      feature: 'ship', task: '02-listed', repoIds: [repoId], historyIntent: 'preserve-source', message: 'feat: listed work\n\nIntegrate the listed task.',
       sourceCommit: listedWork, expectedTarget: listedTask.target,
     })).toMatchObject({ success: true, merged: true });
     expect(gitIn(next.checkout.path, 'merge-base', '--is-ancestor', listedWork, 'HEAD')).toBe('');
@@ -821,7 +842,7 @@ describe('retained checkout operations', () => {
     // A binding is frozen: once its checkout leaves the bound branch, merge refuses before any mutation.
     const nextHead = gitIn(next.checkout.path, 'rev-parse', 'HEAD');
     gitIn(next.checkout.path, 'checkout', '-b', 'elsewhere');
-    expect((await callJson('hive_worktree_inspect', { feature: 'ship', task: '01-work' })).targetBinding).toMatchObject({ id: 'root/next', status: 'ref_changed' });
+    expect((await callJson('hive_worktree_inspect', { feature: 'ship', task: '01-work' })).targetBinding).toMatchObject({ id: nextId, status: 'ref_changed' });
     const stale = await callJson('hive_worktree_merge', { feature: 'ship', task: '01-work', historyIntent: 'preserve-source', sourceCommit: task.commit, expectedTarget: task.target });
     expect(stale).toMatchObject({ success: false, reasonCode: 'TARGET_MISMATCH', mutation: 'none' });
     expect(gitIn(next.checkout.path, 'rev-parse', 'HEAD')).toBe(nextHead);
@@ -878,57 +899,61 @@ describe('retained checkout operations', () => {
 
   it('pins readiness to an inspected commit and cleans up only an unreferenced checkout at the proposed identity', async () => {
     const { root, operations, callJson, failure } = await createRuntime();
-    const created = await callJson('hive_checkout_create', { id: 'root/release', branch: 'release', baseRef: 'main' });
-    const head = (await callJson('hive_checkout_inspect', { id: 'root/release' })).checkout.head;
+    const repoId = path.basename(root).toLowerCase();
+    const releaseId = repoId + '/release';
+    const goneId = repoId + '/gone';
+    const mainId = repoId + '/main';
+    const created = await callJson('hive_checkout_create', { id: releaseId, branch: 'release', baseRef: 'main' });
+    const head = (await callJson('hive_checkout_inspect', { id: releaseId })).checkout.head;
     expect(head).toEqual({ path: created.checkout.path, ref: 'refs/heads/release', commit: gitIn(root, 'rev-parse', 'HEAD') });
 
     const readiness = { state: 'ready', waitingFor: 'release review' };
-    expect(await callJson('hive_checkout_readiness', { id: 'root/release', expectedTarget: { ...head, commit: '0'.repeat(40) }, readiness }))
+    expect(await callJson('hive_checkout_readiness', { id: releaseId, expectedTarget: { ...head, commit: '0'.repeat(40) }, readiness }))
       .toMatchObject({ success: false, reason: 'binding_mismatch' });
-    expect(await callJson('hive_checkout_readiness', { id: 'root/release', expectedTarget: head, readiness }))
+    expect(await callJson('hive_checkout_readiness', { id: releaseId, expectedTarget: head, readiness }))
       .toMatchObject({ success: true, checkout: { readiness: { state: 'ready', commit: head.commit, waitingFor: 'release review', declaredBy: { owner: 'opencode-v2', sessionId: 'session', agent: 'hive-master' } } } });
     commit(created.checkout.path, 'later.txt');
-    const moved = (await callJson('hive_checkout_inspect', { id: 'root/release' })).checkout;
+    const moved = (await callJson('hive_checkout_inspect', { id: releaseId })).checkout;
     expect(moved.readiness).toMatchObject({ commit: head.commit, headMoved: true });
-    const cleared = await callJson('hive_checkout_readiness', { id: 'root/release', expectedTarget: moved.head, readiness: null });
+    const cleared = await callJson('hive_checkout_readiness', { id: releaseId, expectedTarget: moved.head, readiness: null });
     expect(cleared.checkout).not.toHaveProperty('readiness');
 
     // A missing checkout's readiness clears only against its inspected record, and never alongside a live identity.
-    const gone = await callJson('hive_checkout_create', { id: 'root/gone', branch: 'gone', baseRef: 'main' });
-    const goneHead = (await callJson('hive_checkout_inspect', { id: 'root/gone' })).checkout.head;
-    await callJson('hive_checkout_readiness', { id: 'root/gone', expectedTarget: goneHead, readiness: { state: 'ready', nextTarget: 'root/release' } });
+    const gone = await callJson('hive_checkout_create', { id: goneId, branch: 'gone', baseRef: 'main' });
+    const goneHead = (await callJson('hive_checkout_inspect', { id: goneId })).checkout.head;
+    await callJson('hive_checkout_readiness', { id: goneId, expectedTarget: goneHead, readiness: { state: 'ready', nextTarget: releaseId } });
     fs.rmSync(gone.checkout.path, { recursive: true, force: true });
-    const goneRecord = (await callJson('hive_checkout_inspect', { id: 'root/gone', cleanup: true })).cleanup.record;
-    expect(await failure('hive_checkout_readiness', { id: 'root/gone', expectedTarget: null, readiness: { state: 'ready' }, expectedRecord: goneRecord })).toContain('expectedTarget: null clears the readiness of a missing checkout');
-    expect(await failure('hive_checkout_readiness', { id: 'root/release', expectedTarget: moved.head, readiness: null, expectedRecord: goneRecord })).toContain('expectedRecord applies only with expectedTarget: null');
-    expect(await callJson('hive_checkout_readiness', { id: 'root/gone', expectedTarget: null, readiness: null, expectedRecord: { ...goneRecord, purpose: 'other' } }))
+    const goneRecord = (await callJson('hive_checkout_inspect', { id: goneId, cleanup: true })).cleanup.record;
+    expect(await failure('hive_checkout_readiness', { id: goneId, expectedTarget: null, readiness: { state: 'ready' }, expectedRecord: goneRecord })).toContain('expectedTarget: null clears the readiness of a missing checkout');
+    expect(await failure('hive_checkout_readiness', { id: releaseId, expectedTarget: moved.head, readiness: null, expectedRecord: goneRecord })).toContain('expectedRecord applies only with expectedTarget: null');
+    expect(await callJson('hive_checkout_readiness', { id: goneId, expectedTarget: null, readiness: null, expectedRecord: { ...goneRecord, purpose: 'other' } }))
       .toMatchObject({ success: false, reason: 'binding_mismatch' });
-    const goneCleared = await callJson('hive_checkout_readiness', { id: 'root/gone', expectedTarget: null, readiness: null, expectedRecord: goneRecord });
-    expect(goneCleared).toMatchObject({ success: true, checkout: { id: 'root/gone' } });
+    const goneCleared = await callJson('hive_checkout_readiness', { id: goneId, expectedTarget: null, readiness: null, expectedRecord: goneRecord });
+    expect(goneCleared).toMatchObject({ success: true, checkout: { id: goneId } });
     expect(goneCleared.checkout).not.toHaveProperty('readiness');
-    expect(await callJson('hive_checkout_cleanup', { id: 'root/gone', expectedTarget: null })).toMatchObject({ success: true, recordRemoved: true });
+    expect(await callJson('hive_checkout_cleanup', { id: goneId, expectedTarget: null })).toMatchObject({ success: true, recordRemoved: true });
 
     // A worker bound to the checkout keeps it until the worker and its branch are gone.
-    await callJson('hive_adhoc_worktree_create', { runId: 'run', target: 'root/release' });
-    const referenced = await callJson('hive_checkout_inspect', { id: 'root/release', local: true, cleanup: true });
+    await callJson('hive_adhoc_worktree_create', { runId: 'run', target: releaseId });
+    const referenced = await callJson('hive_checkout_inspect', { id: releaseId, local: true, cleanup: true });
     expect(referenced.local).toEqual({ tracked: [], untracked: [], ignored: [], truncated: false });
     expect(referenced.cleanup.references).toEqual([expect.objectContaining({ kind: 'worker', runId: 'run' })]);
-    expect(await callJson('hive_checkout_cleanup', { id: 'root/release', expectedTarget: referenced.cleanup.identity }))
+    expect(await callJson('hive_checkout_cleanup', { id: releaseId, expectedTarget: referenced.cleanup.identity }))
       .toMatchObject({ success: false, reason: 'referenced' });
     expect(await callJson('hive_adhoc_worktree_cleanup', { runId: 'run', deleteBranch: true, discard: true })).toMatchObject({ worktreeRemoved: true, branchDeleted: true });
 
-    const proposal = (await callJson('hive_checkout_inspect', { id: 'root/release', cleanup: true })).cleanup;
+    const proposal = (await callJson('hive_checkout_inspect', { id: releaseId, cleanup: true })).cleanup;
     expect(proposal).toMatchObject({ references: [], unreadableReferences: [], blockers: [], identity: moved.head });
 
     // Host validation of the deletion option: containment, discard: true and omission parse; false, a string or a
     // missing field do not. A containment object keeps stripping extra keys, as the union always has.
     const cleanupArgs = z.object((operations as any).hive_checkout_cleanup.args);
-    const withOption = (deleteBranch?: unknown) => ({ id: 'root/release', expectedTarget: proposal.identity, ...(deleteBranch === undefined ? {} : { deleteBranch }) });
+    const withOption = (deleteBranch?: unknown) => ({ id: releaseId, expectedTarget: proposal.identity, ...(deleteBranch === undefined ? {} : { deleteBranch }) });
     const tip = moved.head.commit;
     expect(cleanupArgs.parse(withOption()).deleteBranch).toBeUndefined();
-    expect(cleanupArgs.parse(withOption({ containedIn: 'root/main' })).deleteBranch).toEqual({ containedIn: 'root/main' });
+    expect(cleanupArgs.parse(withOption({ containedIn: mainId })).deleteBranch).toEqual({ containedIn: mainId });
     expect(cleanupArgs.parse(withOption({ discard: true, commit: tip })).deleteBranch).toEqual({ discard: true, commit: tip });
-    expect(cleanupArgs.parse(withOption({ containedIn: 'root/main', discard: false, commit: tip })).deleteBranch).toEqual({ containedIn: 'root/main' });
+    expect(cleanupArgs.parse(withOption({ containedIn: mainId, discard: false, commit: tip })).deleteBranch).toEqual({ containedIn: mainId });
     for (const invalid of [{ discard: false, commit: tip }, { discard: 'true', commit: tip }, { discard: true }, { commit: tip }, false, null]) {
       expect(cleanupArgs.safeParse(withOption(invalid)).success, JSON.stringify(invalid)).toBe(false);
     }
@@ -938,19 +963,19 @@ describe('retained checkout operations', () => {
     expect(fs.existsSync(created.checkout.path)).toBe(true);
     expect(gitIn(root, 'rev-parse', 'refs/heads/release')).toBe(tip);
 
-    expect(await callJson('hive_checkout_cleanup', { id: 'root/release', expectedTarget: proposal.identity }))
-      .toEqual({ success: true, id: 'root/release', ownership: 'managed', worktreeRemoved: true, branchDeleted: false, recordRemoved: true });
+    expect(await callJson('hive_checkout_cleanup', { id: releaseId, expectedTarget: proposal.identity }))
+      .toEqual({ success: true, id: releaseId, ownership: 'managed', worktreeRemoved: true, branchDeleted: false, recordRemoved: true });
     expect(fs.existsSync(created.checkout.path)).toBe(false);
     expect(gitIn(root, 'rev-parse', 'refs/heads/release')).toBe(moved.head.commit);
 
     // A registered checkout is the project's own: cleanup forgets the record and leaves the checkout alone.
-    const registered = await callJson('hive_checkout_register', { id: 'root/main' });
+    const registered = await callJson('hive_checkout_register', { id: mainId });
     expect(registered).toMatchObject({ success: true, checkout: { ownership: 'registered', path: root, ref: 'refs/heads/main' } });
-    const own = (await callJson('hive_checkout_inspect', { id: 'root/main', cleanup: true })).cleanup;
-    expect(await callJson('hive_checkout_cleanup', { id: 'root/main', expectedTarget: own.identity }))
+    const own = (await callJson('hive_checkout_inspect', { id: mainId, cleanup: true })).cleanup;
+    expect(await callJson('hive_checkout_cleanup', { id: mainId, expectedTarget: own.identity }))
       .toMatchObject({ success: true, ownership: 'registered', worktreeRemoved: false, recordRemoved: true });
     expect((await callJson('hive_checkouts_list', {})).repositories[0].checkouts).toEqual([]);
-    expect(await callJson('hive_checkout_inspect', { id: 'root/main', cleanup: true })).toMatchObject({ success: false, reason: 'not_found' });
+    expect(await callJson('hive_checkout_inspect', { id: mainId, cleanup: true })).toMatchObject({ success: false, reason: 'not_found' });
   });
 });
 

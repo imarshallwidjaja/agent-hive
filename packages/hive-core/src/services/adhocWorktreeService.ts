@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { matchesCheckoutRepository } from './repositoryName.js';
 import simpleGit, { type SimpleGit } from 'simple-git';
 import type { ResolvedRepository } from '../types.js';
 import { projectRootsMatch } from '../utils/repositoryConfig.js';
@@ -844,16 +845,17 @@ export class AdhocWorktreeService {
 
   private async createTargeted(runId: string, targetId: string, repoIds: string[] | undefined, baseRef: string | undefined, origin: AdhocRunOrigin | undefined): Promise<AdhocWorktreeInfo> {
     const { repoId } = parseRetainedCheckoutId(targetId);
-    if (repoIds && (repoIds.length !== 1 || repoIds[0] !== repoId)) {
-      throw new WorktreeTopologyMismatchError(`A run targeting ${targetId} works in repository ${repoId} only; repoIds must be omitted or exactly [${repoId}]`);
-    }
-    const select = async (): Promise<RepositorySelection> => {
-      const repository = this.checkoutContext().repositories.find((candidate) => candidate.id === repoId);
+    const select = async (): Promise<RepositorySelection & { context: RetainedCheckoutContext }> => {
+      const context = this.checkoutContext();
+      const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, repoId));
       if (!repository) throw new WorktreeTopologyMismatchError(`Target ${targetId} names repository ${repoId}, which this project does not configure`);
-      return { repositoryPaths: [repository.path] };
+      if (repoIds && (repoIds.length !== 1 || !(repoIds[0] === repository.id || repoIds[0] === repoId))) {
+        throw new WorktreeTopologyMismatchError(`A run targeting ${targetId} works in repository ${repository.id} only; repoIds must be omitted or exactly [${repository.id}]`);
+      }
+      return { repositoryPaths: [repository.path], context };
     };
-    return this.mutateRun('create', runId, select, async (_selection, guard) => {
-      const created = await createTargetedPlacement(guard, this.checkoutContext(), this.targetedSpec(runId), targetId, baseRef, undefined, origin);
+    return this.mutateRun('create', runId, select, async ({ context }, guard) => {
+      const created = await createTargetedPlacement(guard, context, this.targetedSpec(runId), targetId, baseRef, undefined, origin);
       return this.targetedInfo(runId, created, created.commit);
     });
   }

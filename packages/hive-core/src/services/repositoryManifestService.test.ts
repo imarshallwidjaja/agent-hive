@@ -35,7 +35,7 @@ describe('RepositoryManifestService', () => {
       expect(status).toEqual({
         mode: 'legacy-root',
         configPath: path.join(projectRoot, '.hive', 'repositories.json'),
-        repositories: [{ id: 'root', path: '.', root: projectRoot }],
+        repositories: [{ id: path.basename(projectRoot).toLowerCase(), path: '.', root: projectRoot }],
         source: 'single-root',
       });
     });
@@ -85,7 +85,7 @@ describe('RepositoryManifestService', () => {
       expect(service.getStatus()).toEqual({
         mode: 'legacy-root',
         configPath: path.join(projectRoot, '.hive', 'repositories.json'),
-        repositories: [{ id: 'root', path: '.', root: projectRoot }],
+        repositories: [{ id: path.basename(projectRoot).toLowerCase(), path: '.', root: projectRoot }],
         source: 'single-root',
       });
       expect(service.add([{ id: 'root', path: '.' }]).added).toEqual(['root']);
@@ -107,7 +107,7 @@ describe('RepositoryManifestService', () => {
       expect(new RepositoryManifestService(projectRoot).getStatus()).toEqual({
         mode: 'legacy-root',
         configPath: path.join(projectRoot, '.hive', 'repositories.json'),
-        repositories: [{ id: 'root', path: '.', root: projectRoot }],
+        repositories: [{ id: path.basename(projectRoot).toLowerCase(), path: '.', root: projectRoot }],
         source: 'single-root',
       });
     });
@@ -637,7 +637,7 @@ describe('RepositoryManifestService', () => {
       expect(service.getStatus()).toEqual({
         mode: 'legacy-root',
         configPath: path.join(projectRoot, '.hive', 'repositories.json'),
-        repositories: [{ id: 'root', path: '.', root: projectRoot }],
+        repositories: [{ id: path.basename(projectRoot).toLowerCase(), path: '.', root: projectRoot }],
         source: 'single-root',
       });
       const result = service.add([{ id: 'root', path: '.' }]);

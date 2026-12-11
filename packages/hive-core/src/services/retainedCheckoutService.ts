@@ -9,6 +9,8 @@
  */
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { checkoutNamespaces, matchesCheckoutRepository } from './repositoryName.js';
+import type { CheckoutRepository } from './repositoryName.js';
 import simpleGit, { type SimpleGit } from 'simple-git';
 import * as fsSync from 'fs';
 import { isDeepStrictEqual } from 'util';
@@ -179,8 +181,8 @@ export class RetainedCheckoutService {
     return { hiveDir: this.config.hiveDir, repositories: projectRepositories(this.config.baseDir, resolved) };
   }
 
-  private repository(repoId: string): ResolvedRepository {
-    const repository = this.context().repositories.find((candidate) => candidate.id === repoId);
+  private repository(repoId: string, context: RetainedCheckoutContext): CheckoutRepository {
+    const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, repoId));
     if (!repository) throw new RetainedCheckoutError('repository_unknown', `Repository ${repoId} is not configured in this project`);
     return repository;
   }
@@ -191,14 +193,18 @@ export class RetainedCheckoutService {
     return {
       hiveDir: this.config.hiveDir,
       workspacePath: placementPath,
-      select: async () => ({ repositoryPaths: [this.repository(repoId).path] }),
+      select: async () => {
+        const context = this.context();
+        return { context, repositoryPaths: [this.repository(repoId, context).path] };
+      },
       commonDirectory: (repositoryPath: string) => trustedGitCommonDirectory(repositoryPath),
       trustedRepositoryPaths: () => [this.config.baseDir, ...this.context().repositories.map((repository) => repository.path)],
     };
   }
 
-  private mutate<T extends object>(kind: WorktreeOperationKind, id: string, operation: (guard: WorktreeMutationGuard) => Promise<T>): Promise<T> {
-    return withWorktreeMutation({ ...this.scope(id), kind, subject: { type: 'checkout', id } }, (_selection, guard) => operation(guard))
+  /** Runs `operation` under the checkout's locks with the repository context read under those locks. */
+  private mutate<T extends object>(kind: WorktreeOperationKind, id: string, operation: (guard: WorktreeMutationGuard, context: RetainedCheckoutContext) => Promise<T>): Promise<T> {
+    return withWorktreeMutation({ ...this.scope(id), kind, subject: { type: 'checkout', id } }, ({ context }, guard) => operation(guard, context))
       .catch((error: unknown) => {
         if (error instanceof WorktreeOperationFinalizationError) return withFinalizationFailure(error.result as T, error.finalization);
         throw error;
@@ -206,12 +212,41 @@ export class RetainedCheckoutService {
   }
 
   /** The record of `id` when one exists; refuses records that cannot be read. */
-  private async existingRecord(id: string): Promise<ResolvedRetainedCheckout | null> {
+  private async existingRecord(context: RetainedCheckoutContext, id: string, repository: CheckoutRepository): Promise<ResolvedRetainedCheckout | null> {
     try {
-      return await resolveRetainedCheckout(this.context(), id);
+      return await resolveRetainedCheckout(context, id);
     } catch (error) {
-      if (error instanceof RetainedCheckoutError && error.reason === 'not_found') return null;
-      throw error;
+      if (!(error instanceof RetainedCheckoutError) || error.reason !== 'not_found') throw error;
+      const { repoId, slug } = parseRetainedCheckoutId(id);
+      if (repoId !== repository.id) {
+        throw new RetainedCheckoutError('repository_unknown', `Use ${repository.id}/${slug} for a new checkout; ${id} has no existing record`);
+      }
+      return null;
+    }
+  }
+
+  private async assertAvailableCheckout(repository: CheckoutRepository, ref: string, checkoutPath: string, register: boolean): Promise<void> {
+    const repoId = repository.id;
+    // Git detects live managed branch collisions. A legacy record can still own a path or branch after its worktree moved or vanished.
+    const legacy = checkoutNamespaces(repository).filter((namespace) => namespace !== repoId);
+    const namespaces = new Set(register ? [repoId, ...legacy] : legacy);
+    if (!namespaces.size) return;
+    const listing = await listRetainedCheckouts(this.config.hiveDir);
+    const root = getCheckoutsRoot(this.config.hiveDir);
+    const hidden = listing.unrecognized.filter(entry => entry.mayHoldRecord && namespaces.has(path.relative(root, entry.path).split(path.sep)[0]!));
+    if (hidden.length) {
+      throw new Error(`Repository ${repoId} may already be registered in a record that cannot be read: ${hidden.map(entry => `${entry.path} (${entry.reason})`).join(', ')}`);
+    }
+    for (const other of listing.ids) {
+      const namespace = parseRetainedCheckoutId(other).repoId;
+      if (!namespaces.has(namespace)) continue;
+      const record = await readRetainedCheckoutRecord(this.config.hiveDir, other);
+      if (record?.ownership === 'registered' && projectRootsMatch(record.path, checkoutPath)) {
+        throw new Error(`Repository ${repoId} is already registered as ${other}`);
+      }
+      if (record && namespace !== repoId && (record.ref === ref || record.path === checkoutPath)) {
+        throw new Error(`Checkout ${other} already owns ${record.ref} at ${record.path}`);
+      }
     }
   }
 
@@ -224,8 +259,9 @@ export class RetainedCheckoutService {
   async create(input: CreateRetainedCheckoutInput): Promise<RetainedCheckoutRecord> {
     const { repoId, slug } = parseRetainedCheckoutId(input.id);
     const ref = normalizeBranchRef(input.branch);
-    return this.mutate('create', input.id, async (guard) => {
-      const existing = await this.existingRecord(input.id);
+    return this.mutate('create', input.id, async (guard, context) => {
+      const repository = this.repository(repoId, context);
+      const existing = await this.existingRecord(context, input.id, repository);
       if (existing) {
         if (existing.record.ownership !== 'managed' || existing.record.ref !== ref || !existing.present) {
           throw new Error(`Retained checkout ${input.id} already exists (${existing.record.ownership}, ${existing.record.ref}); remove it before creating another`);
@@ -233,8 +269,8 @@ export class RetainedCheckoutService {
         await this.assertSameCreateRequest(existing, input);
         return existing.record;
       }
-      const repository = this.repository(repoId);
       const { placementPath } = retainedCheckoutPaths(this.config.hiveDir, input.id);
+      await this.assertAvailableCheckout(repository, ref, placementPath, false);
       await assertNoSymlinkComponents(path.parse(placementPath).root, placementPath, true);
       if (await fs.lstat(placementPath).then(() => true, () => false)) {
         throw new Error(`Retained checkout placement ${placementPath} exists without a record; inspect it and remove it before creating ${input.id}`);
@@ -322,11 +358,11 @@ export class RetainedCheckoutService {
    */
   async register(input: RegisterRetainedCheckoutInput): Promise<RetainedCheckoutRecord> {
     const { repoId, slug } = parseRetainedCheckoutId(input.id);
-    return this.mutate('create', input.id, async () => {
-      const repository = this.repository(repoId);
+    return this.mutate('create', input.id, async (_guard, context) => {
+      const repository = this.repository(repoId, context);
+      const existing = await this.existingRecord(context, input.id, repository);
       const identity = await readWorktreeTargetIdentity(repository.root);
       if (identity.ref === null) throw new Error(`Repository ${repoId} has a detached HEAD; check out the branch to register first`);
-      const existing = await this.existingRecord(input.id);
       if (existing) {
         if (existing.record.ownership !== 'registered' || existing.record.ref !== identity.ref) {
           throw new Error(`Retained checkout ${input.id} already exists (${existing.record.ownership}, ${existing.record.ref})`);
@@ -336,21 +372,7 @@ export class RetainedCheckoutService {
         }
         return existing.record;
       }
-      const listing = await listRetainedCheckouts(this.config.hiveDir);
-      // A symlinked repository directory or a record path that is not a regular file could hold this repository's
-      // registration, which the duplicate check below cannot read.
-      const repositoryDirectory = path.join(getCheckoutsRoot(this.config.hiveDir), repoId);
-      const hidden = listing.unrecognized.filter((entry) => entry.mayHoldRecord && (entry.path === repositoryDirectory || path.dirname(entry.path) === repositoryDirectory));
-      if (hidden.length > 0) {
-        throw new Error(`Repository ${repoId} may already be registered in a record that cannot be read: ${hidden.map((entry) => `${entry.path} (${entry.reason})`).join(', ')}`);
-      }
-      for (const other of listing.ids.filter((candidate) => candidate.startsWith(`${repoId}/`))) {
-        // An unreadable record could be this repository's registration, so it refuses rather than being skipped.
-        const record = await readRetainedCheckoutRecord(this.config.hiveDir, other);
-        if (record?.ownership === 'registered' && projectRootsMatch(record.path, identity.path)) {
-          throw new Error(`Repository ${repoId} is already registered as ${other}`);
-        }
-      }
+      await this.assertAvailableCheckout(repository, identity.ref, identity.path, true);
       const record: RetainedCheckoutRecord = {
         schemaVersion: 1,
         id: input.id,
@@ -378,18 +400,18 @@ export class RetainedCheckoutService {
     declaredBy?: WorklogAuthor,
   ): Promise<RetainedCheckoutRecord> {
     const { repoId } = parseRetainedCheckoutId(id);
-    return this.mutate('create', id, async () => {
-      const resolved = await resolveRetainedCheckout(this.context(), id);
+    return this.mutate('create', id, async (_guard, context) => {
+      const resolved = await resolveRetainedCheckout(context, id);
       if (!resolved.present) throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} is missing at ${resolved.record.path}`);
       const { identity, onIntendedRef } = await observeRetainedCheckout(resolved);
       if (!onIntendedRef || !sameWorktreeTarget(expected, identity)) {
         throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} is now ${identity.ref ?? 'detached'} at ${identity.commit}, not the expected ${expected.ref ?? 'detached'} at ${expected.commit}; inspect it again`);
       }
       if (input?.nextTarget !== undefined) {
-        if (parseRetainedCheckoutId(input.nextTarget).repoId !== repoId || input.nextTarget === id) {
+        if (!matchesCheckoutRepository(resolved.repository, parseRetainedCheckoutId(input.nextTarget).repoId) || input.nextTarget === id) {
           throw new Error(`nextTarget must be another retained checkout in repository ${repoId}`);
         }
-        await resolveRetainedCheckout(this.context(), input.nextTarget);
+        await resolveRetainedCheckout(context, input.nextTarget);
       }
       const { readiness: _previous, ...rest } = resolved.record;
       const record: RetainedCheckoutRecord = input === null ? rest : {
@@ -416,8 +438,8 @@ export class RetainedCheckoutService {
    * that keeps `removeMissingRecord` refused. A record without readiness is returned unchanged.
    */
   async clearMissingReadiness(id: string, expectedRecord: RetainedCheckoutRecord): Promise<RetainedCheckoutRecord> {
-    return this.mutate('create', id, async () => {
-      const resolved = await resolveRetainedCheckout(this.context(), id);
+    return this.mutate('create', id, async (_guard, context) => {
+      const resolved = await resolveRetainedCheckout(context, id);
       if (!isDeepStrictEqual(resolved.record, expectedRecord)) {
         throw new RetainedCheckoutError('binding_mismatch', `Retained checkout record ${id} changed since it was inspected; inspect it again`);
       }
@@ -440,7 +462,7 @@ export class RetainedCheckoutService {
    * feature or task entry, and a targeted branch in the checkout's repository that has lost its sidecar, found with
    * one `for-each-ref`.
    */
-  async findReferences(id: string): Promise<RetainedCheckoutReferenceScan> {
+  async findReferences(id: string, context = this.context()): Promise<RetainedCheckoutReferenceScan> {
     const scan: RetainedCheckoutReferenceScan = { references: [], unreadable: [] };
     const unreadable = (source: string, error: unknown) => scan.unreadable.push({ path: source, reason: error instanceof Error ? error.message : String(error) });
     const projectRoot = path.resolve(this.config.baseDir);
@@ -499,7 +521,7 @@ export class RetainedCheckoutService {
     }
     // A targeted branch whose sidecar is gone could still be work bound to this checkout; only its repository can hold it.
     try {
-      const repository = this.repository(parseRetainedCheckoutId(id).repoId);
+      const repository = this.repository(parseRetainedCheckoutId(id).repoId, context);
       for (const branch of await unboundTargetedBranches(repository, sidecars)) {
         unreadable(`${repository.path}:refs/heads/${branch}`, new Error(`targeted worker branch in repository ${repository.id} has no binding metadata, so its target is unknown`));
       }
@@ -551,13 +573,13 @@ export class RetainedCheckoutService {
 
   /** What cleanup of `id` would find, without changing anything. Pass its identity back as `expected`. */
   async inspectCleanup(id: string): Promise<RetainedCheckoutCleanupProposal> {
-    return withWorktreeRead(this.scope(id), async (_selection, pendingOperations) => {
-      const resolved = await resolveRetainedCheckout(this.context(), id);
+    return withWorktreeRead(this.scope(id), async ({ context }, pendingOperations) => {
+      const resolved = await resolveRetainedCheckout(context, id);
       let identity: WorktreeTargetIdentity | null = null;
       let onIntendedRef: boolean | null = null;
       if (resolved.present) ({ identity, onIntendedRef } = await observeRetainedCheckout(resolved));
       const removal = resolved.record.ownership === 'managed' && identity !== null ? await this.managedRemovalProblems(resolved, identity) : null;
-      const { references, unreadable } = await this.findReferences(id);
+      const { references, unreadable } = await this.findReferences(id, context);
       const blockers = [
         ...references.map((reference) => `referenced by ${reference.kind === 'task' ? `task ${reference.feature}/${reference.task} (${reference.status})` : reference.kind === 'worker' ? `worker ${reference.path}` : `the next-target declaration of ${reference.from}`}`),
         ...unreadable.map((source) => `cannot read ${source.path}, which could reference this checkout: ${source.reason}`),
@@ -569,8 +591,8 @@ export class RetainedCheckoutService {
   }
 
   /** Refuse while any reference to `id` exists or any source that could hold one cannot be read. */
-  private async assertUnreferenced(id: string): Promise<void> {
-    const { references, unreadable } = await this.findReferences(id);
+  private async assertUnreferenced(id: string, context: RetainedCheckoutContext): Promise<void> {
+    const { references, unreadable } = await this.findReferences(id, context);
     if (references.length > 0) {
       throw new RetainedCheckoutError('referenced', `Retained checkout ${id} is still referenced: ${references.map((reference) => JSON.stringify(reference)).join(', ')}`);
     }
@@ -592,9 +614,9 @@ export class RetainedCheckoutService {
    * that need the checkout to stay unreferenced must stop such writers until the removal finishes.
    */
   async removeMissingRecord(id: string, expectedRecord: RetainedCheckoutRecord): Promise<RetainedCheckoutCleanupResult> {
-    return this.mutate('cleanup', id, async () => {
+    return this.mutate('cleanup', id, async (_guard, context) => {
       const assertStillMissing = async () => {
-        const resolved = await resolveRetainedCheckout(this.context(), id);
+        const resolved = await resolveRetainedCheckout(context, id);
         if (!isDeepStrictEqual(resolved.record, expectedRecord)) {
           throw new RetainedCheckoutError('binding_mismatch', `Retained checkout record ${id} changed since it was inspected; inspect it again`);
         }
@@ -606,7 +628,7 @@ export class RetainedCheckoutService {
         }
       };
       await assertStillMissing();
-      await this.assertUnreferenced(id);
+      await this.assertUnreferenced(id, context);
       // The scan is slow and unlocked against writers outside Hive, so what it started from is established again.
       await assertStillMissing();
       await fs.unlink(retainedCheckoutPaths(this.config.hiveDir, id).recordPath);
@@ -654,12 +676,12 @@ export class RetainedCheckoutService {
     const given = input.expected;
     const expected = given ? { path: given.path, ref: given.ref, commit: given.commit } : given;
     const removeIgnored = input.removeIgnored === true;
-    return this.mutate('cleanup', id, async (guard) => {
-      await resolveRetainedCheckout(this.context(), id);
-      await this.assertUnreferenced(id);
+    return this.mutate('cleanup', id, async (guard, context) => {
+      await resolveRetainedCheckout(context, id);
+      await this.assertUnreferenced(id, context);
       // The scan is unlocked against writers outside Hive, so presence is read after it: a checkout missing before the
       // scan and reattached during it is then present and must match `expected`.
-      const resolved = await resolveRetainedCheckout(this.context(), id);
+      const resolved = await resolveRetainedCheckout(context, id);
       const { record, repository } = resolved;
       let identity: WorktreeTargetIdentity | null = null;
       if (resolved.present) {
@@ -695,11 +717,11 @@ export class RetainedCheckoutService {
           if (tip !== deleteBranch.commit) throw new RetainedCheckoutError('binding_mismatch', `Branch ${record.ref} is at ${tip ?? '(missing)'}, not the commit to discard ${deleteBranch.commit}`);
         } else {
           const survivor = deleteBranch.containedIn;
-          if (survivor === id || parseRetainedCheckoutId(survivor).repoId !== record.repoId) {
+          if (survivor === id || !matchesCheckoutRepository(repository, parseRetainedCheckoutId(survivor).repoId)) {
             throw new Error('containedIn must name another retained checkout in the same repository');
           }
           // The survivor's durable proof is its intended branch, and it must still be checked out on it.
-          const surviving = await resolveRetainedCheckout(this.context(), survivor);
+          const surviving = await resolveRetainedCheckout(context, survivor);
           if (!surviving.present) throw new RetainedCheckoutError('not_contained', `Surviving checkout ${survivor} is missing at ${surviving.record.path}`);
           const survivorHead = (await observeRetainedCheckout(surviving)).identity;
           if (survivorHead.ref !== surviving.record.ref) {

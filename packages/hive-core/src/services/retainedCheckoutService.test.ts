@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import simpleGit, { type SimpleGit } from 'simple-git';
 import { AdhocWorktreeService } from './adhocWorktreeService';
+import { readCheckoutBrief } from './checkoutBrief';
+import { CheckoutInspector } from './checkoutInspector';
 import { FeatureService } from './featureService';
 import { readRetainedCheckoutRecord, RetainedCheckoutError } from './retainedCheckout';
 import { RetainedCheckoutService } from './retainedCheckoutService';
+import { RepositoryManifestService } from './repositoryManifestService';
 import { RepositoryService } from './repositoryService';
 import { getFeaturePath } from '../utils/paths';
 import { TaskService } from './taskService';
@@ -29,9 +33,10 @@ async function commitFile(git: SimpleGit, cwd: string, file: string, content = `
   return (await git.revparse(['HEAD'])).trim();
 }
 
-async function createFixture() {
-  const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-retained-checkout-')));
-  tempDirs.push(repoPath);
+async function createFixture(name = 'root') {
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-retained-checkout-')));
+  tempDirs.push(parent);
+  const repoPath = path.join(parent, name);
   await simpleGit().raw(['init', '-b', 'main', repoPath]);
   const git = simpleGit(repoPath);
   await git.raw(['config', 'user.email', 'test@example.com']);
@@ -57,6 +62,86 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
 }
 
 describe('RetainedCheckoutService', () => {
+  it('keeps legacy checkout records and worker bindings operational alongside directory-based IDs', async () => {
+    const fx = await createFixture('Agent Hive!');
+    const config = { baseDir: fx.repoPath, hiveDir: fx.hiveDir };
+    const previous = { ...config, repositoryResolver: () => [{ id: 'root', path: fx.repoPath, root: fx.repoPath }] };
+    const legacy = new RetainedCheckoutService(previous);
+    const request = { id: 'root/feature', branch: 'feature', baseRef: 'main' };
+    const feature = await legacy.create(request);
+    const main = await legacy.register({ id: 'root/main' });
+    const head = await readWorktreeTargetIdentity(feature.path);
+    await legacy.setReadiness(feature.id, head, { state: 'ready', nextTarget: main.id });
+    await new AdhocWorktreeService(previous).create({ runId: 'old', target: feature.id });
+
+    const inspector = new CheckoutInspector(config);
+    const [repo] = (await inspector.inspectProject()).repositories;
+    expect(repo).toMatchObject({ id: 'agent-hive', checkouts: [{ id: feature.id, head }, { id: main.id }], workers: [{ target: { id: feature.id } }] });
+    expect(await fx.adhoc.inspect('old')).toMatchObject({ repoId: 'root', targetBinding: { id: feature.id, status: 'ok' } });
+    expect((await fx.checkouts.create(request)).id).toBe(feature.id);
+    expect(await fx.checkouts.register({ id: main.id })).toEqual(main);
+    expect(await readCheckoutBrief(config, { id: feature.id })).toMatchObject({ destination: { id: main.id }, comparison: { status: 'resolved' } });
+    await expect(fx.checkouts.create({ ...request, id: 'root/new' })).rejects.toThrow('agent-hive/new');
+    await expect(fx.checkouts.register({ id: 'root/new' })).rejects.toThrow('agent-hive/new');
+    await expect(fx.checkouts.register({ id: 'agent-hive/main' })).rejects.toThrow('already registered as root/main');
+    await simpleGit(feature.path).raw(['switch', '--detach']);
+    await expect(fx.checkouts.create({ id: 'agent-hive/duplicate', branch: 'feature' })).rejects.toThrow('root/feature');
+    await simpleGit(feature.path).raw(['switch', 'feature']);
+
+    const next = await fx.checkouts.create({ id: 'agent-hive/next', branch: 'next', baseRef: 'main' });
+    expect(next.path).toBe(path.join(fx.hiveDir, 'checkouts', 'agent-hive', 'next'));
+    await fx.checkouts.setReadiness(feature.id, head, { state: 'ready', nextTarget: next.id });
+    expect((await readCheckoutBrief(config, { id: feature.id })).destination?.id).toBe(next.id);
+    expect(await fx.adhoc.create({ runId: 'new', target: feature.id })).toMatchObject({ repoId: 'root', targetBinding: { id: feature.id } });
+    for (const run of ['new', 'old']) expect(await fx.adhoc.cleanup(run, true)).toMatchObject({ cleanup: { outcome: 'complete' } });
+    expect(await fx.checkouts.cleanup(feature.id, { expected: head, deleteBranch: { containedIn: next.id } })).toMatchObject({ worktreeRemoved: true, branchDeleted: true, recordRemoved: true });
+  });
+
+  it('keeps legacy root and directory-named checkouts resolvable, inspectable, targetable and removable after adopting the discovered manifest', async () => {
+    const fx = await createFixture('Agent Hive!');
+    const previous = { baseDir: fx.repoPath, hiveDir: fx.hiveDir, repositoryResolver: () => [{ id: 'root', path: fx.repoPath, root: fx.repoPath }] };
+    const legacy = await new RetainedCheckoutService(previous).create({ id: 'root/x', branch: 'x', baseRef: 'main' });
+    await new RetainedCheckoutService(previous).create({ id: 'root/release', branch: 'release', baseRef: 'main' });
+    const named = await fx.checkouts.create({ id: 'agent-hive/y', branch: 'y', baseRef: 'main' });
+    // A nested repository named `root` must not take the legacy namespace from the project-root repository.
+    execFileSync('git', ['init', '-q', path.join(fx.repoPath, 'root')]);
+    fs.appendFileSync(path.join(fx.repoPath, '.git', 'info', 'exclude'), '/root/\n');
+
+    const originalHome = process.env.HOME;
+    process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-retained-home-'));
+    tempDirs.push(process.env.HOME);
+    try {
+      const manifest = new RepositoryManifestService(fx.repoPath);
+      const { candidates } = manifest.discover();
+      const discovered = candidates.map(({ id, path: repositoryPath }) => ({ id, path: repositoryPath }));
+      expect(discovered).toEqual([{ id: 'agent-hive', path: '.' }, { id: 'root-2', path: './root' }]);
+      manifest.add(discovered);
+      expect(manifest.getStatus()).toMatchObject({ mode: 'manifest', repositories: discovered });
+
+      const config = { baseDir: fx.repoPath, hiveDir: fx.hiveDir, repositoryResolver: manifest };
+      const checkouts = new RetainedCheckoutService(config);
+      const adhoc = new AdhocWorktreeService(config);
+      const legacyHead = await readWorktreeTargetIdentity(legacy.path);
+      const namedHead = await readWorktreeTargetIdentity(named.path);
+      await checkouts.setReadiness(legacy.id, legacyHead, { state: 'ready', nextTarget: named.id });
+      expect((await readCheckoutBrief(config, { id: legacy.id })).destination?.id).toBe(named.id);
+      const repo = (await new CheckoutInspector(config).inspectProject()).repositories.find((candidate) => candidate.id === 'agent-hive');
+      expect(repo).toMatchObject({ id: 'agent-hive', implicit: false });
+      expect(repo!.checkouts.map((checkout) => checkout.id).sort()).toEqual([named.id, 'root/release', legacy.id].sort());
+
+      expect(await adhoc.create({ runId: 'legacy', target: legacy.id, repoIds: ['agent-hive'] })).toMatchObject({ targetBinding: { id: legacy.id } });
+      new FeatureService(fx.repoPath).create('demo');
+      const task = new TaskService(fx.repoPath).create('demo', 'Release', undefined, { target: 'root/release', repoIds: ['agent-hive'] });
+      expect(await new WorktreeService(config).create('demo', task)).toMatchObject({ targetBinding: { id: 'root/release' } });
+
+      expect(await adhoc.cleanup('legacy', true)).toMatchObject({ cleanup: { outcome: 'complete' } });
+      expect(await checkouts.cleanup(legacy.id, { expected: legacyHead, deleteBranch: { containedIn: named.id } })).toMatchObject({ worktreeRemoved: true, branchDeleted: true, recordRemoved: true });
+      expect(await checkouts.cleanup(named.id, { expected: namedHead })).toMatchObject({ worktreeRemoved: true, recordRemoved: true });
+    } finally {
+      process.env.HOME = originalHome;
+    }
+  });
+
   it('creates managed checkouts from an explicit base or an existing branch and registers the configured root', async () => {
     const fx = await createFixture();
     await fx.git.raw(['branch', 'existing']);

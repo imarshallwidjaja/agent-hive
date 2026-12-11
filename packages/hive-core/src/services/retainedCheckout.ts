@@ -12,7 +12,7 @@
  * Records hold intent (repository, path, branch ref), minimal creation facts and
  * an optional declared readiness. Live HEAD and dirt are always read fresh.
  * `.hive/repositories.json` is unchanged; a project without one has the
- * implicit repository `root`.
+ * implicit repository named after its directory.
  *
  * This module is the one parser and resolver for records, shared by the
  * mutation service and the read-only inspector. It runs only read-only Git.
@@ -20,8 +20,9 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import simpleGit from 'simple-git';
-import type { ResolvedRepository } from '../types.js';
 import { isValidRepositoryId } from '../utils/repositoryIds.js';
+import { matchesCheckoutRepository } from './repositoryName.js';
+import type { CheckoutRepository } from './repositoryName.js';
 import { projectRootsMatch } from '../utils/repositoryConfig.js';
 import { assertNoSymlinkComponents, trustedGitCommonDirectory, validateExactWorktreeRegistration } from './worktreeLinkage.js';
 import { noLazyFetchEnvironment, readWorktreeTargetIdentity } from './worktreeTarget.js';
@@ -30,7 +31,7 @@ import { writeWorkspaceJsonAtomic } from './workspaceManifest.js';
 import { isNativeObservationOwner } from '../native-observations.js';
 import type { WorklogAuthor } from './worklogService.js';
 
-export const IMPLICIT_ROOT_REPOSITORY_ID = 'root';
+export { IMPLICIT_ROOT_REPOSITORY_ID, projectRepositories } from './repositoryName.js';
 const CHECKOUTS_DIRECTORY = 'checkouts';
 const FULL_COMMIT = /^[0-9a-f]{40,64}$/;
 
@@ -103,22 +104,15 @@ export class RetainedCheckoutError extends Error {
 /** A record checked against the current project: its repository is configured and its path is the one it may name. */
 export interface ResolvedRetainedCheckout {
   record: RetainedCheckoutRecord;
-  repository: ResolvedRepository;
+  repository: CheckoutRepository;
   /** Whether the checkout path exists. A managed checkout that exists was shown to be a linked worktree of its repository. */
   present: boolean;
 }
 
 export interface RetainedCheckoutContext {
   hiveDir: string;
-  /** Configured repositories, with the implicit root already applied (see `projectRepositories`). */
-  repositories: ResolvedRepository[];
-}
-
-/** The configured repositories, or the implicit `root` repository for a project without a manifest. */
-export function projectRepositories(baseDir: string, resolved: ResolvedRepository[] | undefined): ResolvedRepository[] {
-  if (resolved?.length) return resolved;
-  const root = path.resolve(baseDir);
-  return [{ id: IMPLICIT_ROOT_REPOSITORY_ID, path: root, root }];
+  /** Configured repositories, with the implicit repository and legacy `root` namespace applied (see `projectRepositories`). */
+  repositories: CheckoutRepository[];
 }
 
 export function parseRetainedCheckoutId(id: unknown): { repoId: string; slug: string } {
@@ -233,7 +227,7 @@ export async function resolveRetainedCheckout(context: RetainedCheckoutContext, 
   const { placementPath } = retainedCheckoutPaths(context.hiveDir, id);
   const record = await readRetainedCheckoutRecord(context.hiveDir, id);
   if (!record) throw new RetainedCheckoutError('not_found', `Retained checkout ${id} is not recorded`);
-  const repository = context.repositories.find((candidate) => candidate.id === repoId);
+  const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, repoId));
   if (!repository) throw new RetainedCheckoutError('repository_unknown', `Retained checkout ${id} names repository ${repoId}, which this project does not configure`);
 
   if (record.ownership === 'registered') {

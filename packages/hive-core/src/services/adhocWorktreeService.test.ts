@@ -76,8 +76,9 @@ afterEach(async () => {
 });
 
 async function createTempRepo(): Promise<{ repoPath: string; repoGit: SimpleGit }> {
-  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "hive-core-adhoc-worktree-test-"));
-  tempDirs.push(repoPath);
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), "hive-core-adhoc-worktree-test-"));
+  tempDirs.push(parent);
+  const repoPath = path.join(parent, 'root');
 
   const rootGit = simpleGit();
   try {

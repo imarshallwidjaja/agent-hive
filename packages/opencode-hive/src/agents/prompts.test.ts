@@ -2663,6 +2663,7 @@ describe('Hive (Hybrid) prompt', () => {
       expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('targeted or legacy single-root workspaces return the exact `sourceCommit` SHA');
       expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('untargeted composite workspaces return the complete `sourceCommits` map keyed by repository ID');
       expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('establish a retained work branch as the immediate target, one per coherent change');
+      expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('Report a managed linked worktree by its `.hive/checkouts/<repoId>/<slug>` path');
       expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('`expectedTarget` for targeted or legacy single-root workspaces or complete `expectedTargets` map for untargeted composite workspaces');
       expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('Select the pin by inspected mode');
       expect(REPOSITORY_WORKTREE_POLICY_PROMPT).toContain('A singleton composite also accepts a matching scalar convenience at merge');

@@ -8,6 +8,7 @@ import { acquireLockSync, writeJsonAtomic } from '../utils/paths.js';
 import { isValidRepositoryId } from '../utils/repositoryIds.js';
 import { ConfigService } from './configService.js';
 import type { LegacyRepositoryTopology } from './configService.js';
+import { IMPLICIT_ROOT_REPOSITORY_ID, implicitRepository, normalizedRepositoryId } from './repositoryName.js';
 import { RepositoryService } from './repositoryService.js';
 import { parseCompositeWorkspaceManifest } from './workspaceManifest.js';
 
@@ -107,7 +108,7 @@ export class RepositoryManifestService {
       return {
         mode: 'legacy-root',
         configPath: this.configPath,
-        repositories: [{ id: 'root', path: '.', root: gitRoot }],
+        repositories: [{ id: implicitRepository(gitRoot).id, path: '.', root: gitRoot }],
         source: 'single-root',
       };
     }
@@ -155,6 +156,8 @@ export class RepositoryManifestService {
           path: relativePath,
           root: gitRoot,
         });
+        // The project-root repository keeps its saved `root/<slug>` checkouts, so no nested repository may take that ID.
+        if (depth === 0) usedIds.add(IMPLICIT_ROOT_REPOSITORY_ID);
         if (candidates.length >= DISCOVERY_MAX_CANDIDATES) {
           truncated = true;
           return;
@@ -253,6 +256,7 @@ export class RepositoryManifestService {
   resolveRepositories(): ResolvedRepository[] {
     const status = this.getStatus();
     if (status.error) throw new Error(status.error);
+    if (status.mode === 'legacy-root') return [implicitRepository(this.projectRoot)];
     return this.repositoryService.resolveManifest(status.repositories);
   }
 
@@ -317,10 +321,8 @@ export class RepositoryManifestService {
   }
 
   private suggestRepositoryId(repositoryPath: string, usedIds: Set<string>): string {
-    const parts = path.relative(this.projectRoot, repositoryPath).split(path.sep).filter(Boolean);
-    const base = parts.at(-1) ?? 'root';
-    const normalized = base.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').replace(/[^a-z0-9]+$/, '');
-    const fallback = isValidRepositoryId(normalized) ? normalized : `repo-${usedIds.size + 1}`;
+    const base = path.relative(this.projectRoot, repositoryPath).split(path.sep).filter(Boolean).at(-1);
+    const fallback = base === undefined ? implicitRepository(this.projectRoot).id : normalizedRepositoryId(base, `repo-${usedIds.size + 1}`);
     let candidate = fallback;
     let suffix = 2;
     while (usedIds.has(candidate) || !isValidRepositoryId(candidate)) {

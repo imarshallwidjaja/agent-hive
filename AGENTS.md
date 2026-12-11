@@ -37,7 +37,7 @@ Worktrees start without installed dependencies. When running worktree verificati
 
 A root build can refresh tracked `packages/vscode-hive/dist/extension.js` after `hive-core` changes even though `dist/` is ignored. Inspect and commit deterministic bundle changes with `git add -u -- packages/vscode-hive/dist/extension.js`; do not discard them as unrelated. When a merge or reconciliation touches this bundle from both sides, do not hand-merge it: take either side, rerun the root build, and stage the regenerated file.
 
-New tasks with an explicit retained-checkout target use a single-repository worker. Untargeted manifest-backed tasks retain composite workspaces with one worktree per declared repository under `repos/<repoId>/`.
+Without a manifest, use the normalized repository directory name from `hive_repositories_status` for new checkout IDs and keep existing `root/<slug>` references unchanged. New tasks with an explicit retained-checkout target use a single-repository worker. Untargeted manifest-backed tasks retain composite workspaces with one worktree per declared repository under `repos/<repoId>/`.
 
 ### Package-Specific Commands
 

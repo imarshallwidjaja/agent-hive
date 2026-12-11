@@ -1,6 +1,7 @@
 import * as fsSync from "fs";
 import * as fs from "fs/promises";
 import * as path from "path";
+import { matchesCheckoutRepository } from './repositoryName.js';
 import simpleGit, { SimpleGit } from "simple-git";
 import type { ResolvedRepository, TaskStatus } from "../types.js";
 import { acquireLockSync, assertValidFeatureName, getFeatureTaskSyncPath, readJson, resolveFeatureDirectoryName } from "../utils/paths.js";
@@ -588,13 +589,14 @@ export class WorktreeService {
 
   private async createTargeted(feature: string, step: string, target: { target: string; repoIds?: string[]; statusPath: string }, baseRef: string | undefined, attemptSlot?: string): Promise<WorktreeInfo> {
     const { repoId } = parseRetainedCheckoutId(target.target);
-    if (target.repoIds && (target.repoIds.length !== 1 || target.repoIds[0] !== repoId)) {
-      throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, so its Repos must be omitted or exactly ${repoId}`);
-    }
-    const select = async (): Promise<RepositorySelection> => {
-      const repository = this.checkoutContext().repositories.find((candidate) => candidate.id === repoId);
+    const select = async (): Promise<RepositorySelection & { context: RetainedCheckoutContext }> => {
+      const context = this.checkoutContext();
+      const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, repoId));
       if (!repository) throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, whose repository ${repoId} this project does not configure`);
-      return { repositoryPaths: [repository.path] };
+      if (target.repoIds && (target.repoIds.length !== 1 || !(target.repoIds[0] === repository.id || target.repoIds[0] === repoId))) {
+        throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, so its Repos must be omitted or exactly ${repository.id}`);
+      }
+      return { repositoryPaths: [repository.path], context };
     };
     // The binding is published under the task's status lock once the status still declares the target read before.
     const bind = (publish: () => void) => this.publishTaskPlacement(feature, step, target.statusPath, (record) => {
@@ -603,8 +605,8 @@ export class WorktreeService {
         throw new WorktreeTopologyMismatchError(`Task ${feature}/${step} now declares target ${declared ?? '(none)'}, not ${target.target}; inspect the task and create its worker again`);
       }
     }, publish);
-    return this.mutate('create', { feature, step, attemptSlot }, select, async (_selection, guard) => {
-      const created = await createTargetedPlacement(guard, this.checkoutContext(), this.targetedSpec(feature, step, attemptSlot), target.target, baseRef, bind);
+    return this.mutate('create', { feature, step, attemptSlot }, select, async ({ context }, guard) => {
+      const created = await createTargetedPlacement(guard, context, this.targetedSpec(feature, step, attemptSlot), target.target, baseRef, bind);
       return this.targetedInfo(feature, step, created, created.commit, attemptSlot);
     });
   }

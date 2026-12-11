@@ -364,9 +364,12 @@ describe('v2 tool registration', () => {
     const featureRef = { kind: 'feature', featureName: 'demo' };
     succeeded(await host.execute('hive_worklog_record', { ref: featureRef, operationId: 'seed', checkpoint: { summary: 'Seeded' } }, builder));
     succeeded(await host.execute('hive_explore_update', { id: 'audit', expectedRevision: 0, goal: 'Audit the login surface', frontier: [{ key: 'login', target: 'POST /login', state: 'open' }] }, builder));
+    const repoId = path.basename(host.root).toLowerCase();
+    const mainId = repoId + '/main';
+    const topicId = repoId + '/topic';
     // Two retained checkouts in the one repository, so a brief compares a managed checkout against the registered root.
-    succeeded(await host.execute('hive_checkout_register', { id: 'root/main' }, builder));
-    succeeded(await host.execute('hive_checkout_create', { id: 'root/topic', branch: 'topic', baseRef: 'main' }, builder));
+    succeeded(await host.execute('hive_checkout_register', { id: mainId }, builder));
+    succeeded(await host.execute('hive_checkout_create', { id: topicId, branch: 'topic', baseRef: 'main' }, builder));
     const seedGets = host.sessionGets.length;
     const tree = (dir: string): string[] => fs.existsSync(dir)
       ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((entry) => {
@@ -395,9 +398,9 @@ describe('v2 tool registration', () => {
       expect(await read('hive_explore_read', {})).toMatchObject({ totalActive: 1, explorations: [expect.objectContaining({ id: 'audit' })] });
       expect(await read('hive_explore_read', { id: 'audit', view: 'full' })).toMatchObject({ view: 'full', revision: 1 });
       const listed = await read('hive_checkouts_list', {});
-      expect(listed.repositories[0].checkouts.map((checkout: any) => checkout.id).sort()).toEqual(['root/main', 'root/topic']);
-      const brief = await read('hive_checkout_brief', { id: 'root/topic', against: 'root/main' });
-      expect(brief).toMatchObject({ success: true, source: { id: 'root/topic' }, destination: { id: 'root/main' } });
+      expect(listed.repositories[0].checkouts.map((checkout: any) => checkout.id).sort()).toEqual([mainId, topicId]);
+      const brief = await read('hive_checkout_brief', { id: topicId, against: mainId });
+      expect(brief).toMatchObject({ success: true, source: { id: topicId }, destination: { id: mainId } });
       expect(brief.comparison.status).not.toBe('unresolved');
       // Only Scout and the primary are granted discovery; the guard refuses it to a Forager.
       if (agent === 'forager-worker') expect(denied(await host.before({ tool: 'hive_repositories_discover', sessionID: 'child', agent }))).toBeDefined();

@@ -315,7 +315,7 @@ Native `general` is an ordinary delegation with ordinary tools only; it cannot d
 
 ### Retained Checkouts
 
-A retained checkout `<repoId>/<slug>` is a long-lived branch checkout, such as a release line beside `main`, that temporary workers integrate into instead of the project root. A project without a repository manifest has the one repository `root`.
+A retained checkout `<repoId>/<slug>` is a long-lived branch checkout, such as a release line beside `main`, that temporary workers integrate into instead of the project root. Without a repository manifest, use the normalized repository directory name reported by `hive_repositories_status` for new checkouts. Existing `root/<slug>` checkouts keep their IDs and paths.
 
 | Tool | Description |
 |------|-------------|
@@ -327,12 +327,12 @@ A retained checkout `<repoId>/<slug>` is a long-lived branch checkout, such as a
 | `hive_checkout_readiness` | Declare or clear readiness pinned to the checkout's current commit; it gates nothing |
 | `hive_checkout_cleanup` | Remove an unreferenced checkout at the identity its cleanup proposal returned |
 
-Workers bind to a retained checkout only when the caller names it: `target` on `hive_task_create`, a plan task's `**Hive target**: <repoId>/<slug>` line, or `target` (optionally with `baseRef`) on `hive_adhoc_worktree_create`. A targeted worker's inspection reports the checkout as its `target`, merges take the scalar `sourceCommit` and `expectedTarget`, and a binding whose checkout changed branch cannot merge. For example, a run that builds on the release line and lands on a hotfix line:
+Workers bind to a retained checkout only when the caller names it: `target` on `hive_task_create`, a plan task's `**Hive target**: <repoId>/<slug>` line, or `target` (optionally with `baseRef`) on `hive_adhoc_worktree_create`. A targeted worker's inspection reports the checkout as its `target`, merges take the scalar `sourceCommit` and `expectedTarget`, and a binding whose checkout changed branch cannot merge. For example, in the `agent-hive` repository, this run builds on the release line and lands on the hotfix line:
 
 ```text
-hive_checkout_create({ id: "root/release", branch: "release", baseRef: "main" })
-hive_checkout_create({ id: "root/hotfix", branch: "hotfix", baseRef: "main" })
-hive_adhoc_worktree_create({ runId: "fix-login", target: "root/hotfix", baseRef: "release" })
+hive_checkout_create({ id: "agent-hive/release", branch: "release", baseRef: "main" })
+hive_checkout_create({ id: "agent-hive/hotfix", branch: "hotfix", baseRef: "main" })
+hive_adhoc_worktree_create({ runId: "fix-login", target: "agent-hive/hotfix", baseRef: "release" })
 ```
 
 Only Hive, Swarm and Hive Builder primary sessions change retained checkouts. See [Hive Tools](docs/HIVE-TOOLS.md#retained-checkouts-7-tools) for results, refusals and cleanup rules.

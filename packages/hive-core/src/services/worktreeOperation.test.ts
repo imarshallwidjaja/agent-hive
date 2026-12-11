@@ -39,7 +39,7 @@ function tempDir(prefix: string): string {
 }
 
 async function createRepo(prefix = 'hive-operation-guard-'): Promise<{ repoPath: string; git: SimpleGit }> {
-  const repoPath = tempDir(prefix);
+  const repoPath = path.join(tempDir(prefix), 'root');
   await simpleGit().raw(['init', '-b', 'main', repoPath]);
   const git = simpleGit(repoPath);
   await git.raw(['config', 'user.email', 'test@example.com']);
