@@ -231,7 +231,7 @@ async function registered(access: TraceReadAccess, setup: ReturnType<typeof summ
   const catalog = {
     services: { configService: { get: () => ({ taskTraceSummarizer: setup.config }) } },
     readAccess: access,
-    registrar: createHiveToolRegistrar({ context: setup.context, readTransport: 'direct', guard: () => Effect.void }),
+    registrar: createHiveToolRegistrar({ context: setup.context, readTransport: 'direct', guard: () => Effect.succeed({ kind: 'role' as const, role: 'hive-helper' as const }) }),
   } as unknown as V2Catalog;
   await Effect.runPromise(registerEvidence(setup.context, catalog).pipe(Scope.provide(Effect.runSync(Scope.make()))));
   const tool = setup.tools.get(name)!;

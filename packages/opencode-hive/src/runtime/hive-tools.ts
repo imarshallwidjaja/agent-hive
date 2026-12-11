@@ -126,9 +126,9 @@ const mergeOptionArgs = {
   cleanup: z.enum(['none', 'worktree', 'worktree+branch']).optional()
     .describe("Default 'none'. Removes the worktree (and branch) in the same call only after integration succeeds with proof: source containment for preserve-source or contained work, a completed operation for rewrite-private. CLEANUP_FAILED with action cleanup_only: repeat only the cleanup. provenance.status failed skips cleanup (action inspect_state): check the integration receipt first."),
   sourceCommit: z.string().optional()
-    .describe('Full source SHA when the inspection has no `repos` (legacy single-root or targeted) or for a singleton composite; must equal the inspected source. Omitted, the inspected source is used, which does not show it was verified: pass the worker-returned pin.'),
+    .describe('The worker-returned full source SHA. Required when the inspection has no `repos` (legacy single-root or targeted); accepted for a singleton composite. Must equal the inspected source.'),
   sourceCommits: z.record(z.string(), z.string()).optional()
-    .describe('Composite workspace (inspection lists `repos`): repository ID to source commit. Keys must exactly match every inspected repository and values must equal their inspected source commits. Omitted, the inspected commits are used (observed, not verified).'),
+    .describe('Composite workspace (inspection lists `repos`): the worker-returned map of repository ID to source commit, required unless a singleton composite passes sourceCommit. Keys must exactly match every inspected repository and values must equal their inspected source commits.'),
   expectedTarget: targetIdentitySchema.optional()
     .describe('The inspected top-level `target` (legacy single-root or targeted), or `repos[repoId].target` for a singleton composite, copied unchanged. Exactly one of expectedTarget and expectedTargets is required, else INVALID_ARGUMENTS. A moved destination or changed binding returns TARGET_MISMATCH with no mutation: inspect again.'),
   expectedTargets: z.record(z.string(), targetIdentitySchema).optional()
@@ -271,8 +271,8 @@ function explorationCall(run: () => unknown): unknown {
 function mergeDescription(subject: string, inspectTool: string): string {
   return `Integrate the committed source of ${subject} into its destination checkout as a local commit; nothing is pushed. `
     + `Requires a clean source, a destination with a clean index and tracked tree, and one target expectation copied unchanged from ${inspectTool}. `
-    + 'An omitted source pin merges the inspected source, which is not evidence that it was verified. '
-    + 'A missing worktree, unresolved feature, repoIds mismatch or a source pin that conflicts with the inspection throws an error before any mutation. Failures the merge service classifies return success: false with phase, reasonCode, mutation, retryable and action: follow action, and repeat the identical call only when retryable is true. '
+    + 'Pass the worker-returned source pin unchanged. '
+    + 'A missing worktree, unresolved feature, repoIds mismatch, or an omitted source pin or one that conflicts with the inspection throws an error before any mutation. Failures the merge service classifies return success: false with phase, reasonCode, mutation, retryable and action: follow action, and repeat the identical call only when retryable is true. '
     + 'Read reasonCode, action and cleanup even when success is true. A contained source returns ALREADY_INTEGRATED with no commit. '
     + 'Composite repositories are not rolled back on a later failure (COMPOSITE_PARTIAL). '
     + 'OPERATION_RECOVERY_REQUIRED: use hive_worktree_recover, never a repeated merge. '
@@ -296,31 +296,43 @@ function withFinalizationNote<T>(result: T): T {
 /** Shared by every worktree mutation tool: a finished result whose own bookkeeping failed afterwards. */
 export const FINALIZATION_NOTE = 'A finalization field means the operation returned the rest of this result, but its pending markers were kept (its outcome is unknown, or removing them failed) or releasing its locks failed afterwards. Nothing was rolled back, and a result from an operation that began mutating is never retryable. With finalization.markers "retained", the files in finalization.retainedMarkers remain, and later mutations of the resources they guard are refused until you inspect and acknowledge finalization.operationId through hive_worktree_recover. With "cleared_unflushed", no marker remains and there is nothing to acknowledge, but the removal was not flushed and may not survive a host crash.';
 
+/**
+ * The caller's source pin, checked against the live inspection. A pin names the candidate a worker verified, so it
+ * is required: an omitted pin is refused, never filled from the inspection, before any mutation.
+ */
 function normalizeMergePins(
   inspected: { commit: string; repos?: Record<string, { commit: string }> },
   sourceCommit: string | undefined,
   sourceCommits: Record<string, string> | undefined,
-): { sourceCommit?: string; sourceCommits?: Record<string, string> } {
+): { sourceCommit: string } | { sourceCommits: Record<string, string> } {
   if (sourceCommit !== undefined && sourceCommits !== undefined) throw new Error('sourceCommit and sourceCommits cannot both be supplied');
 
   if (!inspected.repos) {
     if (sourceCommits !== undefined) throw new Error('sourceCommits require a composite candidate');
-    if (sourceCommit !== undefined && sourceCommit !== inspected.commit) throw new Error('sourceCommit does not match the inspected candidate');
-    return { sourceCommit: sourceCommit ?? inspected.commit };
+    if (sourceCommit === undefined) throw new Error('sourceCommit is required: pass the full source SHA the worker returned for this workspace');
+    if (sourceCommit !== inspected.commit) throw new Error('sourceCommit does not match the inspected candidate');
+    return { sourceCommit };
   }
 
-  const actualPins = Object.fromEntries(Object.entries(inspected.repos).map(([id, repo]) => [id, repo.commit]));
-  const samePins = sourceCommits === undefined
-    || JSON.stringify(Object.entries(sourceCommits).sort()) === JSON.stringify(Object.entries(actualPins).sort());
+  const repos = inspected.repos;
+  const repoIds = Object.keys(repos);
   if (sourceCommit !== undefined) {
-    const repoIds = Object.keys(actualPins);
     if (repoIds.length !== 1) throw new Error('sourceCommit cannot select a composite candidate');
     const repoId = repoIds[0]!;
-    if (sourceCommit !== actualPins[repoId]) throw new Error('sourceCommit does not match the inspected candidate');
+    if (sourceCommit !== repos[repoId]!.commit) throw new Error('sourceCommit does not match the inspected candidate');
     return { sourceCommits: { [repoId]: sourceCommit } };
   }
-  if (!samePins) throw new Error('sourceCommits must exactly match every inspected candidate repository');
-  return { sourceCommits: sourceCommits ?? actualPins };
+  if (sourceCommits === undefined) {
+    throw new Error(repoIds.length === 1
+      ? 'A source pin is required: pass sourceCommits (or a scalar sourceCommit) with the source SHA the worker returned for this workspace'
+      : 'sourceCommits is required: pass the complete map of source SHAs the worker returned, keyed by every repository ID');
+  }
+  const suppliedIds = Object.keys(sourceCommits);
+  if (suppliedIds.length !== repoIds.length
+    || !suppliedIds.every((id) => Object.prototype.hasOwnProperty.call(repos, id) && sourceCommits[id] === repos[id]!.commit)) {
+    throw new Error('sourceCommits must exactly match every inspected candidate repository');
+  }
+  return { sourceCommits };
 }
 
 function snapshotFailure(error: unknown, repositoryId?: string) {
@@ -431,6 +443,29 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
     } catch (error) {
       return { state: 'unknown', hint: `Plan sync status could not be calculated: ${error instanceof Error ? error.message : String(error)}` };
     }
+  };
+  /**
+   * The feature a Forager's `hive_task_update` writes to. A Forager may publish only its own `report` and `handoff`,
+   * to the one feature task its dispatch bound the session to; status, summary and blocker stay with the primary.
+   * Anything else is refused before any write.
+   */
+  const foragerPublicationTarget = (feature: string | undefined, task: string, updates: Record<string, unknown>, invocation: HiveInvocation): string => {
+    const sessionID = invocation.sessionID;
+    const binding = sessionID ? sessionService.peekGlobal(sessionID) : undefined;
+    const boundFeature = binding?.featureName;
+    const boundTask = binding?.taskFolder;
+    if (typeof boundFeature !== 'string' || typeof boundTask !== 'string') {
+      throw new Error('hive_task_update is refused: this Forager session is not bound to a Hive feature task, so it has no task record to publish to. Return your report in your terminal response to the primary.');
+    }
+    const forbidden = Object.keys(updates).filter((field) => updates[field] !== undefined && field !== 'report' && field !== 'handoff');
+    if (forbidden.length > 0) {
+      throw new Error(`hive_task_update is refused: a Forager publishes only report and handoff, and ${forbidden.join(', ')} belong${forbidden.length === 1 ? 's' : ''} to the primary. Repeat the call with only report and handoff, and return any status decision or blocker in your terminal response.`);
+    }
+    const selected = feature === undefined ? boundFeature : requireFeature(feature, invocation);
+    if (selected !== boundFeature || task !== boundTask) {
+      throw new Error(`hive_task_update is refused: this Forager session is bound to task ${boundTask} of feature ${boundFeature}, not task ${task} of feature ${selected}. A Forager publishes only to its own task.`);
+    }
+    return selected;
   };
   const retainedWorktreeTasksOf = async (feature: string): Promise<ReadonlySet<string> | 'unknown'> => {
     try {
@@ -630,7 +665,7 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
       execute: ({ name, order, feature, repos, ...metadata }, invocation) => taskService.create(requireFeature(feature, invocation), name, order, { ...metadata, repoIds: repos } as any),
     }),
     hive_task_update: operation({
-      description: `Update task state, optionally add an immutable report (next reports/{N}.md, mirrored to report.md; returns reportPath) and replace the successor handoff. Omitted fields are preserved. A validation rejection writes nothing; writes run in order report history, report.md, handoff.md, status. On success: false or an unknown result, inspect the files named by failedStage, reportPath and the flags (hints only) before retrying, and never resubmit a report already in history.`,
+      description: `Update task state, optionally add an immutable report (next reports/{N}.md, mirrored to report.md; returns reportPath) and replace the successor handoff. Omitted fields are preserved. A validation rejection writes nothing; writes run in order report history, report.md, handoff.md, status. On success: false or an unknown result, inspect the files named by failedStage, reportPath and the flags (hints only) before retrying, and never resubmit a report already in history. A Forager may send only report and handoff, for its bound task.`,
       args: {
         task: z.string(),
         status: z.enum(['pending', 'in_progress', 'done', 'cancelled', 'blocked', 'failed', 'partial']).optional()
@@ -645,7 +680,10 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
         feature: z.string().optional(),
       },
       execute: ({ task, feature, ...updates }, invocation) => {
-        try { return taskService.update(requireFeature(feature, invocation), task, updates); }
+        const selected = invocation.role === 'forager-worker'
+          ? foragerPublicationTarget(feature, task, updates, invocation)
+          : requireFeature(feature, invocation);
+        try { return taskService.update(selected, task, updates); }
         catch (error) {
           if (!(error instanceof TaskUpdatePersistenceError)) throw error;
           return { success: false, reason: 'task_update_persistence_failed', error: error.message, failedStage: error.failedStage, reportPath: error.reportPath, latestReportPath: error.latestReportPath, reportHistoryWritten: error.reportHistoryWritten, latestReportWritten: error.latestReportWritten, handoffPath: error.handoffPath, handoffWritten: error.handoffWritten, failedWritePublished: error.failedWritePublished };

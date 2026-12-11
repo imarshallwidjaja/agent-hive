@@ -63,8 +63,8 @@ export interface HiveAuthority {
   resolve(agent: string): CallerAuthority;
   /** Whether the session has a native parent, read from the host. Fails when the session cannot be read. */
   isChild(sessionID: string): Effect.Effect<boolean, Tool.Error>;
-  /** Guards a Hive tool call; used by every Hive executor and by the `execute.before` hook. */
-  guardHive(tool: string, caller: HiveCaller): Effect.Effect<void, Tool.Error>;
+  /** Guards a Hive tool call; used by every Hive executor and by the `execute.before` hook. Succeeds with the caller's authority. */
+  guardHive(tool: string, caller: HiveCaller): Effect.Effect<CallerAuthority, Tool.Error>;
   /** Guards a native tool call, including Code Mode inner calls, by the host's tool name. */
   guardNative(tool: string, toolInput: unknown, caller: HiveCaller): Effect.Effect<void, Tool.Error>;
 }
@@ -101,7 +101,7 @@ export function registerCatalog(input: { context: Plugin.Context; identity: Iden
     yield* context.tool.hook('execute.before', (event) => {
       const tool = canonicalToolName(event.tool);
       return tool.startsWith('hive_')
-        ? authority.guardHive(tool, { sessionID: event.sessionID, agent: event.agent })
+        ? authority.guardHive(tool, { sessionID: event.sessionID, agent: event.agent }).pipe(Effect.asVoid)
         : authority.guardNative(tool, event.input, { sessionID: event.sessionID, agent: event.agent });
     });
     yield* registerRequestPolicy(context, { host, roles, authority, skills });
@@ -127,7 +127,10 @@ export function createHiveAuthority(context: Pick<Plugin.Context, 'session'>, cu
     guardHive: (tool, caller) => {
       const authorityOf = resolve(caller.agent);
       const ancestry = PRIMARY_ONLY_TOOLS.includes(canonicalToolName(tool)) && authorityOf.kind !== 'native-subagent' ? isChild(caller.sessionID) : Effect.succeed(false);
-      return ancestry.pipe(Effect.flatMap((child) => enforce(authorizeHiveCall(policy, { tool, caller: authorityOf, isChild: child }))));
+      return ancestry.pipe(
+        Effect.flatMap((child) => enforce(authorizeHiveCall(policy, { tool, caller: authorityOf, isChild: child }))),
+        Effect.as(authorityOf),
+      );
     },
     guardNative: (tool, toolInput, caller) => {
       const authorityOf = resolve(caller.agent);

@@ -26,13 +26,16 @@ import {
   type WorklogAuthor,
   type WorklogRef,
 } from 'hive-core';
+import type { BuiltInRole } from './role-policy.js';
 
 /**
  * What a host supplies with each operation: the calling session, which resolves routes and constraints; the calling
- * agent as the host runtime reports it, never as a tool argument, for operations that stamp authorship; and, when the
- * host can cancel the call, a signal that aborts when it does. Operations that run long stages observe it.
+ * agent as the host runtime reports it, never as a tool argument, for operations that stamp authorship; the built-in
+ * role the execution guard resolved for that agent (a custom agent's base role), for operations whose permitted
+ * fields depend on the role; and, when the host can cancel the call, a signal that aborts when it does. Operations
+ * that run long stages observe it.
  */
-export type HiveInvocation = { sessionID?: string; agent?: string; signal?: AbortSignal };
+export type HiveInvocation = { sessionID?: string; agent?: string; role?: BuiltInRole; signal?: AbortSignal };
 
 export type ConstraintRegister = { entries: StandingConstraintEntry[]; revision: number; constraints: string };
 

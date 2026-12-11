@@ -70,7 +70,7 @@ Full primaries are never valid `subagent()` targets, and `hive-helper` is not a 
 
 ## Boundaries the matrix does not show
 
-- `hive_task_update` is tool-level access. A Forager publishes its own report and handoff for its assigned task; the primary records status, summary, and blocker.
+- `hive_task_update` enforces the Forager boundary in the operation: a Forager may write only `report` and `handoff`, only to the `(feature, task)` its dispatch bound the session to, and an unbound session is refused; the primary records status, summary, and blocker. `HIVE-TOOLS.md` documents the refusals.
 - A Forager may create only the feature-task worktree its assignment names. Ad-hoc placement and new lanes belong to the primary.
 - An Investigator returns evidence; it commits nothing. A run that changes source uses a disposable placement its primary created, and that placement ends with cleanup, not merge. Its native scratch scope is instruction-bound, not a sandbox.
 - Trace tools let Forager support assigned recovery and Hive Helper investigate. They never authorize resuming, retrying, or continuing a session.

@@ -338,7 +338,7 @@ describe('v2 tool registration', () => {
     expect(JSON.parse(result.content)).toEqual(result.output);
 
     const operations = createHiveOperations({} as any, unusedCouncilReader);
-    const text = toToolInfo('hive_task_create', { ...operations.hive_task_create, execute: () => 'created 01-x' }, 'codemode', () => Effect.void);
+    const text = toToolInfo('hive_task_create', { ...operations.hive_task_create, execute: () => 'created 01-x' }, 'codemode', () => Effect.succeed({ kind: 'unmanaged' as const }));
     const created = await Effect.runPromise(text.execute({ name: 'x' }, { sessionID: 's', agent: 'a' } as any));
     expect(created).toEqual({ content: 'created 01-x' });
   });
@@ -350,7 +350,7 @@ describe('v2 tool registration', () => {
     const exit = await Effect.runPromiseExit(deny.execute({}, { sessionID: 's', agent: 'a' } as any));
     expect(denied(exit)).toBe('no');
     expect(ran).toBe(false);
-    const failing = toToolInfo('hive_status', { ...operation, execute: () => { throw new Error('boom'); } }, 'direct', () => Effect.void);
+    const failing = toToolInfo('hive_status', { ...operation, execute: () => { throw new Error('boom'); } }, 'direct', () => Effect.succeed({ kind: 'unmanaged' as const }));
     expect(denied(await Effect.runPromiseExit(failing.execute({}, { sessionID: 's', agent: 'a' } as any)))).toBe('boom');
   });
 
@@ -756,6 +756,26 @@ describe('v2 execution guards', () => {
       }
     }
     expect(denied(await host.before({ tool: 'hive_checkout_inspect', sessionID: 'child', agent: 'release-builder', input: {} }))).toBeUndefined();
+  });
+
+  // The field and binding rules live in the operation (hive-tools.test.ts); this pins that the registered executor
+  // hands the operation the caller's resolved base role, so a custom Forager is held to them too.
+  it('holds a Forager and its custom derivative to own-task report and handoff through the registered executor', async () => {
+    const host = await activate({}, { customAgents: { 'release-builder': { baseAgent: 'forager-worker', description: 'Release work.' } } });
+    const primary = { sessionID: 'primary', agent: 'hive-master' };
+    expect(Exit.isSuccess(await host.execute('hive_feature_create', { name: 'ship' }, primary))).toBe(true);
+    expect(Exit.isSuccess(await host.execute('hive_task_create', { feature: 'ship', name: 'work' }, primary))).toBe(true);
+    createHiveServices({ projectRoot: host.root, nativeObservationOwner: 'opencode-v2' }).sessionService
+      .trackGlobal('child', { parentSessionId: 'primary', featureName: 'ship', taskFolder: '01-work' });
+    for (const agent of ['forager-worker', 'release-builder']) {
+      const caller = { sessionID: 'child', agent };
+      expect(denied(await host.execute('hive_task_update', { feature: 'ship', task: '01-work', report: 'R', status: 'done' }, caller)), agent)
+        .toContain('a Forager publishes only report and handoff, and status belongs to the primary');
+      expect(denied(await host.execute('hive_task_update', { feature: 'ship', task: '01-work', report: 'R' }, { sessionID: 'primary', agent })), agent)
+        .toContain('this Forager session is not bound to a Hive feature task');
+      expect(Exit.isSuccess(await host.execute('hive_task_update', { feature: 'ship', task: '01-work', report: `Report from ${agent}.` }, caller)), agent).toBe(true);
+    }
+    expect(Exit.isSuccess(await host.execute('hive_task_update', { feature: 'ship', task: '01-work', status: 'done', summary: 'Merged.' }, primary))).toBe(true);
   });
 
   it('lets both review primaries dispatch Investigators and their derivatives but not implementation Foragers, under a user global allow', async () => {

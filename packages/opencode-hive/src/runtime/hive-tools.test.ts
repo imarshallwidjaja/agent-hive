@@ -288,7 +288,7 @@ describe('ordinary Hive operation metadata', () => {
     }
   });
 
-  it('states the exactly-one target expectation, the repository-key rule and the omitted-pin meaning on both merge tools', async () => {
+  it('states the exactly-one target expectation, the repository-key rule and the required source pin on both merge tools', async () => {
     const { operations } = await createRuntime();
     for (const name of ['hive_worktree_merge', 'hive_adhoc_worktree_merge']) {
       const registered = (operations as any)[name] as { description: string; args: any };
@@ -298,10 +298,11 @@ describe('ordinary Hive operation metadata', () => {
       expect(expectedTargets.description, name).toContain('Keys must exactly match every candidate repository');
       expect(expectedTarget.properties.ref.description, name).toContain('null when the destination is detached');
       expect(sourceCommits.description, name).toContain('Keys must exactly match every inspected repository');
-      expect(sourceCommit.description, name).toContain('does not show it was verified');
-      expect(registered.description, name).toContain('not evidence that it was verified');
+      expect(sourceCommit.description, name).toContain('Required when the inspection has no `repos`');
+      expect(sourceCommits.description, name).toContain('required unless a singleton composite passes sourceCommit');
+      expect(registered.description, name).toContain('Pass the worker-returned source pin unchanged');
       // Boundary errors throw, classified failures return success: false, and success: true can still need cleanup recovery.
-      expect(registered.description, name).toContain('a source pin that conflicts with the inspection throws an error');
+      expect(registered.description, name).toContain('an omitted source pin or one that conflicts with the inspection throws an error');
       expect(registered.description, name).toContain('Failures the merge service classifies return success: false');
       expect(registered.description, name).toContain('even when success is true');
       // Descriptions explain the relationships; the argument shape still leaves both expectations optional.
@@ -486,33 +487,36 @@ describe('ordinary Hive operation results', () => {
     expect(await failure('hive_adhoc_worktree_merge', { runId: 'pins', sourceCommit: 'a', sourceCommits: { root: 'a' } })).toBe('sourceCommit and sourceCommits cannot both be supplied');
     expect(await failure('hive_adhoc_worktree_merge', { runId: 'pins', sourceCommits: { root: 'a' } })).toBe('sourceCommits require a composite candidate');
     expect(await failure('hive_adhoc_worktree_merge', { runId: 'pins', sourceCommit: 'beef' })).toBe('sourceCommit does not match the inspected candidate');
-    const missingTarget = await callJson('hive_adhoc_worktree_merge', { runId: 'pins', historyIntent: 'rewrite-private', message: 'feat: x\n\nbody' });
+    const inspected = await callJson('hive_adhoc_worktree_inspect', { runId: 'pins' });
+    const missingTarget = await callJson('hive_adhoc_worktree_merge', { runId: 'pins', historyIntent: 'rewrite-private', message: 'feat: x\n\nbody', sourceCommit: inspected.commit });
     expect(missingTarget).toMatchObject({ success: false, merged: false, error: 'expectedTarget or expectedTargets is required', reasonCode: 'INVALID_ARGUMENTS', mutation: 'none' });
   });
 
   // The executors forward intent and strategy unchanged; the service owns validation and the intent-derived default.
   it('forwards history intent and an omitted strategy to the merge services without a default', async () => {
-    const { call, callJson } = await createRuntime();
+    const { call, callJson, failure } = await createRuntime();
     await callJson('hive_adhoc_worktree_create', { runId: 'intent' });
     const inspected = await callJson('hive_adhoc_worktree_inspect', { runId: 'intent' });
 
-    const missing = await callJson('hive_adhoc_worktree_merge', { runId: 'intent', expectedTarget: inspected.target });
+    const missing = await callJson('hive_adhoc_worktree_merge', { runId: 'intent', sourceCommit: inspected.commit, expectedTarget: inspected.target });
     expect(missing).toMatchObject({ success: false, reasonCode: 'INVALID_ARGUMENTS', mutation: 'none' });
     expect(missing.error).toContain('historyIntent is required');
     expect(missing).not.toHaveProperty('strategy');
 
-    const contained = await callJson('hive_adhoc_worktree_merge', { runId: 'intent', historyIntent: 'preserve-source', expectedTarget: inspected.target });
+    const contained = await callJson('hive_adhoc_worktree_merge', { runId: 'intent', historyIntent: 'preserve-source', sourceCommit: inspected.commit, expectedTarget: inspected.target });
     expect(contained).toMatchObject({ success: true, merged: false, strategy: 'merge', reasonCode: 'ALREADY_INTEGRATED' });
 
     await callJson('hive_feature_create', { name: 'intent-feature' });
     await callJson('hive_plan_write', { feature: 'intent-feature', content: '# Plan\n\n## Tasks\n\n### 1. First\nDo it.\n' });
     expect(await call('hive_task_create', { feature: 'intent-feature', name: 'manual' })).toBe('01-manual');
     const task = await callJson('hive_worktree_create', { feature: 'intent-feature', task: '01-manual' });
-    const featureMissing = await callJson('hive_worktree_merge', { feature: 'intent-feature', task: '01-manual', expectedTarget: task.target });
+    expect(await failure('hive_worktree_merge', { feature: 'intent-feature', task: '01-manual', historyIntent: 'rewrite-private', expectedTarget: task.target }))
+      .toBe('sourceCommit is required: pass the full source SHA the worker returned for this workspace');
+    const featureMissing = await callJson('hive_worktree_merge', { feature: 'intent-feature', task: '01-manual', sourceCommit: task.commit, expectedTarget: task.target });
     expect(featureMissing).toMatchObject({ success: false, reasonCode: 'INVALID_ARGUMENTS' });
     expect(featureMissing).not.toHaveProperty('strategy');
     const featureContained = await callJson('hive_worktree_merge', {
-      feature: 'intent-feature', task: '01-manual', historyIntent: 'rewrite-private', expectedTarget: task.target,
+      feature: 'intent-feature', task: '01-manual', historyIntent: 'rewrite-private', sourceCommit: task.commit, expectedTarget: task.target,
     });
     expect(featureContained).toMatchObject({ success: true, strategy: 'squash', reasonCode: 'ALREADY_INTEGRATED', taskUpdateRecommended: true });
   });
@@ -681,6 +685,46 @@ describe('ordinary Hive operation results', () => {
     expect(failed).toMatchObject({ success: false, reason: 'task_update_persistence_failed', failedStage: 'handoff', reportHistoryWritten: true, handoffWritten: false });
     expect(fs.readFileSync(failed.reportPath, 'utf8')).toBe('The report.');
   });
+
+  it('lets a Forager publish only report and handoff to the task its session is bound to, and leaves primaries unrestricted', async () => {
+    const { root, call, callJson, failure, services } = await createRuntime();
+    for (const feature of ['bound', 'other']) {
+      await callJson('hive_feature_create', { name: feature });
+      expect(await call('hive_task_create', { feature, name: 'work' })).toBe('01-work');
+    }
+    expect(await call('hive_task_create', { feature: 'bound', name: 'sibling' })).toBe('02-sibling');
+    services.sessionService.trackGlobal('bound-forager', { featureName: 'bound', taskFolder: '01-work' });
+    services.sessionService.trackGlobal('run-forager', { adHocRunId: 'some-run' });
+    const snapshot = () => hiveTree(root, path.join(root, '.hive', 'features'));
+    const forager = (args: Record<string, unknown>, sessionID = 'bound-forager') => failure('hive_task_update', args, sessionID, 'forager-worker');
+
+    const before = snapshot();
+    const fieldRefusal = 'a Forager publishes only report and handoff';
+    expect(await forager({ task: '01-work', report: 'R', status: 'done' })).toContain(`${fieldRefusal}, and status belongs to the primary`);
+    expect(await forager({ task: '01-work', report: 'R', summary: 'S' })).toContain(`${fieldRefusal}, and summary belongs to the primary`);
+    expect(await forager({ task: '01-work', report: 'R', blocker: { reason: 'stuck' } })).toContain(`${fieldRefusal}, and blocker belongs to the primary`);
+    expect(await forager({ task: '01-work', handoff: 'H', blocker: null })).toContain(`${fieldRefusal}, and blocker belongs to the primary`);
+    expect(await forager({ task: '02-sibling', report: 'R' })).toContain('bound to task 01-work of feature bound, not task 02-sibling of feature bound');
+    expect(await forager({ feature: 'other', task: '01-work', report: 'R' })).toContain('bound to task 01-work of feature bound, not task 01-work of feature other');
+    const unbound = 'this Forager session is not bound to a Hive feature task, so it has no task record to publish to. Return your report in your terminal response to the primary.';
+    expect(await forager({ feature: 'bound', task: '01-work', report: 'R' }, 'unbound-forager')).toContain(unbound);
+    expect(await forager({ feature: 'bound', task: '01-work', report: 'R' }, 'run-forager')).toContain(unbound);
+    expect(snapshot()).toEqual(before);
+
+    const published = JSON.parse(await call('hive_task_update', { feature: 'bound', task: '01-work', report: 'Own report.', handoff: 'Own handoff.' }, 'bound-forager', 'forager-worker'));
+    expect(fs.readFileSync(published.reportPath, 'utf8')).toBe('Own report.');
+    expect(fs.readFileSync(published.handoffPath, 'utf8')).toBe('Own handoff.');
+    // The bound feature is also the route an omitted feature resolves to.
+    expect(JSON.parse(await call('hive_task_update', { task: '01-work', report: 'Second report.' }, 'bound-forager', 'forager-worker')).reportPath).toEqual(expect.any(String));
+    expect(services.taskService.getRawStatus('bound', '01-work')?.status).toBe('pending');
+
+    // A primary keeps full authority, including over the task a Forager is bound to and its siblings.
+    for (const task of ['01-work', '02-sibling']) {
+      await callJson('hive_task_update', { feature: 'bound', task, status: 'blocked', summary: 'Waiting.', blocker: { reason: 'Decision needed.' } }, 'primary', 'hive-master');
+      await callJson('hive_task_update', { feature: 'bound', task, status: 'in_progress', blocker: null }, 'primary', 'hive-master');
+      expect(services.taskService.getRawStatus('bound', task)).toMatchObject({ status: 'in_progress', summary: 'Waiting.' });
+    }
+  });
 });
 
 // The operator journey through retained checkouts, from tool arguments to Git: core owns the mutators' edge cases, so
@@ -718,6 +762,11 @@ describe('retained checkout operations', () => {
     });
     expect(run).not.toHaveProperty('repos');
     const work = commit(run.path, 'run.txt');
+    // A targeted run takes the scalar pin, and omitting it is refused before the bound checkout moves.
+    const runTarget = (await callJson('hive_adhoc_worktree_inspect', { runId: 'run' })).target;
+    expect(await failure('hive_adhoc_worktree_merge', { runId: 'run', historyIntent: 'preserve-source', message: 'feat: run work\n\nIntegrate the run.', expectedTarget: runTarget }))
+      .toBe('sourceCommit is required: pass the full source SHA the worker returned for this workspace');
+    expect(gitIn(release.checkout.path, 'rev-parse', 'HEAD')).toBe(base);
     const merged = await callJson('hive_adhoc_worktree_merge', {
       runId: 'run', historyIntent: 'preserve-source', message: 'feat: run work\n\nIntegrate the run.', sourceCommit: work,
       expectedTarget: (await callJson('hive_adhoc_worktree_inspect', { runId: 'run' })).target,
@@ -758,6 +807,10 @@ describe('retained checkout operations', () => {
     expect(listedTask).toMatchObject({ mode: 'targeted', targetBinding: { id: 'root/next', status: 'ok' }, target: { path: next.checkout.path, ref: 'refs/heads/next', commit: base } });
     expect(listedTask).not.toHaveProperty('repos');
     const listedWork = commit(listedTask.path, 'listed.txt');
+    expect(await failure('hive_worktree_merge', {
+      feature: 'ship', task: '02-listed', repoIds: ['root'], historyIntent: 'preserve-source', message: 'feat: listed work\n\nIntegrate the listed task.', expectedTarget: listedTask.target,
+    })).toBe('sourceCommit is required: pass the full source SHA the worker returned for this workspace');
+    expect(gitIn(next.checkout.path, 'rev-parse', 'HEAD')).toBe(base);
     expect(await callJson('hive_worktree_merge', {
       feature: 'ship', task: '02-listed', repoIds: ['root'], historyIntent: 'preserve-source', message: 'feat: listed work\n\nIntegrate the listed task.',
       sourceCommit: listedWork, expectedTarget: listedTask.target,
@@ -769,7 +822,7 @@ describe('retained checkout operations', () => {
     const nextHead = gitIn(next.checkout.path, 'rev-parse', 'HEAD');
     gitIn(next.checkout.path, 'checkout', '-b', 'elsewhere');
     expect((await callJson('hive_worktree_inspect', { feature: 'ship', task: '01-work' })).targetBinding).toMatchObject({ id: 'root/next', status: 'ref_changed' });
-    const stale = await callJson('hive_worktree_merge', { feature: 'ship', task: '01-work', historyIntent: 'preserve-source', expectedTarget: task.target });
+    const stale = await callJson('hive_worktree_merge', { feature: 'ship', task: '01-work', historyIntent: 'preserve-source', sourceCommit: task.commit, expectedTarget: task.target });
     expect(stale).toMatchObject({ success: false, reasonCode: 'TARGET_MISMATCH', mutation: 'none' });
     expect(gitIn(next.checkout.path, 'rev-parse', 'HEAD')).toBe(nextHead);
   });
@@ -901,8 +954,8 @@ describe('retained checkout operations', () => {
   });
 });
 
-// Every file under .hive with its bytes, so a read can be shown to have written nothing.
-function hiveTree(root: string): Record<string, string> {
+// Every file under .hive (or a narrower directory) with its bytes, so a refused or read-only call can be shown to have written nothing.
+function hiveTree(root: string, dir = path.join(root, '.hive')): Record<string, string> {
   const tree: Record<string, string> = {};
   const walk = (dir: string) => {
     if (!fs.existsSync(dir)) return;
@@ -912,7 +965,7 @@ function hiveTree(root: string): Record<string, string> {
       else tree[path.relative(root, full)] = fs.readFileSync(full, 'utf8');
     }
   };
-  walk(path.join(root, '.hive'));
+  walk(dir);
   return tree;
 }
 
@@ -1410,6 +1463,13 @@ describe('session routes, worktree pins and plan state', () => {
     git(sourcePath, ['add', '.']);
     git(sourcePath, ['commit', '-m', 'test: feature singleton source']);
     const inspected = JSON.parse(await call('hive_worktree_inspect', { feature: 'singleton-feature', task }, caller));
+    const targetBefore = git(path.join(runtime.root, 'api'), ['rev-parse', 'HEAD']);
+
+    await expect(call('hive_worktree_merge', {
+      feature: 'singleton-feature', task, historyIntent: 'rewrite-private', expectedTarget: inspected.repos.api.target,
+      message: 'test: merge feature singleton source\n\nMerge the persisted singleton feature candidate.',
+    }, caller)).rejects.toThrow('A source pin is required: pass sourceCommits (or a scalar sourceCommit)');
+    expect(git(path.join(runtime.root, 'api'), ['rev-parse', 'HEAD'])).toBe(targetBefore);
 
     const result = JSON.parse(await call('hive_worktree_merge', {
       feature: 'singleton-feature',
@@ -1516,6 +1576,10 @@ describe('session routes, worktree pins and plan state', () => {
     const targetBefore = git(repository, ['rev-parse', 'HEAD']);
 
     await expect(call('hive_adhoc_worktree_merge', { runId: 'pin-validation', sourceCommit: staleCommit })).rejects.toThrow(/does not match/);
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'pin-validation', historyIntent: 'rewrite-private', expectedTargets: { api: inspected.repos.api.target },
+      message: 'test: merge singleton map\n\nMerge the exact singleton map.',
+    })).rejects.toThrow('A source pin is required: pass sourceCommits (or a scalar sourceCommit)');
     expect(git(repository, ['rev-parse', 'HEAD'])).toBe(targetBefore);
     await expect(call('hive_adhoc_worktree_merge', {
       runId: 'pin-validation',
@@ -1546,6 +1610,10 @@ describe('session routes, worktree pins and plan state', () => {
     expect(Object.values(created.repos).every((repo: any) => repo.clean && repo.target && repo.comparison.status === 'ok')).toBe(true);
     const targetBefore = { api: git(api, ['rev-parse', 'HEAD']), web: git(web, ['rev-parse', 'HEAD']) };
 
+    const expectedTargets = { api: created.repos.api.target, web: created.repos.web.target };
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'multi-pin', historyIntent: 'rewrite-private', expectedTargets, message: 'test: merge both\n\nMerge both repositories.',
+    })).rejects.toThrow('sourceCommits is required: pass the complete map of source SHAs the worker returned, keyed by every repository ID');
     await expect(call('hive_adhoc_worktree_merge', {
       runId: 'multi-pin',
       sourceCommit: created.repos.api.commit,
@@ -1562,6 +1630,14 @@ describe('session routes, worktree pins and plan state', () => {
       runId: 'multi-pin',
       sourceCommits: { api: 'stale', web: created.repos.web.commit },
     })).rejects.toThrow(/exactly match/);
+
+    await call('hive_feature_create', { name: 'multi-feature' });
+    const task = await call('hive_task_create', { feature: 'multi-feature', name: 'Change both', repos: ['api', 'web'] });
+    const taskWorker = JSON.parse(await call('hive_worktree_create', { feature: 'multi-feature', task }));
+    await expect(call('hive_worktree_merge', {
+      feature: 'multi-feature', task, historyIntent: 'rewrite-private', message: 'test: merge both\n\nMerge both repositories.',
+      expectedTargets: { api: taskWorker.repos.api.target, web: taskWorker.repos.web.target },
+    })).rejects.toThrow('sourceCommits is required: pass the complete map of source SHAs the worker returned, keyed by every repository ID');
     expect({ api: git(api, ['rev-parse', 'HEAD']), web: git(web, ['rev-parse', 'HEAD']) }).toEqual(targetBefore);
   });
 
@@ -1641,9 +1717,8 @@ describe('session routes, worktree pins and plan state', () => {
     });
   });
 
-  // Convenience semantics only: an omitted pin selects whatever the source is at merge time. It does not show that
-  // source was ever verified, which is why orchestration still passes the worker-returned pin unchanged.
-  it('selects the currently inspected source when the pin is omitted and rejects a stale explicit pin', async () => {
+  // A pin names the candidate a worker verified, so the merge never fills one in from the source it observes now.
+  it('refuses an omitted or stale pin before mutation and merges only the current explicit pin', async () => {
     const runtime = await createRuntime({ git: false });
     git(runtime.root, ['init']);
     git(runtime.root, ['config', 'user.email', 'test@example.com']);
@@ -1676,11 +1751,22 @@ describe('session routes, worktree pins and plan state', () => {
     })).rejects.toThrow('sourceCommit does not match the inspected candidate');
     expect(git(runtime.root, ['rev-parse', 'HEAD'])).toBe(targetBefore);
 
-    const result = JSON.parse(await call('hive_adhoc_worktree_merge', {
+    await expect(call('hive_adhoc_worktree_merge', {
       runId: created.runId,
       historyIntent: 'rewrite-private',
       expectedTarget: inspected.target,
-      message: 'test: merge observed source\n\nOmitting the pin merges the source inspected at merge time.',
+      message: 'test: merge observed source\n\nAn omitted pin is refused.',
+      cleanup: 'worktree+branch',
+    })).rejects.toThrow('sourceCommit is required: pass the full source SHA the worker returned for this workspace');
+    expect(git(runtime.root, ['rev-parse', 'HEAD'])).toBe(targetBefore);
+    expect(fs.existsSync(created.path)).toBe(true);
+
+    const result = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: created.runId,
+      historyIntent: 'rewrite-private',
+      sourceCommit: candidateB,
+      expectedTarget: inspected.target,
+      message: 'test: merge current source\n\nThe explicit pin names the current source.',
       cleanup: 'worktree+branch',
     }));
     expect(result.success).toBe(true);
