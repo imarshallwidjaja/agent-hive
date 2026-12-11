@@ -2,59 +2,58 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import plugin from '../index.js';
+import { Effect } from 'effect';
+import { toToolInfo } from '../v2/tools.js';
+import { createHiveAuthority } from '../v2/registration.js';
 import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
-import { createPluginWithHome } from '../e2e/plugin-test-home.js';
-import { EXPLORATION_LIMITS, EXPLORATION_UNTRUSTED_NOTICE, ExplorationError, WorklogError } from 'hive-core';
+import { getNativeSessionsPath, CONSTRAINTS_MAX_CHARS, CONSTRAINTS_WARNING_CHARS, PlanService, TaskService, SessionService, EXPLORATION_LIMITS, EXPLORATION_UNTRUSTED_NOTICE, ExplorationError, WorklogError } from 'hive-core';
 import { createHiveServices } from './hive-services.js';
 import { FINALIZATION_NOTE, createHiveOperations } from './hive-tools.js';
 import { CODEMODE_READ_TOOLS } from './host-profile.js';
+import { childRouteRecord, routePayloadJson, standingConstraintsText } from '../task-brief.js';
 
 /** For operation sets whose tests never read a council roster. */
 const unusedCouncilReader = async (): Promise<never> => { throw new Error('council agent reader called unexpectedly'); };
 import { z } from './schema.js';
 
-// Contract tests for the shared Hive operations, exercised through the registered v1 plugin so they pin what a host
-// sees: argument shapes, result presentation and validation outcomes. Role policy is pinned in runtime.test.ts.
-
 const roots: string[] = [];
 
-async function createRuntime() {
-  const root = fs.realpathSync(fs.mkdtempSync(`/tmp/hive-tools-${process.pid}-`));
+async function createRuntime(options: { git?: boolean; detectedFeature?: string; symlinkedRoot?: boolean; root?: string } = {}) {
+  const root = options.root ?? fs.realpathSync(fs.mkdtempSync(`/tmp/hive-tools-${process.pid}-`));
   const home = fs.mkdtempSync(`/tmp/hive-tools-home-${process.pid}-`);
   roots.push(root, home);
+  const workTarget = options.symlinkedRoot ? path.join(home, 'checkout') : root;
+  if (options.symlinkedRoot) fs.symlinkSync(root, workTarget);
   fs.mkdirSync(path.join(root, '.hive'), { recursive: true });
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-  git('init', '-b', 'main');
-  git('config', 'user.email', 'test@example.com');
-  git('config', 'user.name', 'Test');
-  fs.writeFileSync(path.join(root, '.gitignore'), '.hive/\n');
-  git('add', '.');
-  git('commit', '-m', 'base');
-  // A session missing here is a root session; an Error entry stands for a session lookup that returns an error.
+  if (options.git !== false && !options.root) {
+    git('init', '-b', 'main');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(root, '.gitignore'), '.hive/\n');
+    git('add', '.');
+    git('commit', '-m', 'base');
+  }
+  const services = createHiveServices({ projectRoot: root, detectedFeature: options.detectedFeature, nativeObservationOwner: 'opencode-v2' });
+  const operations = createHiveOperations(services, unusedCouncilReader);
   const sessions = new Map<string, { id: string; parentID?: string } | Error>();
-  const client = {
-    session: {
-      get: async ({ path: input }: { path: { id: string } }) => {
-        const known = sessions.get(input.id);
-        return known instanceof Error ? { error: { name: known.message } } : { data: known ?? { id: input.id } };
-      },
-      messages: async () => ({ data: [] }),
-      status: async () => ({ data: {} }),
-      abort: async () => ({ data: true }),
+  const authority = createHiveAuthority({ session: {
+    get: ({ sessionID }) => {
+      const known = sessions.get(sessionID);
+      return known instanceof Error ? Effect.fail(known) : Effect.succeed(known ?? { id: sessionID });
     },
-  };
-  const hooks = await createPluginWithHome(home, () => plugin.server({ directory: root, worktree: root, project: { id: 'test', worktree: root }, client } as any));
-  const call = async (name: string, args: Record<string, unknown>, sessionID?: string, agent = 'hive-master'): Promise<any> => {
-    const context = { sessionID: sessionID ?? 'session', messageID: 'message', agent, abort: new AbortController().signal };
-    return (hooks.tool as any)[name].execute(args, context);
+  } } as any, {});
+  const call = async (name: string, args: Record<string, unknown>, sessionID = 'session', agent = 'hive-master'): Promise<string> => {
+    const tool = toToolInfo(name, operations[name]!, 'direct', authority.guardHive);
+    const result = await Effect.runPromise(tool.execute(args, { sessionID, agent, messageID: 'm', id: 'c', progress: () => Effect.void } as any));
+    return result.content as string;
   };
   const callJson = async (name: string, args: Record<string, unknown>, sessionID?: string, agent?: string) => JSON.parse(await call(name, args, sessionID, agent));
   const failure = async (name: string, args: Record<string, unknown>, sessionID?: string, agent?: string): Promise<string> => {
     try { await call(name, args, sessionID, agent); } catch (error) { return (error as Error).message; }
     throw new Error(`${name} did not fail`);
   };
-  return { root, hooks, sessions, call, callJson, failure };
+  return { root, workTarget, operations, services, sessions, call, callJson, failure };
 }
 
 afterEach(() => {
@@ -140,18 +139,17 @@ const NATIVE_TRACE_AND_BACKGROUND_TOOLS = [
 ];
 
 describe('ordinary Hive operation arguments', () => {
-  it('registers the 46 ordinary operations after the trace and background tools, with their argument shapes', async () => {
-    const { hooks } = await createRuntime();
-    const registered = Object.entries(hooks.tool as Record<string, { args: any }>);
+  it('defines the 46 ordinary operations with their argument shapes', async () => {
+    const { operations } = await createRuntime();
+    const registered = Object.entries(operations as Record<string, { args: any }>);
     const ordinary = registered.filter(([name]) => !NATIVE_TRACE_AND_BACKGROUND_TOOLS.includes(name));
     expect(ordinary.map(([name, definition]) => `${name}(${fields(z.toJSONSchema(z.object(definition.args)))})`)).toEqual(ORDINARY_OPERATION_SIGNATURES);
-    expect(registered.slice(0, 4).map(([name]) => name).sort()).toEqual([...NATIVE_TRACE_AND_BACKGROUND_TOOLS].sort());
-    expect(registered.map(([name]) => name).sort()).toEqual([...HIVE_TOOL_NAMES].sort());
+    expect(registered.map(([name]) => name).sort()).toEqual(HIVE_TOOL_NAMES.filter((name) => !NATIVE_TRACE_AND_BACKGROUND_TOOLS.includes(name)).sort());
   });
 
   it('strips unknown fields and declares no defaults, so input is never stricter than the declared shape', async () => {
-    const { hooks } = await createRuntime();
-    for (const [name, definition] of Object.entries(hooks.tool as Record<string, { args: any }>)) {
+    const { operations } = await createRuntime();
+    for (const [name, definition] of Object.entries(operations as Record<string, { args: any }>)) {
       if (NATIVE_TRACE_AND_BACKGROUND_TOOLS.includes(name)) continue;
       const schema = z.object(definition.args);
       const json = z.toJSONSchema(schema);
@@ -164,8 +162,8 @@ describe('ordinary Hive operation arguments', () => {
   });
 
   it('accepts an explicitly featureless selection and rejects an omitted one', async () => {
-    const { hooks } = await createRuntime();
-    const schema = z.object((hooks.tool as any).hive_feature_select.args);
+    const { operations } = await createRuntime();
+    const schema = z.object((operations as any).hive_feature_select.args);
     expect(schema.parse({ feature: null })).toEqual({ feature: null });
     expect(schema.safeParse({}).success).toBe(false);
   });
@@ -213,9 +211,9 @@ function exportedLiterals(args: z.ZodRawShape): string[] {
 
 describe('registered tool schemas', () => {
   it('export no non-string const or enum from any registered tool, in every JSON Schema export', async () => {
-    const { hooks } = await createRuntime();
-    const registered = Object.entries(hooks.tool as Record<string, { args: z.ZodRawShape }>);
-    expect(registered.map(([name]) => name).sort()).toEqual([...HIVE_TOOL_NAMES].sort());
+    const { operations } = await createRuntime();
+    const registered = Object.entries(operations as Record<string, { args: z.ZodRawShape }>);
+    expect(registered.map(([name]) => name).sort()).toEqual(HIVE_TOOL_NAMES.filter((name) => !NATIVE_TRACE_AND_BACKGROUND_TOOLS.includes(name)).sort());
     const offending = registered.flatMap(([name, definition]) => exportedLiterals(definition.args).map((entry) => `${name} ${entry}`));
     expect(offending).toEqual([]);
 
@@ -228,9 +226,9 @@ describe('registered tool schemas', () => {
   });
 
   it('declares the checkout discard as a boolean that must be true and says how to keep the branch', async () => {
-    const { hooks } = await createRuntime();
+    const { operations } = await createRuntime();
     for (const options of JSON_SCHEMA_EXPORTS) {
-      const discard = (z.toJSONSchema(z.object((hooks.tool as any).hive_checkout_cleanup.args), options as any) as any)
+      const discard = (z.toJSONSchema(z.object((operations as any).hive_checkout_cleanup.args), options as any) as any)
         .properties.deleteBranch.anyOf[1].properties.discard;
       expect(discard.type, JSON.stringify(options)).toBe('boolean');
       expect(discard, JSON.stringify(options)).not.toHaveProperty('const');
@@ -279,20 +277,10 @@ const DESCRIBED_FIELDS: Record<string, string[]> = {
 };
 
 describe('ordinary Hive operation metadata', () => {
-  it('delivers each operation description and argument schema to the v1 host unchanged', async () => {
-    const { hooks } = await createRuntime();
-    const operations = createHiveOperations({} as any, unusedCouncilReader);
-    for (const [name, operation] of Object.entries(operations)) {
-      const registered = (hooks.tool as Record<string, { description: string; args: any }>)[name]!;
-      expect(registered.description, name).toBe(operation.description);
-      expect(z.toJSONSchema(z.object(registered.args)), name).toEqual(z.toJSONSchema(z.object(operation.args)));
-    }
-  });
-
   it('describes the fields that depend on another argument, an effect or a retry rule', async () => {
-    const { hooks } = await createRuntime();
+    const { operations } = await createRuntime();
     for (const [name, fieldNames] of Object.entries(DESCRIBED_FIELDS)) {
-      const schema = z.toJSONSchema(z.object((hooks.tool as any)[name].args)) as any;
+      const schema = z.toJSONSchema(z.object((operations as any)[name].args)) as any;
       for (const field of fieldNames) {
         expect(schema.properties[field]?.description, `${name}.${field}`).toEqual(expect.any(String));
         expect(schema.properties[field].description.trim().length, `${name}.${field}`).toBeGreaterThan(0);
@@ -301,9 +289,9 @@ describe('ordinary Hive operation metadata', () => {
   });
 
   it('states the exactly-one target expectation, the repository-key rule and the omitted-pin meaning on both merge tools', async () => {
-    const { hooks } = await createRuntime();
+    const { operations } = await createRuntime();
     for (const name of ['hive_worktree_merge', 'hive_adhoc_worktree_merge']) {
-      const registered = (hooks.tool as any)[name] as { description: string; args: any };
+      const registered = (operations as any)[name] as { description: string; args: any };
       const schema = z.toJSONSchema(z.object(registered.args)) as any;
       const { expectedTarget, expectedTargets, sourceCommit, sourceCommits } = schema.properties;
       expect(expectedTarget.description, name).toContain('Exactly one of expectedTarget and expectedTargets');
@@ -388,8 +376,8 @@ describe('finalization recovery note', () => {
 
 describe('context edit failure guarantees', () => {
   it('promises no write only for refusals before publication and names the publication-error recovery', async () => {
-    const { hooks } = await createRuntime();
-    const edit = (hooks.tool as any).hive_context_edit as { description: string; args: any };
+    const { operations } = await createRuntime();
+    const edit = (operations as any).hive_context_edit as { description: string; args: any };
     const schema = z.toJSONSchema(z.object(edit.args)) as any;
     expect(edit.description).toContain('A call refused before publication (invalid or oversized text, a stale revision or hash, no match, an ambiguous match, identical text, invalid metadata) writes nothing');
     expect(edit.description).toContain('An error while publishing can leave the document or index uncertain');
@@ -402,8 +390,8 @@ describe('context edit failure guarantees', () => {
 
 describe('ordinary Hive operation metadata retention and naming', () => {
   it('describes task sync retention by current status and history, the refresh handoff, and keeps candidate naming out of the argument text', async () => {
-    const { hooks } = await createRuntime();
-    const tools = hooks.tool as Record<string, { description: string; args: any }>;
+    const { operations } = await createRuntime();
+    const tools = operations as Record<string, { description: string; args: any }>;
     expect(tools.hive_tasks_sync!.description).toContain('whose current status is not pending');
     expect(tools.hive_tasks_sync!.description).toContain('only when it has no execution history');
     expect(tools.hive_tasks_sync!.description).toContain('Started tasks are refreshed only through hive_plan_approve with refreshTasks');
@@ -431,7 +419,8 @@ describe('ordinary Hive operation results', () => {
 
   it('resolves no route for operations that name no feature, leaving a corrupt session index untouched', async () => {
     const { root, call, callJson } = await createRuntime();
-    const sessions = path.join(root, '.hive', 'sessions.json');
+    const sessions = getNativeSessionsPath(root, 'opencode-v2');
+    fs.mkdirSync(path.dirname(sessions), { recursive: true });
     fs.writeFileSync(sessions, '{ malformed session index');
     await callJson('hive_feature_create', { name: 'independent' }, 'unrelated-session');
     expect((await callJson('hive_repositories_status', {}, 'unrelated-session')).mode).toBe('legacy-root');
@@ -603,7 +592,7 @@ describe('ordinary Hive operation results', () => {
   });
 
   it('returns a self-contained hash-guard refusal through the tool error and changes nothing until a fresh read', async () => {
-    const { root, hooks, callJson, failure } = await createRuntime();
+    const { root, operations, callJson, failure } = await createRuntime();
     await callJson('hive_feature_create', { name: 'retained' });
     const content = `---\ndescription: Style.\nread_when: Always.\n---\nTone: formal\n${'Body line with filler text.\n'.repeat(1300)}Tail: unchanged\n`;
     await callJson('hive_context_write', { feature: 'retained', name: 'style-guide', content });
@@ -617,7 +606,7 @@ describe('ordinary Hive operation results', () => {
     const retained = `${hash.slice(0, 23)}${hash[24]}${hash[23]}${hash.slice(26)}`;
     const edit = { feature: 'retained', name: 'style-guide', oldText: 'Tone: formal', newText: 'Tone: plain', expectedRevision: read.revision };
     // The registered schema accepts the string, so the service, not generic validation, explains the refusal.
-    expect(z.object((hooks.tool as any).hive_context_edit.args).safeParse({ ...edit, expectedContentHash: retained }).success).toBe(true);
+    expect(z.object((operations as any).hive_context_edit.args).safeParse({ ...edit, expectedContentHash: retained }).success).toBe(true);
     const malformed = "expectedContentHash must be exactly 64 lowercase hexadecimal characters; received 63 characters. Nothing was written. Do not pad, trim or otherwise repair the rejected value. Make a fresh named hive_context_read and rebuild the intended change from it (every chunk for a whole-document replacement; the passage and enough surrounding text for a bounded edit), then pass that read's revision and file.contentHash. Do not resend content built from the earlier read under the new hash.";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       expect(await failure('hive_context_edit', { ...edit, expectedContentHash: retained })).toBe(malformed);
@@ -638,8 +627,8 @@ describe('ordinary Hive operation results', () => {
   });
 
   it('describes every context hash guard as the verbatim file.contentHash without a schema pattern', async () => {
-    const { hooks } = await createRuntime();
-    const tools = hooks.tool as Record<string, { description: string; args: any }>;
+    const { operations } = await createRuntime();
+    const tools = operations as Record<string, { description: string; args: any }>;
     for (const [name, field] of [['hive_context_write', 'expectedContentHash'], ['hive_context_append', 'expectedContentHash'], ['hive_context_edit', 'expectedContentHash'], ['hive_context_archive', 'expectedContentHashes']] as const) {
       const property = (z.toJSONSchema(z.object(tools[name]!.args)) as any).properties[field];
       const guard = field === 'expectedContentHashes' ? property.additionalProperties : property;
@@ -738,15 +727,15 @@ describe('retained checkout operations', () => {
     expect(gitIn(root, 'rev-parse', 'HEAD')).toBe(base);
     // Without a selected feature the run's origin is the creating session's own log; the merge stamps its caller.
     expect(JSON.parse(fs.readFileSync(path.join(root, '.hive', 'provenance', 'integrations', `${merged.sha}.json`), 'utf8'))).toMatchObject({
-      origin: { kind: 'adhoc', runId: 'run', worklog: { kind: 'session', owner: 'opencode-v1', sessionId: 'session' } },
-      integratedBy: { owner: 'opencode-v1', sessionId: 'session', agent: 'hive-master' },
+      origin: { kind: 'adhoc', runId: 'run', worklog: { kind: 'session', owner: 'opencode-v2', sessionId: 'session' } },
+      integratedBy: { owner: 'opencode-v2', sessionId: 'session', agent: 'hive-master' },
     });
     // The brief attributes the merged run from its receipt; the preserved source commit is covered, not unattributed.
     const brief = await callJson('hive_checkout_brief', { id: 'root/release', against: 'root/next' });
     expect(brief).toMatchObject({
       success: true,
       comparison: { status: 'resolved', destinationFrom: 'against', ahead: 2, behind: 0 },
-      contributions: { total: 1, items: [{ commit: merged.sha, strategy: 'merge', origin: { kind: 'adhoc', runId: 'run', worklog: { kind: 'session', owner: 'opencode-v1', sessionId: 'session' } }, sources: { kind: 'adhoc', worklogHeader: null } }] },
+      contributions: { total: 1, items: [{ commit: merged.sha, strategy: 'merge', origin: { kind: 'adhoc', runId: 'run', worklog: { kind: 'session', owner: 'opencode-v2', sessionId: 'session' } }, sources: { kind: 'adhoc', worklogHeader: null } }] },
       unattributedCommits: { total: 0 },
     });
     expect(await callJson('hive_checkout_brief', { id: 'root/release', against: 'api/next' })).toMatchObject({ success: false, reason: 'invalid_destination' });
@@ -835,7 +824,7 @@ describe('retained checkout operations', () => {
   });
 
   it('pins readiness to an inspected commit and cleans up only an unreferenced checkout at the proposed identity', async () => {
-    const { root, hooks, callJson, failure } = await createRuntime();
+    const { root, operations, callJson, failure } = await createRuntime();
     const created = await callJson('hive_checkout_create', { id: 'root/release', branch: 'release', baseRef: 'main' });
     const head = (await callJson('hive_checkout_inspect', { id: 'root/release' })).checkout.head;
     expect(head).toEqual({ path: created.checkout.path, ref: 'refs/heads/release', commit: gitIn(root, 'rev-parse', 'HEAD') });
@@ -844,7 +833,7 @@ describe('retained checkout operations', () => {
     expect(await callJson('hive_checkout_readiness', { id: 'root/release', expectedTarget: { ...head, commit: '0'.repeat(40) }, readiness }))
       .toMatchObject({ success: false, reason: 'binding_mismatch' });
     expect(await callJson('hive_checkout_readiness', { id: 'root/release', expectedTarget: head, readiness }))
-      .toMatchObject({ success: true, checkout: { readiness: { state: 'ready', commit: head.commit, waitingFor: 'release review', declaredBy: { owner: 'opencode-v1', sessionId: 'session', agent: 'hive-master' } } } });
+      .toMatchObject({ success: true, checkout: { readiness: { state: 'ready', commit: head.commit, waitingFor: 'release review', declaredBy: { owner: 'opencode-v2', sessionId: 'session', agent: 'hive-master' } } } });
     commit(created.checkout.path, 'later.txt');
     const moved = (await callJson('hive_checkout_inspect', { id: 'root/release' })).checkout;
     expect(moved.readiness).toMatchObject({ commit: head.commit, headMoved: true });
@@ -880,7 +869,7 @@ describe('retained checkout operations', () => {
 
     // Host validation of the deletion option: containment, discard: true and omission parse; false, a string or a
     // missing field do not. A containment object keeps stripping extra keys, as the union always has.
-    const cleanupArgs = z.object((hooks.tool as any).hive_checkout_cleanup.args);
+    const cleanupArgs = z.object((operations as any).hive_checkout_cleanup.args);
     const withOption = (deleteBranch?: unknown) => ({ id: 'root/release', expectedTarget: proposal.identity, ...(deleteBranch === undefined ? {} : { deleteBranch }) });
     const tip = moved.head.commit;
     expect(cleanupArgs.parse(withOption()).deleteBranch).toBeUndefined();
@@ -931,16 +920,16 @@ describe('Worklog operations', () => {
   it('targets the explicit, selected, or own-session log and never a detected or sole live feature', async () => {
     const { root, callJson, failure } = await createRuntime();
     await callJson('hive_feature_create', { name: 'checkout' });
-    const own = (sessionId: string) => ({ kind: 'session', owner: 'opencode-v1', sessionId });
+    const own = (sessionId: string) => ({ kind: 'session', owner: 'opencode-v2', sessionId });
     // Unset route with a sole live feature: the caller's own log, not the feature.
-    expect(await callJson('hive_worklog_read', {}, 's-unset')).toMatchObject({ view: 'brief', exists: false, revision: 0, ref: own('s-unset'), key: 'session:opencode-v1:s-unset' });
+    expect(await callJson('hive_worklog_read', {}, 's-unset')).toMatchObject({ view: 'brief', exists: false, revision: 0, ref: own('s-unset'), key: 'session:opencode-v2:s-unset' });
     await callJson('hive_feature_select', { feature: 'checkout' }, 's-selected');
     expect(await callJson('hive_worklog_read', {}, 's-selected')).toMatchObject({ exists: false, ref: { kind: 'feature', featureName: 'checkout' }, key: 'feature:checkout' });
     await callJson('hive_feature_select', { feature: null }, 's-null');
     expect((await callJson('hive_worklog_read', {}, 's-null')).ref).toEqual(own('s-null'));
     expect((await callJson('hive_worklog_read', { ref: { kind: 'feature', featureName: 'checkout' } }, 's-null')).ref).toEqual({ kind: 'feature', featureName: 'checkout' });
     // A detected feature worktree does not route the Worklog either.
-    const detected = createHiveServices({ projectRoot: root, detectedFeature: 'checkout', nativeObservationOwner: 'opencode-v1' });
+    const detected = createHiveServices({ projectRoot: root, detectedFeature: 'checkout', nativeObservationOwner: 'opencode-v2' });
     expect(detected.resolveFeature(undefined, { sessionID: 's-detected' })).toBe('checkout');
     expect(detected.resolveWorklogRef(undefined, { sessionID: 's-detected' })).toEqual(own('s-detected'));
     // A selected feature that does not resolve fails in core; it does not fall back to the session log or create a directory.
@@ -968,7 +957,8 @@ describe('Worklog operations', () => {
     const listed = await callJson('hive_worklog_list', { kind: 'feature' });
     expect(listed.worklogs).toEqual([expect.objectContaining({ key: 'feature:checkout', title: 'Planned', revision: 1, ref: { kind: 'feature', featureName: 'checkout' } })]);
     expect(hiveTree(root)).toEqual(before);
-    const index = path.join(root, '.hive', 'sessions.json');
+    const index = getNativeSessionsPath(root, 'opencode-v2');
+    fs.mkdirSync(path.dirname(index), { recursive: true });
     fs.writeFileSync(index, '{not json');
     expect(await failure('hive_worklog_read', {}, 's1')).toContain('left unchanged for explicit recovery');
     expect(fs.readFileSync(index, 'utf8')).toBe('{not json');
@@ -981,10 +971,10 @@ describe('Worklog operations', () => {
     const { callJson } = await createRuntime();
     await callJson('hive_feature_create', { name: 'checkout' });
     const own = await callJson('hive_worklog_read', {}, 's1');
-    const forged = { owner: 'opencode-v2', sessionId: 'someone', agent: 'forged' };
+    const forged = { owner: 'opencode-v1', sessionId: 'someone', agent: 'forged' };
     const first = await callJson('hive_worklog_record', { ref: own.ref, operationId: 'a', checkpoint: { summary: 'Started' }, author: forged }, 's1', 'hive-builder');
-    expect(first).toMatchObject({ key: 'session:opencode-v1:s1', committedRevision: 1, replayed: false, entry: { author: { owner: 'opencode-v1', sessionId: 's1', agent: 'hive-builder' } } });
-    for (const ref of [{ ...own.ref, sessionId: 's2' }, { ...own.ref, owner: 'opencode-v2' }]) {
+    expect(first).toMatchObject({ key: 'session:opencode-v2:s1', committedRevision: 1, replayed: false, entry: { author: { owner: 'opencode-v2', sessionId: 's1', agent: 'hive-builder' } } });
+    for (const ref of [{ ...own.ref, sessionId: 's2' }, { ...own.ref, owner: 'opencode-v1' }]) {
       expect(await callJson('hive_worklog_record', { ref, operationId: 'b', checkpoint: { summary: 'Elsewhere' } }, 's1')).toMatchObject({ success: false, reason: 'author_mismatch', ref });
     }
 
@@ -1043,7 +1033,7 @@ describe('Worklog operations', () => {
 
   it('passes a WorklogError reason and details through unchanged, including an uncertain publication', () => {
     const uncertain = new WorklogError('io_error', 'Worklog write failed.', { stage: 'write', code: 'EIO', publication: 'uncertain' });
-    const operations = createHiveOperations({ nativeObservationOwner: 'opencode-v1', worklogService: { record: () => { throw uncertain; } } } as any, unusedCouncilReader);
+    const operations = createHiveOperations({ nativeObservationOwner: 'opencode-v2', worklogService: { record: () => { throw uncertain; } } } as any, unusedCouncilReader);
     const ref = { kind: 'feature', featureName: 'checkout' };
     expect(operations.hive_worklog_record!.execute({ ref, operationId: 'a', checkpoint: { summary: 'x' } }, { sessionID: 's1', agent: 'hive-master' }))
       .toEqual({ success: false, reason: 'io_error', error: 'Worklog write failed.', details: { stage: 'write', code: 'EIO', publication: 'uncertain' }, ref });
@@ -1052,7 +1042,7 @@ describe('Worklog operations', () => {
 
   it('checks the role grant and the live parent before recording, failing closed when the session cannot be read', async () => {
     const { root, sessions, callJson, failure } = await createRuntime();
-    const ref = (sessionId: string) => ({ kind: 'session', owner: 'opencode-v1', sessionId });
+    const ref = (sessionId: string) => ({ kind: 'session', owner: 'opencode-v2', sessionId });
     const record = (sessionId: string) => ({ ref: ref(sessionId), operationId: 'a', checkpoint: { summary: 'Recorded' } });
     sessions.set('child', { id: 'child', parentID: 'primary' });
     sessions.set('broken', new Error('gone'));
@@ -1065,7 +1055,7 @@ describe('Worklog operations', () => {
     // Children still read.
     expect((await callJson('hive_worklog_read', {}, 'child', 'forager-worker')).ref).toEqual(ref('child'));
     for (const agent of ['architect-planner', 'dash-reviewer']) {
-      expect((await callJson('hive_worklog_record', record(agent), agent, agent)).entry.author).toEqual({ owner: 'opencode-v1', sessionId: agent, agent });
+      expect((await callJson('hive_worklog_record', record(agent), agent, agent)).entry.author).toEqual({ owner: 'opencode-v2', sessionId: agent, agent });
     }
   });
 });
@@ -1076,7 +1066,7 @@ describe('Exploration operations', () => {
     expect(await callJson('hive_explore_read', {})).toEqual({ view: 'list', explorations: [], totalActive: 0, truncated: false, errors: [], untrustedNotice: EXPLORATION_UNTRUSTED_NOTICE });
     expect(fs.existsSync(path.join(root, '.hive', 'explorations'))).toBe(false);
 
-    const forged = { owner: 'opencode-v2', sessionId: 'someone', agent: 'forged' };
+    const forged = { owner: 'opencode-v1', sessionId: 'someone', agent: 'forged' };
     const created = await callJson('hive_explore_update', {
       id: 'slow-build', expectedRevision: 0, operationId: 'create', goal: 'Find why the build takes four minutes', subject: 'root/main (packages/web)',
       frontier: [{ key: 'bundler', target: 'scripts/build.ts', state: 'open', question: 'Which phase dominates?' }],
@@ -1088,7 +1078,7 @@ describe('Exploration operations', () => {
       committedRevision: 1, currentRevision: 1, replayed: false,
     });
     expect(await callJson('hive_explore_read', { id: 'slow-build' })).toMatchObject({
-      createdBy: { owner: 'opencode-v1', sessionId: 's1', agent: 'hive-builder' }, untrustedNotice: EXPLORATION_UNTRUSTED_NOTICE,
+      createdBy: { owner: 'opencode-v2', sessionId: 's1', agent: 'hive-builder' }, untrustedNotice: EXPLORATION_UNTRUSTED_NOTICE,
     });
 
     const updated = await callJson('hive_explore_update', {
@@ -1128,7 +1118,7 @@ describe('Exploration operations', () => {
     expect(await callJson('hive_explore_update', { id: 'x', expectedRevision: 5, goal: 'g' }, 's1')).toMatchObject({ success: false, reason: 'stale_revision', details: { currentRevision: 1 } });
     expect(await callJson('hive_explore_update', { id: 'x', expectedRevision: 1, subject: 'late' }, 's1')).toMatchObject({ success: false, reason: 'immutable_field' });
 
-    const operations = createHiveOperations({ explorationService: { update: () => { throw new ExplorationError('io_error', 'write failed', { stage: 'write', publication: 'uncertain' }); } }, sessionActor: () => ({ owner: 'opencode-v1', sessionId: 's1', agent: 'hive-master' }) } as any, unusedCouncilReader);
+    const operations = createHiveOperations({ explorationService: { update: () => { throw new ExplorationError('io_error', 'write failed', { stage: 'write', publication: 'uncertain' }); } }, sessionActor: () => ({ owner: 'opencode-v2', sessionId: 's1', agent: 'hive-master' }) } as any, unusedCouncilReader);
     expect(operations.hive_explore_update!.execute({ id: 'x', expectedRevision: 1, goal: 'g' }, { sessionID: 's1', agent: 'hive-master' }))
       .toEqual({ success: false, reason: 'io_error', error: 'write failed', details: { stage: 'write', publication: 'uncertain' } });
     // A refusal without details carries no empty details object.
@@ -1150,7 +1140,7 @@ describe('Exploration operations', () => {
     expect(fs.existsSync(path.join(root, '.hive', 'explorations'))).toBe(false);
     for (const agent of ['hive-master', 'swarm-orchestrator', 'hive-builder', 'architect-planner', 'dash-reviewer', 'vulnerability-review-primary']) {
       expect(await callJson('hive_explore_update', create(agent), agent, agent)).toMatchObject({ id: agent, committedRevision: 1 });
-      expect((await callJson('hive_explore_read', { id: agent }, agent, agent)).createdBy).toEqual({ owner: 'opencode-v1', sessionId: agent, agent });
+      expect((await callJson('hive_explore_read', { id: agent }, agent, agent)).createdBy).toEqual({ owner: 'opencode-v2', sessionId: agent, agent });
     }
     // Children still read.
     expect((await callJson('hive_explore_read', { id: 'hive-master' }, 'child', 'forager-worker')).id).toBe('hive-master');
@@ -1188,5 +1178,1082 @@ describe('hive_councils_list', () => {
     const observed = createHiveOperations(services, async (received) => { seen = received; return {}; });
     expect(await observed.hive_councils_list!.execute({}, { signal })).toMatchObject({ ok: false, reason: 'no_usable_seats', skipped: [{ name: 'reviewer', reason: 'not_registered' }] });
     expect(seen).toBe(signal);
+  });
+});
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+}
+
+function createManifestRepository(root: string, id: string): string {
+  const repository = path.join(root, id);
+  fs.mkdirSync(repository);
+  git(repository, ['init']);
+  git(repository, ['config', 'user.email', 'test@example.com']);
+  git(repository, ['config', 'user.name', 'Test']);
+  fs.writeFileSync(path.join(repository, 'tracked.txt'), 'base\n');
+  git(repository, ['add', '.']);
+  git(repository, ['commit', '-m', 'test: base']);
+  return repository;
+}
+
+function writeRepositoryManifest(root: string, entries: string[]): void {
+  fs.writeFileSync(path.join(root, '.hive', 'repositories.json'), JSON.stringify({
+    schemaVersion: 1,
+    repositories: entries.map((id) => ({ id, path: id })),
+  }));
+}
+
+describe('session routes, worktree pins and plan state', () => {
+  it('keeps the selected session route unchanged across explicit feature operations', async () => {
+    const { root, call } = await createRuntime({ git: false });
+    git(root, ['init']);
+    git(root, ['config', 'user.email', 'test@example.com']);
+    git(root, ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(root, 'tracked.txt'), 'base\n');
+    git(root, ['add', '.']);
+    git(root, ['commit', '-m', 'test: base']);
+    const caller = 'multi-plan';
+    await call('hive_feature_create', { name: 'feature-a' }, caller);
+    await call('hive_feature_create', { name: 'feature-b' }, caller);
+    await call('hive_feature_select', { feature: 'feature-a' }, caller);
+    const selected = () => new SessionService(root, 'opencode-v2').getGlobal('multi-plan')?.featureName;
+
+    await call('hive_plan_write', { feature: 'feature-b', content: '# Feature B\n' }, caller);
+    expect(selected()).toBe('feature-a');
+    await call('hive_status', { feature: 'feature-b' }, caller);
+    expect(selected()).toBe('feature-a');
+    await call('hive_context_write', { feature: 'feature-b', name: 'overview', content: 'B notes' }, caller);
+    expect(selected()).toBe('feature-a');
+    const task = await call('hive_task_create', { feature: 'feature-b', name: 'B task' }, caller);
+    expect(selected()).toBe('feature-a');
+    const created = JSON.parse(await call('hive_worktree_create', { feature: 'feature-b', task }, caller));
+    expect(selected()).toBe('feature-a');
+    expect(created).toEqual(JSON.parse(await call('hive_worktree_inspect', { feature: 'feature-b', task }, caller)));
+    expect(created.clean).toBe(true);
+    expect(created.target).toEqual({ path: root, ref: git(root, ['symbolic-ref', 'HEAD']), commit: git(root, ['rev-parse', 'HEAD']) });
+    expect(created.comparison).toEqual({ status: 'ok', targetIsAncestorOfSource: true });
+    expect(selected()).toBe('feature-a');
+    await call('hive_worktree_cleanup', { feature: 'feature-b', task, discard: true }, caller);
+    expect(selected()).toBe('feature-a');
+
+    await call('hive_feature_create', { name: 'feature-c' }, caller);
+    expect(selected()).toBe('feature-a');
+    await call('hive_plan_write', { content: '# Feature A\n' }, caller);
+    expect(JSON.parse(await call('hive_plan_read', {}, caller)).content).toBe('# Feature A\n');
+    expect(JSON.parse(await call('hive_plan_read', { feature: 'feature-b' }, caller)).content).toBe('# Feature B\n');
+  });
+
+  it('falls back to the sole healthy live feature beside corrupt and ambiguous siblings, which still fail by name', async () => {
+    const { root, call } = await createRuntime({ git: false });
+    const caller = 'unset-beside-corrupt';
+    await call('hive_feature_create', { name: 'healthy' }, caller);
+    await call('hive_plan_write', { feature: 'healthy', content: '# Healthy\n' }, caller);
+    const featuresPath = path.join(root, '.hive', 'features');
+    fs.mkdirSync(path.join(featuresPath, '02_broken'));
+    fs.writeFileSync(path.join(featuresPath, '02_broken', 'feature.json'), '{broken');
+    for (const directory of ['03_twin', '04_twin']) {
+      fs.mkdirSync(path.join(featuresPath, directory));
+      fs.writeFileSync(path.join(featuresPath, directory, 'feature.json'), JSON.stringify({ name: 'twin', status: 'planning' }));
+    }
+
+    expect(JSON.parse(await call('hive_status', {}, caller)).feature.name).toBe('healthy');
+    expect(JSON.parse(await call('hive_plan_read', {}, caller)).content).toBe('# Healthy\n');
+
+    await expect(call('hive_status', { feature: 'broken' }, caller)).rejects.toThrow('unreadable metadata');
+    await expect(call('hive_status', { feature: 'twin' }, caller)).rejects.toThrow("multiple entries named 'twin'");
+    await expect(call('hive_feature_select', { feature: 'broken' }, caller)).rejects.toThrow('unreadable metadata');
+    expect(fs.readFileSync(path.join(featuresPath, '02_broken', 'feature.json'), 'utf8')).toBe('{broken');
+  });
+
+  describe('dispatch route capture and the bound child', () => {
+    // A dispatch captures the parent's route, writes it to the child's instruction entry and binds the child with
+    // childRouteRecord (v2/dispatch.ts); omitted feature arguments in the child then resolve through that binding.
+    const dispatch = (runtime: Awaited<ReturnType<typeof createRuntime>>, parent: string, child: string) => {
+      const snapshot = runtime.services.captureRoute(parent);
+      runtime.services.sessionService.trackGlobal(child, childRouteRecord(snapshot, parent, 'forager-worker'));
+      runtime.sessions.set(child, { id: child, parentID: parent });
+      return { route: routePayloadJson(snapshot), constraints: standingConstraintsText(snapshot) };
+    };
+    const stored = (runtime: Awaited<ReturnType<typeof createRuntime>>, session: string) => new SessionService(runtime.root, 'opencode-v2').getGlobal(session);
+
+    it('uses the selected route for omitted parent and child calls before the detected feature', async () => {
+      const runtime = await createRuntime({ git: false, detectedFeature: 'feature-b' });
+      const { call } = runtime;
+      await call('hive_feature_create', { name: 'feature-a' }, 'parent');
+      await call('hive_feature_create', { name: 'feature-b' }, 'parent');
+      await call('hive_plan_write', { feature: 'feature-a', content: '# Selected A\n' }, 'parent');
+      await call('hive_constraints_add', { scope: 'feature', feature: 'feature-a', constraints: 'Use feature A.' }, 'parent');
+      await call('hive_constraints_add', { scope: 'feature', feature: 'feature-b', constraints: 'Use feature B.' }, 'parent');
+      await call('hive_feature_select', { feature: 'feature-a' }, 'parent');
+      expect(JSON.parse(await call('hive_plan_read', {}, 'parent')).content).toBe('# Selected A\n');
+
+      const { route, constraints } = dispatch(runtime, 'parent', 'child');
+      expect(route).toContain('"featureRoute":{"selected":true,"feature":"feature-a"}');
+      expect(constraints).toContain('Feature constraints for "feature-a" (revision 1):\nUse feature A.');
+      expect(constraints).not.toContain('Use feature B.');
+      expect(stored(runtime, 'child')?.featureName).toBe('feature-a');
+      expect(JSON.parse(await call('hive_plan_read', {}, 'child', 'forager-worker')).content).toBe('# Selected A\n');
+    });
+
+    it('uses an explicit null route before the detected feature for parent and child calls', async () => {
+      const runtime = await createRuntime({ git: false, detectedFeature: 'feature-b' });
+      const { call, failure } = runtime;
+      await call('hive_feature_create', { name: 'feature-b' }, 'parent');
+      await call('hive_constraints_add', { scope: 'feature', feature: 'feature-b', constraints: 'Use feature B.' }, 'parent');
+      await call('hive_feature_select', { feature: null }, 'parent');
+      expect(await failure('hive_plan_read', {}, 'parent')).toContain('Feature is required');
+
+      const { route, constraints } = dispatch(runtime, 'parent', 'child');
+      expect(route).toContain('"featureRoute":{"selected":true,"feature":null}');
+      expect(constraints).toContain('Feature constraints: (none)');
+      expect(constraints).not.toContain('Use feature B.');
+      const child = stored(runtime, 'child')!;
+      expect(Object.prototype.hasOwnProperty.call(child, 'featureName')).toBe(true);
+      expect(child.featureName).toBeNull();
+      expect(await failure('hive_plan_read', {}, 'child', 'forager-worker')).toContain('Feature is required');
+    });
+
+    it('captures an unselected detected route without binding it to the child', async () => {
+      const runtime = await createRuntime({ git: false, detectedFeature: 'feature-b' });
+      const { call } = runtime;
+      await call('hive_feature_create', { name: 'feature-b' }, 'parent');
+      await call('hive_plan_write', { content: '# Detected B\n' }, 'parent');
+      await call('hive_constraints_add', { scope: 'feature', constraints: 'Use feature B.' }, 'parent');
+
+      const { route, constraints } = dispatch(runtime, 'parent', 'child');
+      expect(route).toContain('"featureRoute":{"selected":false,"feature":"feature-b"}');
+      expect(constraints).toContain('Feature constraints for "feature-b" (revision 1):\nUse feature B.');
+      expect(stored(runtime, 'child')).not.toHaveProperty('featureName');
+      expect(JSON.parse(await call('hive_plan_read', {}, 'child', 'forager-worker')).content).toBe('# Detected B\n');
+    });
+
+    it('captures the same sole live feature the feature tools fall back to, and null when none exists', async () => {
+      const empty = await createRuntime({ git: false });
+      expect(dispatch(empty, 'unbound', 'child').route).toContain('"featureRoute":{"selected":false,"feature":null}');
+      expect(stored(empty, 'child')).not.toHaveProperty('featureName');
+
+      const runtime = await createRuntime({ git: false });
+      await runtime.call('hive_feature_create', { name: 'sole-live' }, 'creator');
+      await runtime.call('hive_constraints_add', { scope: 'feature', feature: 'sole-live', constraints: 'Use sole-live.' }, 'creator');
+      expect(JSON.parse(await runtime.call('hive_status', {}, 'unbound')).feature.name).toBe('sole-live');
+      const { route, constraints } = dispatch(runtime, 'unbound', 'child');
+      expect(route).toContain('"featureRoute":{"selected":false,"feature":"sole-live"}');
+      expect(constraints).toContain('Feature constraints for "sole-live" (revision 1):\nUse sole-live.');
+      expect(stored(runtime, 'child')).not.toHaveProperty('featureName');
+    });
+
+    it('binds a selected indexed directory alias with its feature constraints', async () => {
+      const runtime = await createRuntime({ git: false });
+      const alias = '03_dagster-product-lifecycle';
+      fs.mkdirSync(path.join(runtime.root, '.hive', 'features', alias), { recursive: true });
+      fs.writeFileSync(
+        path.join(runtime.root, '.hive', 'features', alias, 'feature.json'),
+        JSON.stringify({ name: 'dagster-product-lifecycle', status: 'executing', createdAt: new Date().toISOString() }),
+      );
+      await runtime.call('hive_feature_select', { feature: alias }, 'parent');
+      await runtime.call('hive_constraints_add', { scope: 'feature', feature: alias, constraints: 'Keep the alias route.' }, 'parent');
+
+      const { constraints } = dispatch(runtime, 'parent', 'child');
+      expect(constraints).toContain(`Feature constraints for "${alias}" (revision 1):\nKeep the alias route.`);
+      expect(stored(runtime, 'child')?.featureName).toBe(alias);
+    });
+  });
+
+  it('accepts a matching scalar pin for a persisted singleton ad-hoc composite', async () => {
+    const runtime = await createRuntime({ git: false });
+    createManifestRepository(runtime.root, 'api');
+    writeRepositoryManifest(runtime.root, ['api']);
+    const { call } = runtime;
+
+    const created = JSON.parse(await call('hive_adhoc_worktree_create', {
+      runId: 'singleton-adhoc',
+      repoIds: ['api'],
+    }));
+    expect(created).toEqual(JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId })));
+    expect(created.clean).toBe(true);
+    expect(created.repos.api).toMatchObject({ clean: true, target: { path: path.join(runtime.root, 'api'), ref: git(path.join(runtime.root, 'api'), ['symbolic-ref', 'HEAD']), commit: created.repos.api.commit }, comparison: { status: 'ok', targetIsAncestorOfSource: true } });
+    const sourcePath = created.repos.api.path;
+    fs.writeFileSync(path.join(sourcePath, 'tracked.txt'), 'changed\n');
+    git(sourcePath, ['add', '.']);
+    git(sourcePath, ['commit', '-m', 'test: singleton source']);
+    const inspected = JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: 'singleton-adhoc' }));
+
+    const result = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: 'singleton-adhoc',
+      historyIntent: 'rewrite-private',
+      sourceCommit: inspected.repos.api.commit,
+      expectedTarget: inspected.repos.api.target,
+      message: 'test: merge singleton source\n\nMerge the persisted singleton candidate.',
+      cleanup: 'worktree+branch',
+    }));
+
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(path.join(runtime.root, 'api', 'tracked.txt'), 'utf8')).toBe('changed\n');
+  });
+
+  it('accepts a matching scalar pin for a persisted singleton feature composite', async () => {
+    const runtime = await createRuntime({ git: false });
+    createManifestRepository(runtime.root, 'api');
+    writeRepositoryManifest(runtime.root, ['api']);
+    const { call } = runtime;
+    const caller = 'singleton-feature';
+    await call('hive_feature_create', { name: 'singleton-feature' }, caller);
+    const task = await call('hive_task_create', { feature: 'singleton-feature', name: 'Change source', repos: ['api'] }, caller);
+
+    const created = JSON.parse(await call('hive_worktree_create', { feature: 'singleton-feature', task }, caller));
+    expect(created).toEqual(JSON.parse(await call('hive_worktree_inspect', { feature: 'singleton-feature', task }, caller)));
+    expect(created.clean).toBe(true);
+    expect(created.repos.api).toMatchObject({ clean: true, target: { path: path.join(runtime.root, 'api'), ref: git(path.join(runtime.root, 'api'), ['symbolic-ref', 'HEAD']), commit: created.repos.api.commit }, comparison: { status: 'ok', targetIsAncestorOfSource: true } });
+    const sourcePath = created.repos.api.path;
+    fs.writeFileSync(path.join(sourcePath, 'tracked.txt'), 'feature changed\n');
+    git(sourcePath, ['add', '.']);
+    git(sourcePath, ['commit', '-m', 'test: feature singleton source']);
+    const inspected = JSON.parse(await call('hive_worktree_inspect', { feature: 'singleton-feature', task }, caller));
+
+    const result = JSON.parse(await call('hive_worktree_merge', {
+      feature: 'singleton-feature',
+      task,
+      historyIntent: 'rewrite-private',
+      sourceCommit: inspected.repos.api.commit,
+      expectedTarget: inspected.repos.api.target,
+      message: 'test: merge feature singleton source\n\nMerge the persisted singleton feature candidate.',
+      cleanup: 'worktree+branch',
+    }, caller));
+
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(path.join(runtime.root, 'api', 'tracked.txt'), 'utf8')).toBe('feature changed\n');
+  });
+
+  it('normalizes symlinked active-project sourceDirectory before combining repoIds', async () => {
+    const { root, workTarget, call } = await createRuntime({ symlinkedRoot: true, git: false });
+    createManifestRepository(root, 'api');
+    writeRepositoryManifest(root, ['api']);
+    for (const [index, sourceDirectory] of [workTarget, root].entries()) {
+      const created = JSON.parse(await call('hive_adhoc_worktree_create', {
+        runId: `aliased-root-${index}`,
+        sourceDirectory,
+        repoIds: ['api'],
+      }));
+      expect(created).toMatchObject({
+        mode: 'adhoc-composite',
+        path: path.join(root, '.hive', '.worktrees', 'adhoc', `aliased-root-${index}`),
+      });
+      expect(Object.keys(created.repos)).toEqual(['api']);
+    }
+  });
+
+  it('reports missing composite metadata on child worktree calls without selecting the non-Git project root', async () => {
+    const { root, call, services } = await createRuntime({ git: false });
+    const api = createManifestRepository(root, 'api');
+    createManifestRepository(root, 'web');
+    writeRepositoryManifest(root, ['api', 'web']);
+    expect(fs.existsSync(path.join(root, '.git'))).toBe(false);
+    const parent = 'manifest-parent';
+    await call('hive_feature_create', { name: 'manifest-feature' }, parent);
+    await call('hive_feature_create', { name: 'other-feature' }, parent);
+    await call('hive_feature_select', { feature: 'manifest-feature' }, parent);
+    const task = await call('hive_task_create', { name: 'Change source', repos: ['api'] }, parent);
+    const created = JSON.parse(await call('hive_worktree_create', { task }, parent));
+    const head = git(api, ['rev-parse', 'HEAD']);
+    services.sessionService.setFeatureRoute('manifest-session', 'manifest-feature');
+    await call('hive_feature_select', { feature: 'other-feature' }, parent);
+    const child = 'manifest-session';
+
+    for (const selectors of [{ task: '01' }, { task, repoIds: ['api'], candidate: task }]) {
+      await expect(call('hive_worktree_inspect', selectors, child)).rejects.toThrow('Composite workspace manifest not found');
+      await expect(call('hive_worktree_merge', selectors, child)).rejects.toThrow('Composite workspace manifest not found');
+      await expect(call('hive_worktree_cleanup', { ...selectors, deleteBranch: true, discard: true }, child)).rejects.toThrow('Composite workspace manifest not found');
+    }
+    await expect(call('hive_adhoc_worktree_inspect', { runId: 'missing-run' }, child)).rejects.toThrow('Composite workspace manifest not found');
+    const inspected = JSON.parse(await call('hive_worktree_inspect', { task }, child));
+    expect(inspected).toMatchObject({ path: created.path, mode: 'composite', repos: { api: { commit: head } } });
+    expect(new SessionService(root, 'opencode-v2').getGlobal('manifest-session')?.featureName).toBe('manifest-feature');
+
+    const cleaned = JSON.parse(await call('hive_worktree_cleanup', { task, deleteBranch: true, discard: true }, child));
+    expect(cleaned.cleanup.outcome).toBe('complete');
+    await expect(call('hive_worktree_cleanup', { task, deleteBranch: true }, child)).rejects.toThrow('Composite workspace manifest not found');
+
+    // A leftover generated directory is invalid placement, not a legacy Git worktree.
+    const residualFile = path.join(created.path, 'repos', 'api', '.tmp', 'retained.txt');
+    fs.mkdirSync(path.dirname(residualFile), { recursive: true });
+    fs.writeFileSync(residualFile, 'retained\n');
+    const healthyTask = await call('hive_task_create', { name: 'Keep readable', repos: ['api'] }, child);
+    const healthy = JSON.parse(await call('hive_worktree_create', { task: healthyTask }, child));
+    const status = JSON.parse(await call('hive_status', {}, child));
+    expect(status.feature.name).toBe('manifest-feature');
+    expect(status.tasks.map((entry: any) => entry.folder)).toEqual([task, healthyTask]);
+    expect(status.runnable).toEqual([task, healthyTask]);
+    expect(status.worktrees.map((entry: any) => entry.path)).toEqual([healthy.path]);
+    expect(status.worktreeErrors).toEqual([{
+      path: created.path,
+      reason: expect.stringContaining('Composite workspace manifest not found'),
+    }]);
+    expect(status.feature).not.toHaveProperty('tasks');
+    const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Change source\n\nChange source.\n' }, child));
+    fs.rmSync(path.join(path.dirname(written.path), 'tasks', task, 'status.json'));
+    const degraded = JSON.parse(await call('hive_status', {}, child));
+    expect(degraded.tasks.find((entry: any) => entry.folder === task)).toMatchObject({ status: null, integrity: { reason: 'status_missing' } });
+    expect(degraded.worktreeErrors).toEqual(status.worktreeErrors);
+    expect(degraded.worktrees.map((entry: any) => entry.path)).toEqual([healthy.path]);
+    expect(degraded.runnable).toEqual([healthyTask]);
+    expect(fs.readFileSync(residualFile, 'utf8')).toBe('retained\n');
+    expect(git(api, ['rev-parse', 'HEAD'])).toBe(head);
+  });
+
+  it('accepts singleton maps and rejects stale or ambiguous pins before mutation', async () => {
+    const runtime = await createRuntime({ git: false });
+    const repository = createManifestRepository(runtime.root, 'api');
+    writeRepositoryManifest(runtime.root, ['api']);
+    const { call } = runtime;
+    const created = JSON.parse(await call('hive_adhoc_worktree_create', { runId: 'pin-validation', repoIds: ['api'] }));
+    const sourcePath = created.repos.api.path;
+    const staleCommit = created.repos.api.commit;
+    fs.writeFileSync(path.join(sourcePath, 'tracked.txt'), 'pin changed\n');
+    git(sourcePath, ['add', '.']);
+    git(sourcePath, ['commit', '-m', 'test: pin validation source']);
+    const inspected = JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: 'pin-validation' }));
+    const targetBefore = git(repository, ['rev-parse', 'HEAD']);
+
+    await expect(call('hive_adhoc_worktree_merge', { runId: 'pin-validation', sourceCommit: staleCommit })).rejects.toThrow(/does not match/);
+    expect(git(repository, ['rev-parse', 'HEAD'])).toBe(targetBefore);
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'pin-validation',
+      sourceCommit: inspected.repos.api.commit,
+      sourceCommits: { api: inspected.repos.api.commit },
+      expectedTargets: { api: inspected.repos.api.target },
+    })).rejects.toThrow(/both/);
+
+    const result = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: 'pin-validation',
+      historyIntent: 'rewrite-private',
+      sourceCommits: { api: inspected.repos.api.commit },
+      expectedTargets: { api: inspected.repos.api.target },
+      message: 'test: merge singleton map\n\nMerge the exact singleton map.',
+      cleanup: 'worktree+branch',
+    }));
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects scalar pins for multi-repository composites', async () => {
+    const runtime = await createRuntime({ git: false });
+    const api = createManifestRepository(runtime.root, 'api');
+    const web = createManifestRepository(runtime.root, 'web');
+    writeRepositoryManifest(runtime.root, ['api', 'web']);
+    const { call } = runtime;
+    const created = JSON.parse(await call('hive_adhoc_worktree_create', { runId: 'multi-pin', repoIds: ['api', 'web'] }));
+    expect(created).toEqual(JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId })));
+    expect(Object.values(created.repos).every((repo: any) => repo.clean && repo.target && repo.comparison.status === 'ok')).toBe(true);
+    const targetBefore = { api: git(api, ['rev-parse', 'HEAD']), web: git(web, ['rev-parse', 'HEAD']) };
+
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'multi-pin',
+      sourceCommit: created.repos.api.commit,
+    })).rejects.toThrow(/cannot select a composite candidate/);
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'multi-pin',
+      sourceCommits: { api: created.repos.api.commit },
+    })).rejects.toThrow(/exactly match/);
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'multi-pin',
+      sourceCommits: { api: created.repos.api.commit, web: created.repos.web.commit, extra: 'sha' },
+    })).rejects.toThrow(/exactly match/);
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: 'multi-pin',
+      sourceCommits: { api: 'stale', web: created.repos.web.commit },
+    })).rejects.toThrow(/exactly match/);
+    expect({ api: git(api, ['rev-parse', 'HEAD']), web: git(web, ['rev-parse', 'HEAD']) }).toEqual(targetBefore);
+  });
+
+  it('keeps legacy single-root pin validation unchanged', async () => {
+    const runtime = await createRuntime({ git: false });
+    git(runtime.root, ['init']);
+    git(runtime.root, ['config', 'user.email', 'test@example.com']);
+    git(runtime.root, ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(runtime.root, 'tracked.txt'), 'base\n');
+    git(runtime.root, ['add', '.']);
+    git(runtime.root, ['commit', '-m', 'test: legacy base']);
+    const { call } = runtime;
+    const created = JSON.parse(await call('hive_adhoc_worktree_create', { runId: 'legacy-pin' }));
+    expect(created).toEqual(JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId })));
+    expect(created.clean).toBe(true);
+    expect(created.target).toEqual({ path: runtime.root, ref: git(runtime.root, ['symbolic-ref', 'HEAD']), commit: created.commit });
+    expect(created.comparison).toEqual({ status: 'ok', targetIsAncestorOfSource: true });
+
+    // Reuse must inspect current dirt and detached targets, not report the original creation state.
+    fs.writeFileSync(path.join(created.path, 'untracked.txt'), 'retained work\n');
+    git(runtime.root, ['checkout', '--detach']);
+    const reused = JSON.parse(await call('hive_adhoc_worktree_create', { runId: created.runId }));
+    expect(reused).toEqual(JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId })));
+    expect(reused.clean).toBe(false);
+    expect(reused.target).toEqual({ path: runtime.root, ref: null, commit: created.commit });
+    fs.rmSync(path.join(created.path, 'untracked.txt'));
+
+    await expect(call('hive_adhoc_worktree_merge', { runId: 'legacy-pin', sourceCommits: { root: created.commit } })).rejects.toThrow(/require a composite candidate/);
+    fs.writeFileSync(path.join(created.path, 'tracked.txt'), 'legacy changed\n');
+    git(created.path, ['add', '.']);
+    git(created.path, ['commit', '-m', 'test: legacy source']);
+    const inspected = JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: 'legacy-pin' }));
+    const result = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: 'legacy-pin',
+      historyIntent: 'rewrite-private',
+      sourceCommit: inspected.commit,
+      expectedTarget: inspected.target,
+      message: 'test: merge legacy source\n\nMerge the exact legacy pin.',
+      cleanup: 'worktree+branch',
+    }));
+
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(path.join(runtime.root, 'tracked.txt'), 'utf8')).toBe('legacy changed\n');
+  });
+
+  it('passes target expectations unchanged and rejects an omitted expectation', async () => {
+    const runtime = await createRuntime({ git: false });
+    git(runtime.root, ['init']);
+    git(runtime.root, ['config', 'user.email', 'test@example.com']);
+    git(runtime.root, ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(runtime.root, 'tracked.txt'), 'base\n');
+    git(runtime.root, ['add', '.']);
+    git(runtime.root, ['commit', '-m', 'test: target forwarding base']);
+    const { call } = runtime;
+    const created = JSON.parse(await call('hive_adhoc_worktree_create', { runId: 'target-forwarding' }));
+    const inspected = JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId }));
+
+    const missing = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: created.runId,
+      historyIntent: 'rewrite-private',
+      sourceCommit: inspected.commit,
+    }));
+    expect(missing).toMatchObject({ success: false, reasonCode: 'INVALID_ARGUMENTS', error: 'expectedTarget or expectedTargets is required' });
+
+    const callerTarget = { ...inspected.target, ref: 'refs/heads/not-the-target' };
+    const mismatch = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: created.runId,
+      historyIntent: 'rewrite-private',
+      sourceCommit: inspected.commit,
+      expectedTarget: callerTarget,
+    }));
+    expect(mismatch).toMatchObject({
+      success: false,
+      reasonCode: 'TARGET_MISMATCH',
+      expectedTarget: callerTarget,
+      observedTarget: inspected.target,
+    });
+  });
+
+  // Convenience semantics only: an omitted pin selects whatever the source is at merge time. It does not show that
+  // source was ever verified, which is why orchestration still passes the worker-returned pin unchanged.
+  it('selects the currently inspected source when the pin is omitted and rejects a stale explicit pin', async () => {
+    const runtime = await createRuntime({ git: false });
+    git(runtime.root, ['init']);
+    git(runtime.root, ['config', 'user.email', 'test@example.com']);
+    git(runtime.root, ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(runtime.root, 'tracked.txt'), 'base\n');
+    git(runtime.root, ['add', '.']);
+    git(runtime.root, ['commit', '-m', 'test: observed source base']);
+    const { call } = runtime;
+    const created = JSON.parse(await call('hive_adhoc_worktree_create', { runId: 'observed-source' }));
+    const commitSource = (content: string) => {
+      fs.writeFileSync(path.join(created.path, 'tracked.txt'), content);
+      git(created.path, ['add', '.']);
+      git(created.path, ['commit', '-m', `test: source ${content.trim()}`]);
+      return git(created.path, ['rev-parse', 'HEAD']);
+    };
+
+    const candidateA = commitSource('candidate A\n');
+    expect(JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId })).commit).toBe(candidateA);
+    const candidateB = commitSource('candidate B\n');
+    const inspected = JSON.parse(await call('hive_adhoc_worktree_inspect', { runId: created.runId }));
+    expect(inspected.commit).toBe(candidateB);
+    const treeB = git(created.path, ['rev-parse', 'HEAD^{tree}']);
+    const targetBefore = git(runtime.root, ['rev-parse', 'HEAD']);
+
+    await expect(call('hive_adhoc_worktree_merge', {
+      runId: created.runId,
+      sourceCommit: candidateA,
+      expectedTarget: inspected.target,
+      message: 'test: merge stale source\n\nThe explicit pin predates the current source.',
+    })).rejects.toThrow('sourceCommit does not match the inspected candidate');
+    expect(git(runtime.root, ['rev-parse', 'HEAD'])).toBe(targetBefore);
+
+    const result = JSON.parse(await call('hive_adhoc_worktree_merge', {
+      runId: created.runId,
+      historyIntent: 'rewrite-private',
+      expectedTarget: inspected.target,
+      message: 'test: merge observed source\n\nOmitting the pin merges the source inspected at merge time.',
+      cleanup: 'worktree+branch',
+    }));
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(path.join(runtime.root, 'tracked.txt'), 'utf8')).toBe('candidate B\n');
+    expect(git(runtime.root, ['rev-parse', 'HEAD^{tree}'])).toBe(treeB);
+  });
+
+  it('returns constraint registers as entries with their cap, and warns once the register reaches the pruning size', async () => {
+    const { call, callJson } = await createRuntime({ git: false });
+    const caller = 'constraint-results';
+    const added = JSON.parse(await call('hive_constraints_add', { constraints: 'Short rule.' }, caller));
+    expect(added).toEqual({ entries: [expect.objectContaining({ text: 'Short rule.' })], revision: 1, constraintsChars: 11, maxChars: CONSTRAINTS_MAX_CHARS });
+
+    const long = 'L'.repeat(CONSTRAINTS_WARNING_CHARS - 'Short rule.\n\n'.length - 1);
+    const below = JSON.parse(await call('hive_constraints_add', { constraints: long }, caller));
+    expect(below.constraintsChars).toBe(CONSTRAINTS_WARNING_CHARS - 1);
+    expect(below).not.toHaveProperty('warning');
+
+    const read = JSON.parse(await call('hive_constraints_read', {}, caller));
+    const reached = await callJson('hive_constraints_edit', { id: read.entries[1].id, expectedRevision: read.revision, constraints: `${long}L` }, caller);
+    expect(reached.constraintsChars).toBe(CONSTRAINTS_WARNING_CHARS);
+    expect(reached.warning).toContain('Primary: remove entries that applied only to finished tasks or phases with hive_constraints_edit({ remove: true })');
+    expect(reached.warning).toContain('unless a standing constraint opts out of it');
+    expect(reached).not.toHaveProperty('constraints');
+
+    const readAtWarning = JSON.parse(await call('hive_constraints_read', {}, caller));
+    expect(Object.keys(readAtWarning).sort()).toEqual(['constraintsChars', 'entries', 'maxChars', 'revision', 'warning']);
+    expect(readAtWarning).toMatchObject({ constraintsChars: CONSTRAINTS_WARNING_CHARS, maxChars: 16_000, revision: reached.revision, warning: reached.warning });
+
+    const cleared = JSON.parse(await call('hive_constraints_clear', { expectedRevision: reached.revision }, caller));
+    expect(cleared).toEqual({ entries: [], revision: reached.revision + 1, constraintsChars: 0, maxChars: CONSTRAINTS_MAX_CHARS });
+  });
+
+  it('returns only route-binding metadata from feature selection', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'select-result';
+    await call('hive_feature_create', { name: 'selected' }, caller);
+    const fresh = JSON.parse(await call('hive_feature_select', { feature: 'selected' }, 'select-fresh'));
+    expect(Object.keys(fresh).sort()).toEqual(['featureName', 'lastActiveAt', 'sessionId', 'standingConstraintsRevision', 'startedAt']);
+    expect(fresh).toMatchObject({ sessionId: 'select-fresh', featureName: 'selected', standingConstraintsRevision: 0 });
+    await call('hive_constraints_add', { constraints: 'Keep this private to the register.' }, caller);
+    const selected = JSON.parse(await call('hive_feature_select', { feature: 'selected' }, caller));
+    expect(Object.keys(selected).sort()).toEqual(['featureName', 'lastActiveAt', 'sessionId', 'standingConstraintsRevision', 'startedAt']);
+    expect(selected).toMatchObject({ sessionId: 'select-result', featureName: 'selected', standingConstraintsRevision: 1 });
+  });
+
+  it('rejects invalid feature routes and strict constraint argument combinations', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'constraints';
+    await expect(call('hive_feature_create', { name: '../escape' }, caller)).rejects.toThrow('Invalid feature name');
+    await expect(call('hive_constraints_read', { scope: 'session', feature: 'x' }, caller)).rejects.toThrow(/not allowed/);
+    await expect(call('hive_constraints_read', { scope: 'session' }, '')).rejects.toThrow(/Session identity/);
+    await call('hive_constraints_add', { constraints: 'Original.' }, caller);
+    const read = JSON.parse(await call('hive_constraints_read', {}, caller));
+    const edit = (input: Record<string, unknown>) => call('hive_constraints_edit', input, caller);
+    await expect(edit({ id: read.entries[0].id, expectedRevision: read.revision })).rejects.toThrow(/exactly one/);
+    await expect(edit({ id: read.entries[0].id, expectedRevision: read.revision, constraints: 'x', remove: true })).rejects.toThrow(/exactly one/);
+    await expect(edit({ id: read.entries[0].id, expectedRevision: read.revision, constraints: '  ' })).rejects.toThrow(/nonblank/);
+  });
+
+  it('continues named context reads with opaque snapshot-validated cursors', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'context-reader';
+    const content = `---\ndescription: Large test context\nread_when: Read during continuation tests.\nowner: test\nreview_after: 2099-01-01\n---\n\n${'x'.repeat(10_000)}`;
+    await call('hive_context_write', { scope: 'project', name: 'large', content }, caller);
+    const firstText = await call('hive_context_read', { scope: 'project', name: 'large', maxBytes: 4_096 }, caller);
+    // maxBytes is measured on the compact text the host receives, so a partial chunk fills the budget without passing it.
+    expect(firstText).toBe(JSON.stringify(JSON.parse(firstText)));
+    expect(Buffer.byteLength(firstText, 'utf8')).toBeLessThanOrEqual(4_096);
+    expect(Buffer.byteLength(firstText, 'utf8')).toBeGreaterThan(4_096 - 16);
+    const first = JSON.parse(firstText);
+    expect(first.complete).toBe(false);
+    expect(first.nextCursor).toBeString();
+    const second = JSON.parse(await call('hive_context_read', { scope: 'project', name: 'large', cursor: first.nextCursor, maxBytes: 4_096 }, caller));
+    expect(second.range.startByte).toBe(first.range.endByte);
+
+    await call('hive_context_append', { scope: 'project', name: 'large', content: 'changed', expectedRevision: first.revision, expectedContentHash: first.file.contentHash }, caller);
+    await expect(call('hive_context_read', { scope: 'project', name: 'large', cursor: first.nextCursor, maxBytes: 4_096 }, caller)).rejects.toThrow(/cursor|changed/i);
+  });
+
+  it('requires context task metadata to name an existing task folder', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'context-task';
+    await call('hive_feature_create', { name: 'context-feature' }, caller);
+    await expect(call('hive_context_write', { name: 'notes', content: 'body', task: 'missing' }, caller)).rejects.toThrow(/does not exist/);
+  });
+
+  it('guards approval plus sync and refreshes pending specs using the standalone sync contract', async () => {
+    const { root, call } = await createRuntime({ git: false });
+    const caller = 'approve-sync';
+    const current = { state: 'current' };
+    await call('hive_feature_create', { name: 'approve-sync' }, caller);
+    await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n\n### 2. Build\n\nBuild.\n' }, caller);
+    const reviewed = JSON.parse(await call('hive_plan_read', {}, caller));
+    expect(reviewed.planSync).toEqual({ state: 'unknown', hint: expect.stringContaining('No task sync is recorded') });
+    const result = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: reviewed.revision }, caller));
+    const approved = JSON.parse(await call('hive_plan_read', {}, caller));
+    expect(result).toEqual({ approval: { success: true, feature: 'approve-sync', approvalPersisted: true, revision: approved.revision, contentHash: reviewed.contentHash }, sync: { success: true, created: ['01-setup', '02-build'], removed: [], kept: [], manual: [] }, planSync: current });
+    const retry = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: reviewed.revision }, caller));
+    expect(retry.approval).toEqual({ ...result.approval, alreadyApproved: true });
+    expect(retry.sync).toEqual({ success: true, created: [], removed: [], kept: ['01-setup', '02-build'], manual: [] });
+    expect(new PlanService(root).isApproved('approve-sync')).toBe(true);
+    expect(JSON.parse(await call('hive_tasks_sync', {}, caller))).toEqual({ created: [], removed: [], kept: ['01-setup', '02-build'], manual: [], planSync: current });
+
+    await call('hive_plan_write', { content: reviewed.content.replace('Build.', 'Build again.') }, caller);
+    const revised = JSON.parse(await call('hive_plan_read', {}, caller));
+    const drifted = JSON.parse(await call('hive_status', {}, caller));
+    expect(drifted.tasks[1].specStale).toBe(true);
+    expect(drifted.planSync).toEqual({ state: 'changed', hint: 'Plan changed since task sync. Check affected tasks and shared contracts; review/approve and resync as needed before dispatch.' });
+    const refreshed = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: revised.revision, refreshPending: true }, caller));
+    expect(refreshed.sync).toMatchObject({ success: true, kept: ['01-setup', '02-build'], refreshed: ['01-setup', '02-build'] });
+    expect(JSON.parse(await call('hive_status', {}, caller))).toMatchObject({ tasks: [{}, { specStale: false }], planSync: current });
+
+    // A started task is refreshed only when the primary selects it after the plan is approved again.
+    await call('hive_task_update', { task: '02-build', status: 'in_progress', summary: 'Halfway.' }, caller);
+    await call('hive_plan_write', { content: revised.content.replace('Build again.', 'Build with the new contract.') }, caller);
+    const amended = JSON.parse(await call('hive_plan_read', {}, caller));
+    const plain = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: amended.revision, refreshPending: true }, caller));
+    expect(plain.planSync).toEqual({ state: 'incomplete', hint: expect.stringContaining('tasks that differ from the current plan: 02-build') });
+    expect(JSON.parse(await call('hive_plan_approve', { refreshTasks: ['02-build'] }, caller))).toMatchObject({ success: false, reason: 'refresh_tasks_requires_sync', approvalPersisted: true });
+    const selected = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: amended.revision, refreshTasks: ['02-build'] }, caller));
+    expect(selected).toMatchObject({ approval: { success: true, alreadyApproved: true }, sync: { success: true, refreshed: ['02-build'] }, planSync: current });
+    expect(JSON.parse(await call('hive_status', {}, caller)).tasks[1]).toMatchObject({ status: 'in_progress', summary: 'Halfway.', specStale: false });
+
+    await call('hive_task_update', { task: '01-setup', status: 'done' }, caller);
+    await call('hive_plan_write', { content: amended.content.replace('Setup.', 'Setup again.') }, caller);
+    const rejected = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: JSON.parse(await call('hive_plan_read', {}, caller)).revision, refreshTasks: ['01-setup'] }, caller));
+    expect(rejected).toMatchObject({ approval: { success: false, reason: 'invalid_refresh_tasks', stage: 'validation', approvalPersisted: false }, sync: { skipped: true }, planSync: { state: 'changed' } });
+    expect(rejected.approval.error).toContain('"01-setup" is done');
+
+    await call('hive_feature_create', { name: 'approve-only' }, caller);
+    await call('hive_plan_write', { feature: 'approve-only', content: reviewed.content }, caller);
+    const approveOnly = JSON.parse(await call('hive_plan_approve', { feature: 'approve-only' }, caller));
+    expect(approveOnly).toEqual({ success: true, feature: 'approve-only', approvalPersisted: true, revision: JSON.parse(await call('hive_plan_read', { feature: 'approve-only' }, caller)).revision, contentHash: reviewed.contentHash, planSync: { state: 'unknown', hint: expect.any(String) } });
+    expect(JSON.parse(await call('hive_status', { feature: 'approve-only' }, caller)).tasks).toEqual([]);
+  });
+
+  it('skips sync on missing or stale review revisions and reports sync failure without revoking approval', async () => {
+    const { root, call } = await createRuntime({ git: false });
+    const caller = 'approve-failure';
+    await call('hive_feature_create', { name: 'approve-failure' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n' }, caller));
+    const reviewed = JSON.parse(await call('hive_plan_read', {}, caller));
+    const missing = JSON.parse(await call('hive_plan_approve', { sync: true }, caller));
+    const refreshOnly = JSON.parse(await call('hive_plan_approve', { refreshPending: true }, caller));
+    expect(refreshOnly).toMatchObject({ success: false, reason: 'refresh_pending_requires_sync', stage: 'validation', approvalPersisted: false });
+    expect(missing).toMatchObject({ approval: { success: false, reason: 'expected_revision_required' }, sync: { success: false, skipped: true, reason: 'approval_failed' } });
+    expect(new PlanService(root).isApproved('approve-failure')).toBe(false);
+
+    fs.writeFileSync(written.path, reviewed.content.replace('Setup.', 'Changed outside the tool.'));
+    const stale = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: reviewed.revision }, caller));
+    expect(stale).toMatchObject({ approval: { success: false, reason: 'stale_revision', stage: 'validation', approvalPersisted: false }, sync: { success: false, skipped: true, reason: 'approval_failed' } });
+    expect(stale.approval.error).toContain('Stale plan revision');
+    expect(new PlanService(root).isApproved('approve-failure')).toBe(false);
+    expect(JSON.parse(await call('hive_status', {}, caller)).tasks).toEqual([]);
+
+    await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\n**Depends on**: 99\n\nSetup.\n' }, caller);
+    const invalid = JSON.parse(await call('hive_plan_read', {}, caller));
+    const failed = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: invalid.revision }, caller));
+    expect(failed).toMatchObject({ approval: { success: true, feature: 'approve-failure' }, sync: { success: false, reason: 'task_sync_failed' } });
+    expect(failed.sync.error).toMatch(/99|dependency/i);
+    expect(new PlanService(root).isApproved('approve-failure')).toBe(true);
+    expect(JSON.parse(await call('hive_status', {}, caller)).tasks).toEqual([]);
+  });
+
+  it('agrees with a fresh runtime about plan sync after writing the reconciled record fails', async () => {
+    for (const fault of ['flush-after-rename-fails', 'rename-fails', 'publishes-then-unreadable'] as const) {
+      const { call, root } = await createRuntime({ git: false });
+        const feature = `sync-record-${fault}`;
+      const caller = feature;
+      await call('hive_feature_create', { name: feature }, caller);
+      const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n' }, caller));
+      const reviewed = JSON.parse(await call('hive_plan_read', {}, caller));
+      const featurePath = path.dirname(written.path);
+      const syncRecord = path.join(featurePath, 'task-sync.json');
+
+      // Once the reconciled record is renamed (or its rename fails), refuse every later change to task-sync.json
+      // and every flush of the feature directory, so no recovery write can repair the outcome.
+      const descriptorPaths = new Map<number, string>();
+      let attempted = false;
+      const open = fs.openSync;
+      const fsync = fs.fsyncSync;
+      const rename = fs.renameSync;
+      const rm = fs.rmSync;
+      const readFile = fs.readFileSync;
+      let readbackFailed = false;
+      const spies = [
+        spyOn(fs, 'readFileSync').mockImplementation(((target: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+          if (fault === 'publishes-then-unreadable' && attempted && !readbackFailed && String(target) === syncRecord) {
+            readbackFailed = true;
+            throw new Error('Injected readback failure');
+          }
+          return (readFile as (...args: unknown[]) => unknown)(target, ...rest);
+        }) as typeof fs.readFileSync),
+        spyOn(fs, 'openSync').mockImplementation(((target, flags, mode) => {
+          const descriptor = open(target, flags, mode);
+          descriptorPaths.set(descriptor, String(target));
+          return descriptor;
+        }) as typeof fs.openSync),
+        spyOn(fs, 'fsyncSync').mockImplementation(((descriptor: number) => {
+          if (attempted && descriptorPaths.get(descriptor) === featurePath) throw new Error('Injected directory flush failure');
+          fsync(descriptor);
+        }) as typeof fs.fsyncSync),
+        spyOn(fs, 'renameSync').mockImplementation((from: fs.PathLike, to: fs.PathLike) => {
+          if (String(to) !== syncRecord) return rename(from, to);
+          if (attempted) throw new Error('Injected record write failure');
+          if (!fs.readFileSync(from, 'utf8').includes('"reconciled"')) return rename(from, to);
+          attempted = true;
+          if (fault === 'rename-fails') throw new Error('Injected reconciled rename failure');
+          rename(from, to);
+          if (fault === 'publishes-then-unreadable') throw new Error('Injected error after the reconciled rename published');
+        }),
+        spyOn(fs, 'rmSync').mockImplementation(((target, options) => {
+          if (attempted && String(target) === syncRecord) throw new Error('Injected record removal failure');
+          return rm(target, options);
+        }) as typeof fs.rmSync),
+      ];
+      let result;
+      try {
+        result = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: reviewed.revision }, caller));
+      } finally {
+        for (const spy of spies.reverse()) spy.mockRestore();
+      }
+      const fresh = JSON.parse(await (await createRuntime({ root })).call('hive_status', { feature }, caller)).planSync;
+
+      expect(result.approval).toMatchObject({ success: true });
+      if (fault === 'rename-fails') {
+        expect(result.sync).toEqual({
+          success: false,
+          reason: 'task_sync_failed',
+          stage: 'verification',
+          applied: { removed: [], created: ['01-setup'], refreshed: [] },
+          interrupted: null,
+          error: expect.stringContaining('Injected reconciled rename failure'),
+        });
+        expect(result.planSync.state).toBe('incomplete');
+        expect(fresh.state).toBe('incomplete');
+      } else if (fault === 'publishes-then-unreadable') {
+        // The call's outcome is unconfirmed; planSync reports the record as read now and does not retract that.
+        expect(result.sync).toMatchObject({
+          success: false,
+          reason: 'task_sync_failed',
+          stage: 'publication_unconfirmed',
+          applied: { removed: [], created: ['01-setup'], refreshed: [] },
+          interrupted: null,
+          error: expect.stringContaining('unconfirmed'),
+        });
+        expect(result.planSync).toEqual({ state: 'current' });
+        expect(fresh).toEqual({ state: 'current' });
+      } else {
+        expect(result.sync).toMatchObject({ success: true, created: ['01-setup'] });
+        expect(result.planSync).toEqual({ state: 'current' });
+        expect(fresh).toEqual({ state: 'current' });
+      }
+    }
+  });
+
+  it('returns persisted approval and the failed metadata stage while skipping sync', async () => {
+    const { root, call } = await createRuntime({ git: false });
+    const caller = 'approval-partial';
+    await call('hive_feature_create', { name: 'approval-partial' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n' }, caller));
+    const reviewed = JSON.parse(await call('hive_plan_read', {}, caller));
+    const write = fs.writeFileSync;
+    // The metadata owner writes a temporary file and renames it over feature.json.
+    const failure = spyOn(fs, 'writeFileSync').mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
+      if (String(args[0]).startsWith(`${path.join(path.dirname(written.path), 'feature.json')}.tmp.`)) throw new Error('Injected metadata write failure');
+      return write(...args);
+    });
+    try {
+      const result = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: reviewed.revision }, caller));
+      expect(result).toMatchObject({ approval: { success: false, reason: 'feature_metadata_write_failed', stage: 'feature_metadata', approvalPersisted: true, revision: expect.any(String), metadataPublication: 'unknown' }, sync: { success: false, skipped: true, reason: 'approval_failed' } });
+      expect(new PlanService(root).isApproved('approval-partial')).toBe(true);
+      expect(JSON.parse(await call('hive_status', {}, caller)).tasks).toEqual([]);
+    } finally {
+      failure.mockRestore();
+    }
+  });
+
+  it('refuses plan and task mutations for a feature that does not resolve, and sync of plan content its approval does not cover', async () => {
+    const { root, call } = await createRuntime({ git: false });
+    const caller = 'feature-integrity';
+    const plan = '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n';
+    const ghost = path.join(root, '.hive', 'features', 'ghost');
+
+    await expect(call('hive_plan_write', { feature: 'ghost', content: plan }, caller)).rejects.toThrow("Feature 'ghost' not found");
+    await expect(call('hive_tasks_sync', { feature: 'ghost' }, caller)).rejects.toThrow("Task sync rejected; no task files were changed. Feature 'ghost' not found");
+    await expect(call('hive_task_create', { feature: 'ghost', name: 'manual' }, caller)).rejects.toThrow("Feature 'ghost' not found");
+    expect(JSON.parse(await call('hive_plan_approve', { feature: 'ghost', sync: true, expectedRevision: 'any' }, caller)))
+      .toMatchObject({ approval: { success: false, reason: 'feature_unresolved', stage: 'validation', approvalPersisted: false }, sync: { skipped: true } });
+    expect(fs.existsSync(ghost)).toBe(false);
+
+    await call('hive_feature_create', { name: 'approved-edit' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { feature: 'approved-edit', content: plan }, caller));
+    const reviewed = JSON.parse(await call('hive_plan_read', { feature: 'approved-edit' }, caller));
+    expect(JSON.parse(await call('hive_plan_approve', { feature: 'approved-edit', expectedRevision: reviewed.revision }, caller))).toMatchObject({ success: true });
+    fs.writeFileSync(written.path, plan.replace('Setup.', 'Edited outside the plan tools.'));
+    expect(JSON.parse(await call('hive_plan_read', { feature: 'approved-edit' }, caller)).status).toBe('planning');
+    await expect(call('hive_tasks_sync', { feature: 'approved-edit' }, caller)).rejects.toThrow(/plan\.md changed after its recorded approval/);
+    expect(JSON.parse(await call('hive_status', { feature: 'approved-edit' }, caller)).tasks).toEqual([]);
+  });
+
+  it('detects plan writes, patches, and comments across the approve-to-sync boundary', async () => {
+    for (const mutation of ['write', 'patch', 'comment'] as const) {
+      const { root, call } = await createRuntime({ git: false });
+        const caller = `sync-${mutation}`;
+      await call('hive_feature_create', { name: `sync-${mutation}` }, caller);
+      await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n' }, caller);
+      const reviewed = JSON.parse(await call('hive_plan_read', {}, caller));
+      const service = new PlanService(root);
+      const sync = TaskService.prototype.sync;
+      const concurrent = spyOn(TaskService.prototype, 'sync').mockImplementation(function (feature, options) {
+        // Exercise a write before sync reads and a patch/comment after it has written.
+        if (mutation === 'write') service.write(feature, reviewed.content.replace('Setup.', 'Concurrent setup.'));
+        const result = sync.call(this, feature, options);
+        if (mutation === 'patch') service.patch(feature, service.read(feature)!.revision, [{ type: 'replace_task', taskNumber: 1, content: '### 1. Setup\n\nConcurrent patch.\n' }]);
+        if (mutation === 'comment') service.addComment(feature, { line: 7, body: 'Concurrent review comment.', replies: [] });
+        return result;
+      });
+      try {
+        const result = JSON.parse(await call('hive_plan_approve', { sync: true, expectedRevision: reviewed.revision }, caller));
+        // Sync applies only the approved content, so a write before it is rejected rather than synced.
+        const sync = mutation === 'write'
+          ? { success: false, reason: 'task_sync_failed', stage: 'validation', applied: { removed: [], created: [], refreshed: [] } }
+          : { success: true, created: ['01-setup'] };
+        expect(result).toMatchObject({ approval: { success: false, reason: 'approval_superseded_during_sync', stage: 'sync_verification', approvalPersisted: mutation === 'comment', revision: expect.any(String), currentRevision: service.read(`sync-${mutation}`)!.revision }, sync });
+        expect(result.approval.currentRevision).not.toBe(result.approval.revision);
+      } finally {
+        concurrent.mockRestore();
+      }
+    }
+  });
+
+  it('warns on completion about missing and unreadable task statuses alongside incomplete healthy tasks', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'completion-integrity';
+    await call('hive_feature_create', { name: 'completion-integrity' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Missing\n\nWork.\n\n### 2. Unreadable\n\nWork.\n\n### 3. Pending\n\nWork.\n\n### 4. Done\n\nWork.\n\n### 5. Cancelled\n\nWork.\n' }, caller));
+    await call('hive_tasks_sync', {}, caller);
+    await call('hive_task_update', { task: '04-done', status: 'done' }, caller);
+    await call('hive_task_update', { task: '05-cancelled', status: 'cancelled' }, caller);
+    const tasksPath = path.join(path.dirname(written.path), 'tasks');
+    fs.rmSync(path.join(tasksPath, '01-missing', 'status.json'));
+    fs.writeFileSync(path.join(tasksPath, '02-unreadable', 'status.json'), '{ malformed');
+
+    const result = JSON.parse(await call('hive_feature_complete', {}, caller));
+    expect(result).toMatchObject({ success: true, feature: { status: 'completed' } });
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0].incompleteTasks).toHaveLength(3);
+    expect(result.warnings[0].incompleteTasks).toMatchObject([
+      { folder: '01-missing', status: null, integrity: { reason: 'status_missing' } },
+      { folder: '02-unreadable', status: null, integrity: { reason: 'status_unreadable', error: expect.any(String) } },
+      { folder: '03-pending', status: 'pending' },
+    ]);
+  });
+
+  it('keeps retained task folders with no readable status visible as non-runnable integrity entries', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'task-integrity';
+    await call('hive_feature_create', { name: 'task-integrity' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n\n### 2. Build\n\nBuild.\n' }, caller));
+    await call('hive_tasks_sync', {}, caller);
+    await call('hive_task_update', { task: '01-setup', handoff: 'Retained successor contract.' }, caller);
+    const taskPath = path.join(path.dirname(written.path), 'tasks', '01-setup');
+    const spec = fs.readFileSync(path.join(taskPath, 'spec.md'), 'utf8');
+    fs.rmSync(path.join(taskPath, 'status.json'));
+
+    const missing = JSON.parse(await call('hive_status', {}, caller));
+    expect(missing.tasks).toHaveLength(2);
+    expect(missing.tasks[0]).toEqual({ folder: '01-setup', name: 'setup', status: null, integrity: { reason: 'status_missing' }, specStale: false, specStaleReason: 'matches_plan', hasHandoff: true });
+    expect(missing.runnable).toEqual([]);
+    expect(missing.blocked).toEqual({ '02-build': ['01-setup'] });
+    expect(fs.readFileSync(path.join(taskPath, 'spec.md'), 'utf8')).toBe(spec);
+    expect(fs.readFileSync(path.join(taskPath, 'handoff.md'), 'utf8')).toBe('Retained successor contract.');
+
+    fs.writeFileSync(path.join(taskPath, 'status.json'), '{bad json');
+    const unreadable = JSON.parse(await call('hive_status', {}, caller));
+    expect(unreadable.tasks[0]).toMatchObject({ folder: '01-setup', status: null, integrity: { reason: 'status_unreadable', error: expect.any(String) }, hasHandoff: true });
+    expect(unreadable.runnable).toEqual([]);
+    expect(unreadable.blocked).toEqual({ '02-build': ['01-setup'] });
+  });
+
+  it('reports plan approval as unknown, keeping the lifecycle and every task visible, when the APPROVED marker cannot be read', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'approval-unreadable';
+    await call('hive_feature_create', { name: 'approval-unreadable' }, caller);
+    await call('hive_feature_select', { feature: 'approval-unreadable' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { content: '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n\n### 2. Build\n\nBuild.\n' }, caller));
+    await call('hive_plan_approve', {}, caller);
+    await call('hive_tasks_sync', {}, caller);
+    const markerPath = path.join(path.dirname(written.path), 'APPROVED');
+    const marker = fs.readFileSync(markerPath, 'utf8');
+    const taskView = (entries: any[]) => entries.map(({ folder, status, specStaleReason }) => ({ folder, status, specStaleReason }));
+    const expectUnknownApproval = (status: any, error: RegExp) => {
+      expect(status.feature).toMatchObject({ name: 'approval-unreadable', status: 'approved', hasPlan: true, planApproved: null, commentCount: 0 });
+      expect(status.feature.planApprovalError).toMatch(error);
+      expect(taskView(status.tasks)).toEqual([
+        { folder: '01-setup', status: 'pending', specStaleReason: 'matches_plan' },
+        { folder: '02-build', status: 'pending', specStaleReason: 'matches_plan' },
+      ]);
+      expect(status.runnable).toEqual(['01-setup']);
+      expect(status).not.toHaveProperty('specFreshnessError');
+    };
+
+    fs.rmSync(markerPath);
+    fs.mkdirSync(markerPath);
+    expectUnknownApproval(JSON.parse(await call('hive_status', {}, caller)), /EISDIR/);
+
+    fs.rmdirSync(markerPath);
+    fs.writeFileSync(markerPath, marker);
+    fs.chmodSync(markerPath, 0o000);
+    try {
+      expectUnknownApproval(JSON.parse(await call('hive_status', {}, caller)), /EACCES/);
+    } finally {
+      fs.chmodSync(markerPath, 0o644);
+    }
+    const restored = JSON.parse(await call('hive_status', {}, caller));
+    expect(restored.feature).toEqual({ name: 'approval-unreadable', status: 'approved', hasPlan: true, hasExecutionDecisions: false, planApproved: true, commentCount: 0 });
+  });
+
+  it('reports one task list with heading integrity, blockers, spec freshness, and successor handoffs', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'task-state';
+    await call('hive_feature_create', { name: 'task-state' }, caller);
+    await call('hive_feature_select', { feature: 'task-state' }, caller);
+    const orphanPlan = '# Plan\n\n## Tasks\n\n### 1. Setup\n\nSetup.\n\n### Setup amendment\n\nAmend.\n\n### 2. Build\n\nBuild.\n';
+
+    const written = JSON.parse(await call('hive_plan_write', { content: orphanPlan }, caller));
+    expect(written.path).toEndWith('plan.md');
+    expect(written.unownedTaskHeadings).toEqual([{ line: 9, title: 'Setup amendment' }]);
+    const read = JSON.parse(await call('hive_plan_read', {}, caller));
+    expect(read.unownedTaskHeadings).toEqual([{ line: 9, title: 'Setup amendment' }]);
+    const rejected = JSON.parse(await call('hive_plan_approve', {}, caller));
+    expect(rejected).toMatchObject({ success: false, reason: 'unowned_task_headings', stage: 'validation', approvalPersisted: false });
+    expect(rejected.error).toMatch(/not numbered tasks: line 9: ### Setup amendment/);
+    await expect(call('hive_plan_patch', {
+      expectedRevision: read.revision,
+      operations: [{ type: 'insert_after_section', headingPath: ['Tasks', '2. Build'], content: '### Build notes\n\nMore.\n' }],
+    }, caller)).rejects.toThrow(/not numbered tasks: line 16: ### Build notes\. /);
+
+    await call('hive_plan_patch', {
+      expectedRevision: read.revision,
+      operations: [{ type: 'replace_section', headingPath: ['Tasks'], content: '## Tasks\n\n### 1. Setup\n\nSetup.\n\n#### Amendment\n\nAmend.\n\n### 2. Build\n\nBuild.\n' }],
+    }, caller);
+    // The outline lists task headings with their lines and leaves the task's #### subsection to the full read.
+    const outline = JSON.parse(await call('hive_plan_read', { mode: 'outline' }, caller));
+    expect(outline.headings).toEqual([
+      { level: 1, title: 'Plan', line: 1 },
+      { level: 2, title: 'Tasks', line: 3 },
+      { level: 3, title: '1. Setup', line: 5 },
+      { level: 3, title: '2. Build', line: 13 },
+    ]);
+    expect(Object.keys(outline).sort()).toEqual(['comments', 'contentHash', 'headings', 'planSync', 'revision', 'status']);
+    await call('hive_plan_approve', {}, caller);
+    expect(JSON.parse(await call('hive_tasks_sync', {}, caller)).created).toEqual(['01-setup', '02-build']);
+    expect(JSON.parse(await call('hive_status', {}, caller)).feature).toMatchObject({ status: 'approved', planApproved: true });
+
+    const handoff = JSON.parse(await call('hive_task_update', { task: '01-setup', handoff: 'Build reads the amendment.' }, caller));
+    expect(handoff.status).toBe('pending');
+    expect(handoff.handoffPath).toEndWith(path.join('tasks', '01-setup', 'handoff.md'));
+    await expect(call('hive_task_update', { task: '01-setup', handoff: 'x'.repeat(4097) }, caller)).rejects.toThrow('Task handoff is 4097 UTF-8 bytes; the limit is 4096.');
+    const tasksPath = path.join(path.dirname(written.path), 'tasks');
+    fs.mkdirSync(path.join(tasksPath, '02-build', 'handoff.md'));
+    const failed = JSON.parse(await call('hive_task_update', { task: '02-build', handoff: 'next' }, caller));
+    expect(failed).toMatchObject({ success: false, reason: 'task_update_persistence_failed', failedStage: 'handoff', handoffWritten: false });
+    expect(failed.handoffPath).toEndWith(path.join('02-build', 'handoff.md'));
+    fs.rmSync(path.join(tasksPath, '02-build', 'handoff.md'), { recursive: true });
+
+    const plan = JSON.parse(await call('hive_plan_read', {}, caller));
+    fs.writeFileSync(path.join(path.dirname(written.path), 'plan.md'), plan.content.replace('Build.', 'Build again.'));
+    const status = JSON.parse(await call('hive_status', {}, caller));
+    const projected = (entries: any[]) => entries.map(({ folder, dependsOn, specStale, specStaleReason, hasHandoff }) => ({ folder, dependsOn, specStale, specStaleReason, hasHandoff }));
+    expect(projected(status.tasks)).toEqual([
+      { folder: '01-setup', dependsOn: [], specStale: false, specStaleReason: 'matches_plan', hasHandoff: true },
+      { folder: '02-build', dependsOn: ['01-setup'], specStale: true, specStaleReason: 'differs_from_plan', hasHandoff: false },
+    ]);
+    // The lifecycle status stays approved, but the approval no longer covers the plan edited outside the plan tools.
+    expect(status.feature).toEqual({ name: 'task-state', status: 'approved', hasPlan: true, hasExecutionDecisions: false, planApproved: false, commentCount: 0 });
+    expect(status).not.toHaveProperty('specFreshnessError');
+    expect(status.runnable).toEqual(['01-setup']);
+    expect(status.blocked).toEqual({ '02-build': ['01-setup'] });
+
+    // A terminal record keeps its historical edges; a legacy status without dependsOn reads as [].
+    await call('hive_task_update', { task: '02-build', status: 'done' }, caller);
+    const setupStatusPath = path.join(tasksPath, '01-setup', 'status.json');
+    const { dependsOn: _omitted, ...legacySetup } = JSON.parse(fs.readFileSync(setupStatusPath, 'utf8'));
+    fs.writeFileSync(setupStatusPath, JSON.stringify(legacySetup));
+    await call('hive_context_write', { name: 'execution-decisions', content: '# Decisions\n\nKeep the setup task first.\n' }, caller);
+    // By default a finished row carries only its folder, status, handoff and freshness; an unfinished row keeps every field.
+    const edges = JSON.parse(await call('hive_status', {}, caller));
+    expect(edges.tasks[0]).toMatchObject({ folder: '01-setup', name: 'setup', status: 'pending', dependsOn: [] });
+    expect(edges.tasks[1]).toEqual({ folder: '02-build', status: 'done', hasHandoff: false, specStale: true, specStaleReason: 'differs_from_plan' });
+    expect(edges.feature).toMatchObject({ hasExecutionDecisions: true });
+    expect(edges.feature).not.toHaveProperty('tasks');
+    expect(edges.runnable).toEqual(['01-setup']);
+    expect(edges.blocked).toEqual({});
+    const full = JSON.parse(await call('hive_status', { detail: 'full' }, caller));
+    expect(full.tasks[1]).toMatchObject({ folder: '02-build', name: 'build', status: 'done', origin: 'plan', dependsOn: ['01-setup'] });
+    expect(full.tasks[0]).toEqual(edges.tasks[0]);
+    expect({ runnable: full.runnable, blocked: full.blocked }).toEqual({ runnable: edges.runnable, blocked: edges.blocked });
+
+    // A cancelled row is slimmed the same way and keeps its historical edges under detail: 'full'.
+    await call('hive_task_update', { task: '02-build', status: 'cancelled' }, caller);
+    const cancelled = JSON.parse(await call('hive_status', {}, caller));
+    expect(cancelled.tasks[1]).toEqual({ folder: '02-build', status: 'cancelled', hasHandoff: false, specStale: true, specStaleReason: 'differs_from_plan' });
+    const cancelledFull = JSON.parse(await call('hive_status', { detail: 'full' }, caller));
+    expect(cancelledFull.tasks[1]).toMatchObject({ folder: '02-build', name: 'build', status: 'cancelled', dependsOn: ['01-setup'] });
+
+    const blocker = { reason: 'Operator decision needed.', options: ['Keep', 'Replace'], recommendation: 'Keep' };
+    await call('hive_task_update', { task: '01-setup', status: 'blocked', blocker }, caller);
+    fs.writeFileSync(written.path, plan.content.replace('### 2. Build', '### Shared notes\n\nUnowned.\n\n### 2. Build'));
+    const blocked = JSON.parse(await call('hive_status', {}, caller));
+    expect(blocked.tasks[0]).toMatchObject({ status: 'blocked', blocker, specStale: null, specStaleReason: 'unowned_heading_after_task_section' });
+    expect(blocked.unownedTaskHeadings).toEqual([{ line: 13, title: 'Shared notes' }]);
+    expect(blocked.runnable).toEqual([]);
+    expect(blocked.worktrees).toEqual([]);
+
+    fs.rmSync(path.join(tasksPath, '02-build', 'spec.md'));
+    fs.mkdirSync(path.join(tasksPath, '02-build', 'spec.md'));
+    const degraded = JSON.parse(await call('hive_status', {}, caller));
+    expect(degraded.specFreshnessError).toMatch(/EISDIR/);
+    expect(projected(degraded.tasks)).toEqual([
+      { folder: '01-setup', dependsOn: [], specStale: null, specStaleReason: 'freshness_unavailable', hasHandoff: true },
+      { folder: '02-build', specStale: null, specStaleReason: 'freshness_unavailable', hasHandoff: false },
+    ]);
+    expect(degraded.feature).not.toHaveProperty('tasks');
+  });
+
+  it('reports execution decisions only for a regular context file, never a directory or symlink', async () => {
+    const { call } = await createRuntime({ git: false });
+    const caller = 'decisions';
+    await call('hive_feature_create', { name: 'decisions' }, caller);
+    const written = JSON.parse(await call('hive_plan_write', { feature: 'decisions', content: '# Plan\n' }, caller));
+    const contextDir = path.join(path.dirname(written.path), 'context');
+    const decisions = path.join(contextDir, 'execution-decisions.md');
+    const has = async () => JSON.parse(await call('hive_status', { feature: 'decisions' }, caller)).feature.hasExecutionDecisions;
+
+    expect(await has()).toBe(false);
+    fs.mkdirSync(decisions, { recursive: true });
+    expect(await has()).toBe(false);
+    fs.rmdirSync(decisions);
+    const outside = path.join(path.dirname(written.path), 'outside.md');
+    fs.writeFileSync(outside, '# Decisions\n');
+    fs.symlinkSync(outside, decisions);
+    expect(await has()).toBe(false);
+    fs.unlinkSync(decisions);
+    fs.writeFileSync(decisions, '# Decisions\n');
+    expect(await has()).toBe(true);
+    // A symlinked context directory is refused by ContextService, so its file does not count either.
+    const realContext = path.join(path.dirname(written.path), 'real-context');
+    fs.renameSync(contextDir, realContext);
+    fs.symlinkSync(realContext, contextDir);
+    expect(await has()).toBe(false);
+    fs.unlinkSync(contextDir);
+    fs.renameSync(realContext, contextDir);
+    expect(await has()).toBe(true);
+    // So is a linked ancestor between the project root and the context directory, while status stays readable.
+    const featuresDir = path.dirname(path.dirname(written.path));
+    const realFeatures = `${featuresDir}-real`;
+    fs.renameSync(featuresDir, realFeatures);
+    fs.symlinkSync(realFeatures, featuresDir);
+    const linked = JSON.parse(await call('hive_status', { feature: 'decisions' }, caller));
+    expect(linked.feature).toMatchObject({ name: 'decisions', hasPlan: true, hasExecutionDecisions: false });
+  });
+
+  it('ignores malformed legacy execution-attempt state during startup and status', async () => {
+    const runtime = await createRuntime({ git: false });
+    fs.writeFileSync(path.join(runtime.root, '.hive', 'execution-attempts.json'), '{ malformed legacy state');
+    const { call } = runtime;
+    const caller = 'parent';
+    await call('hive_feature_create', { name: 'legacy-free' }, caller);
+    const status = JSON.parse(await call('hive_status', { feature: 'legacy-free' }, caller));
+    expect(status.feature.name).toBe('legacy-free');
+    expect(fs.readFileSync(path.join(runtime.root, '.hive', 'execution-attempts.json'), 'utf8')).toBe('{ malformed legacy state');
   });
 });

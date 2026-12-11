@@ -14,36 +14,17 @@ https://github.com/user-attachments/assets/6290b435-1566-46b4-ac98-0420ed321204
 
 ## Requirements
 
-- [OpenCode](https://opencode.ai) v1, with a floor of `1.18.30`, or v2, qualified on `2.4.2`. `oc-arkive@5.0.0` is the first release with both host entries, and releases through 4.2.0 support v1 only. `oc-arkive@6.0.0` is the first release qualified on v2 `2.3.2`, and `oc-arkive@7.0.0` is the first release qualified on v2 `2.4.2`. The 5.x releases were qualified on v2 `2.0.26`, and 5.3.0 does not activate on 2.3.2. The v2 qualification covers 2.4.2 and is not a support claim for other v2 releases.
+- [OpenCode](https://opencode.ai) v2, qualified on `2.5.1`. The qualification covers 2.5.1 and is not a support claim for other v2 releases. OpenCode v1 is no longer supported: releases through 4.2.0 were v1-only, and `oc-arkive@7.0.0` is the last release with a v1 entry (floor `1.18.30`). `oc-arkive@7.0.0` was qualified on v2 `2.4.2`, `6.0.0` on `2.3.2`, and the 5.x releases on `2.0.26`.
 - For worktree workflows, a project whose work resolves to one or more Git repositories. Single-repo projects need no manifest. For a multi-repo root, ask Hive to inspect, discover, and update the topology instead of hand-creating `<project>/.hive/repositories.json`.
 - Optional: [VS Code](https://code.visualstudio.com/) for sidebar plan review through `vscode-arkive`.
 
 ## Install
 
-### OpenCode v1
-
-1. Append `oc-arkive@latest` (or a pinned version such as `oc-arkive@7.0.0`) to the existing `plugin` array in your OpenCode config (`opencode.json` or `opencode.jsonc`). Keep your existing plugin entries and unrelated settings. This JSONC fragment uses placeholders:
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugin": [
-    "existing-plugin@version", // placeholder: retain your current plugin entry
-    "oc-arkive@latest"
-  ],
-  "model": "provider/model" // placeholder: retain your existing setting
-}
-```
-
-For a brand-new config, a plugin array containing only `"oc-arkive@latest"` is enough.
-
-2. Restart OpenCode so it loads the plugin.
-
 ### OpenCode v2
 
-Install the released package with npm into a dedicated directory (`npm install oc-arkive@7.0.0`) and point the v2 `plugins` entry at the absolute installed `node_modules/oc-arkive/dist` directory. Set `readTransport: "direct"` when `execute` is denied, give the running server's URL and password environment-variable name for history reads and continuation checks, and set `experimental.subagent_depth` to `2` so a delegated Architect can call its helpers. The [v2 setup reference](packages/opencode-hive/README.md#opencode-v2) has the complete fragment, the contributor build path, and the model-selection rules.
+Until the next release ships, a 2.5.1 host installs a tarball packed from this checkout ([contributor build](packages/opencode-hive/README.md#contributor-build)). The registry release `oc-arkive@7.0.0` was qualified on 2.4.2 and is for a host that stays on 2.4.2 (`npm install oc-arkive@7.0.0`). Install either into a dedicated directory and point the `plugins` entry at the absolute installed `node_modules/oc-arkive/dist` directory. Set `readTransport: "direct"` when `execute` is denied, give the running server's URL and password environment-variable name for history reads and continuation checks, and set `experimental.subagent_depth` to `2` so a delegated Architect can call its helpers. The [v2 setup reference](packages/opencode-hive/README.md#opencode-v2) has the complete fragment, the contributor build path, and the model-selection rules.
 
-Your v2 settings own agent selection, presentation, model and variant, limits, and tool visibility. Hive adds its role instructions to each request and checks role and child authority before every effect, so a tool your settings make visible can still be refused. Before moving a project from one host to the other, follow the [handover procedure](docs/OPERATOR-GUIDE.md#switching-opencode-hosts-and-rollback).
+Your settings own agent selection, presentation, model and variant, limits, and tool visibility. Hive adds its role instructions to each request and checks role and child authority before every effect, so a tool your settings make visible can still be refused. Before moving a project off an OpenCode v1 host, follow the [move procedure](docs/OPERATOR-GUIDE.md#moving-a-project-from-opencode-v1).
 
 ### Upgrade
 
@@ -106,7 +87,7 @@ and the subagents below are available in both modes.
 
 The [Operator Guide](docs/OPERATOR-GUIDE.md#agents) explains why each seat exists and how it behaves, including the read-only `hive-helper` for feature and ad-hoc trace questions, interrupted-worker evidence, and destination drift. Each role gets only the Hive tools it needs, and primaries alone own merge, cleanup, approval, constraints, and other control actions. The [tool-access matrix](packages/opencode-hive/docs/HIVE-TOOLS.md#agent-tool-access) lists every grant and how each host enforces it.
 
-Agent Hive's runtime configuration lives in `~/.config/opencode/agent_hive.json` on both hosts, and a project can override only agent `model` and `variant` in `.hive/agent-hive.override.json`. The v2 entry also reads `readTransport` and `server` from its `plugins` entry. Restart the host after changing any of these. See [Configuration](packages/opencode-hive/README.md#configuration) and the [v2 options](packages/opencode-hive/README.md#options).
+Agent Hive's runtime configuration lives in `~/.config/opencode/agent_hive.json`, and a project can override only agent `model` and `variant` in `.hive/agent-hive.override.json`. The plugin entry also reads `readTransport` and `server` from its `plugins` entry. Restart the host after changing any of these. See [Configuration](packages/opencode-hive/README.md#configuration) and the [v2 options](packages/opencode-hive/README.md#options).
 
 ## Packages
 

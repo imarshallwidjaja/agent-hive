@@ -179,12 +179,7 @@ Before calling the cause external, state which local hypotheses were tested and 
 
 **Related skills:**
 - **test-driven-development** - Load only when strict TDD is the selected strategy
-<!-- hive-host opencode-v1 -->
-- **skill({ name: "verification" })** - Verify fix worked before claiming success
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - **skill({ id })** for the catalog entry named "verification" - Verify fix worked before claiming success
-<!-- /hive-host -->
 
 The causal-evidence bar and technique selection adapt the four-phase process from obra/superpowers (MIT, Copyright (c) 2025 Jesse Vincent); see `UPSTREAM.md` and `LICENSE.superpowers` in this skill for the source revision, the passages kept and what changed.
 

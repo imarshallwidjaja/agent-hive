@@ -3,51 +3,76 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { Effect, Scope, Stream } from 'effect';
+import type { Plugin } from '@opencode/plugin/effect';
 import plugin from '../index.js';
-import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
-import { createPluginWithHome } from './plugin-test-home.js';
 
 const roots: string[] = [];
+const accept = () => Effect.succeed({ dispose: Effect.void });
 
+type Caller = { sessionID?: string; agent?: string };
+
+/**
+ * Activates the published plugin entry against a minimal host that keeps the tools it registers, then calls each
+ * tool through its own executor. A call that names no session runs in a primary Hive session.
+ */
 async function fixture() {
-  const root = fs.mkdtempSync(`/tmp/hive-plugin-smoke-${process.pid}-`);
+  const root = fs.realpathSync(fs.mkdtempSync(`/tmp/hive-plugin-smoke-${process.pid}-`));
   const home = fs.mkdtempSync(`/tmp/hive-plugin-smoke-home-${process.pid}-`);
   roots.push(root, home);
   fs.mkdirSync(path.join(root, '.hive'), { recursive: true });
-  const hooks = await createPluginWithHome(home, () => plugin.server({
-    directory: root,
-    worktree: root,
-    project: { id: 'plugin-smoke', worktree: root },
-    client: { session: { get: async ({ path: inputPath }: any) => ({ data: { id: inputPath.id } }), abort: async () => ({ data: true }) } },
-  } as any));
-  return { root, hooks, context: { sessionID: 'primary', messageID: 'message', agent: 'hive-master', abort: new AbortController().signal } };
+  const registered = new Map<string, any>();
+  const context = {
+    location: { directory: root, project: { id: 'plugin-smoke', directory: root, canonical: root } },
+    options: {},
+    agent: { transform: accept, list: () => Effect.succeed({ data: [] }) },
+    skill: { transform: accept, list: () => Effect.succeed({ data: [] }) },
+    command: { transform: accept },
+    tool: {
+      transform: (cb: any) => Effect.sync(() => {
+        cb({
+          namespace: () => {},
+          add: (info: any) => registered.set(info.options?.namespace ? `${info.options.namespace}_${info.name}` : info.name, info),
+          update: () => {},
+        });
+        return { dispose: Effect.void };
+      }),
+      hook: accept,
+    },
+    session: { hook: accept, get: ({ sessionID }: { sessionID: string }) => Effect.succeed({ id: sessionID }) },
+    event: { subscribe: () => Stream.empty },
+    rpc: { register: () => Effect.succeed({ dispose: Effect.void, events: { emit: () => Effect.void } }) },
+  } as unknown as Plugin.Context;
+  const saved = { HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, OPENCODE_CONFIG_DIR: process.env.OPENCODE_CONFIG_DIR };
+  process.env.HOME = home;
+  process.env.XDG_STATE_HOME = path.join(home, '.local', 'state');
+  process.env.OPENCODE_CONFIG_DIR = path.join(home, '.config', 'opencode');
+  try {
+    await Effect.runPromise(plugin.effect(context).pipe(Scope.provide(Effect.runSync(Scope.make()))));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const execute = async (name: string, args: Record<string, unknown>, caller: Caller = {}): Promise<string> => {
+    const info = registered.get(name);
+    if (!info) throw new Error(`${name} is not registered`);
+    const result = await Effect.runPromise(info.execute(args, {
+      sessionID: caller.sessionID ?? 'primary', agent: caller.agent ?? 'hive-master', messageID: 'message', id: 'call', progress: () => Effect.void,
+    }));
+    return (result as { content: string }).content;
+  };
+  const tool = new Proxy({}, { get: (_target, name: string) => ({ execute: (args: Record<string, unknown>, caller?: Caller) => execute(name, args, caller) }) }) as
+    Record<string, { execute: (args: Record<string, unknown>, caller?: Caller) => Promise<string> }>;
+  return { root, hooks: { tool }, context: { sessionID: 'primary', agent: 'hive-master' } };
 }
 
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe('plugin hard-cut surface', () => {
-  it('exports one module with the v1 server entry and a synchronous v2 effect entry', () => {
-    expect(plugin.id).toBe('oc-arkive');
-    expect(typeof plugin.server).toBe('function');
-    const effect: any = plugin.effect({ location: { directory: '/tmp/unused' } } as any);
-    expect(effect).not.toBeInstanceOf(Promise);
-    expect(typeof effect.then).toBe('undefined');
-  });
-
-  it('registers the canonical tools and ordinary review commands', async () => {
-    const { hooks } = await fixture();
-    expect(Object.keys(hooks.tool ?? {}).sort()).toEqual([...HIVE_TOOL_NAMES].sort());
-    expect(hooks.command?.['dash-review']).toBeDefined();
-    expect(hooks.command?.['vuln-review']).toBeDefined();
-    expect(hooks.command?.['dash-review'].agent).toBe('dash-reviewer');
-    expect(hooks.command?.['vuln-review'].agent).toBe('vulnerability-review-primary');
-    // /implement pins no agent, so it runs under whichever agent the operator selected.
-    expect(hooks.command?.implement).toBeDefined();
-    expect(hooks.command?.implement.agent).toBeUndefined();
-  });
-
+describe('plugin smoke through the v2 entry', () => {
   it('persists worker-authored reports without changing status and appends the primary closure report', async () => {
     const { hooks, context } = await fixture();
     const update = async (args: Record<string, unknown>) => JSON.parse(await hooks.tool!.hive_task_update.execute({ feature: 'reports', ...args }, context));

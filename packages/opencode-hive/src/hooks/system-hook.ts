@@ -1,10 +1,10 @@
-import { OPENCODE_V1_PROFILE, nativeCall, renderSkillResolution, skillCall } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, renderSkillResolution, skillCall } from '../runtime/host-profile.js';
 import type { HostProfile, NativeSkillIdentity } from '../runtime/host-profile.js';
 
 /**
  * The stable Hive facts every role body carries. Actionable host guidance that depends on the tools a request can
  * reach (waiting for children, background shell commands, read transport, compaction recovery) is added per request
- * by the v2 adapter through `renderRequestGuidance`; v1 has none of it.
+ * by the v2 adapter through `renderRequestGuidance`.
  */
 export function renderHiveSystemPrompt(host: HostProfile): string {
   const call = nativeCall(host);
@@ -30,7 +30,7 @@ When no exposed tool fits, report the missing capability and what cannot be esta
 `;
 }
 
-export const HIVE_SYSTEM_PROMPT = renderHiveSystemPrompt(OPENCODE_V1_PROFILE);
+export const HIVE_SYSTEM_PROMPT = renderHiveSystemPrompt(DEFAULT_HOST_PROFILE);
 
 /** Names the skills an agent is configured to load before covered work, in the host's skill-call form. */
 export function renderAutoLoadSkillsAppendix(host: HostProfile, skillNames: readonly (string | NativeSkillIdentity)[]): string {

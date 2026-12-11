@@ -39,7 +39,7 @@ type Admissions = Map<string, string>;
  * dispatch:
  *
  * - The parent's route and standing constraints, captured when the call starts, and the parent's authored prompt
- *   (before the host adds its subagent prefix, without route footers an earlier dispatch generated) composed with, for
+ *   (before the host adds its subagent prefix, without a brief an earlier dispatch generated) composed with, for
  *   a Forager on a selected feature route, the task brief from its `Hive task:` line, or from the task a continued
  *   child is bound to when the follow-up has no marker. The route and constraints are not in the prompt: the barrier
  *   writes them to the child's session instruction entry.
@@ -273,7 +273,6 @@ function dispatchSubagent(
       foragerDispatch: target.kind === 'role' && target.role === 'forager-worker',
       fallbackTaskFolder: marker.state === 'none' ? stored?.taskFolder : undefined,
       // The child's route and standing constraints reach it as its session instruction entry, written at the barrier.
-      includeRouteFooter: false,
     });
 
     const bind = (child: string) => Effect.gen(function* () {

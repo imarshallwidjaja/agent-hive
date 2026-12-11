@@ -5,7 +5,7 @@ import { HIVE_COMMANDS } from './registry.js';
 import { buildPluginManifest } from '../utils/plugin-manifest.js';
 import { hiveCommandRenderers } from './renderers.js';
 import { buildHiveCommandMap } from './runtime.js';
-import { OPENCODE_V1_PROFILE, createHostProfile, skillCall } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, createHostProfile, skillCall } from '../runtime/host-profile.js';
 import { PLAN_ASSESSMENT_REQUIREMENT } from '../agents/process-judgment.js';
 import { COUNCIL_READ_ONLY_CONTRACT } from '../runtime/councils.js';
 import type { HiveCommandContext } from './types.js';
@@ -142,7 +142,7 @@ describe('HIVE_COMMANDS', () => {
 
   it('delivers each start-execution obligation once to an unbound invocation on every host', () => {
     const count = (text: string, needle: string) => text.split(needle).length - 1;
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified',
         host,
@@ -170,8 +170,7 @@ describe('HIVE_COMMANDS', () => {
         'give accepted material findings to a follow-up worker in the same task lane',
         'a missing or interrupted required review stays open',
         // Uncertain writer termination stops before any overlapping writer; continuation follows the host's contract.
-        ...(host.backgroundSubagents
-          ? [
+        ...([
               "When a worker's lifecycle is uncertain (no final report, a cancellation acknowledgement, or an error or cancellation report or closed record), inspect, wait, or ask instead of launching an overlapping writer",
               // An unbound command can run under a non-Hive agent without the wait section, so it carries the rules itself.
               `A \`${host.nativeTask.tool}()\` call returns a launch receipt (status \`running\` and the child's \`${host.nativeTask.continuationField}\`), not the child's result`,
@@ -180,11 +179,6 @@ describe('HIVE_COMMANDS', () => {
               `Hive continues only a settled child: one of a resumable role (\`forager-worker\`, \`forager-investigator\`, \`architect-planner\`, or a custom agent derived from one) may be continued with \`${host.nativeTask.continuationField}\`, on the same \`${host.nativeTask.agentField}\` and the same task or investigation, for one or two bounded follow-ups`,
               'Scouts, reviewers, advisors, and `hive-helper` are one-shot',
               `A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${host.nativeTask.continuationField}\``,
-            ]
-          : [
-              "When a worker's lifecycle is uncertain (no returned result, a cancellation acknowledgement, or a stale or closed record), inspect, wait, or ask instead of launching an overlapping writer",
-              'After every returned native task result, launch a fresh child session for follow-up',
-              `Pass ${host.nativeTask.continuationField} only when an explicit operator instruction or runtime-owned interruption-recovery mechanism authorizes continuation`,
             ]),
         `issue the native Forager ${host.nativeTask.tool}() call`,
         'call hive_feature_select only when the selected route is unset or differs from the dispatch target',
@@ -192,12 +186,10 @@ describe('HIVE_COMMANDS', () => {
         "only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature",
         'no later explicit-null or other-feature selection',
         // On v2 the session's `hive.session` entry carries the route across compaction, so it also counts as evidence.
-        ...(host.host === 'opencode-v2'
-          ? [
+        ...([
               "or when this session's `hive.session` session instruction entry shows that feature as the selected route; that entry survives compaction.",
               'When neither is visible (for example at session start or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target',
-            ]
-          : ['When that evidence is not visible (for example after compaction or a summary, at session start, or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target']),
+            ]),
         'load executing-plans, apply its Target Task Milestones procedure, and read its references/task-milestones.md section "Executing requested milestones" before dispatch and on resumption',
         'including an explicit companion suffix',
         'Preserve the exact feature, target, and explicitly named companions from the suggested prompt',
@@ -206,8 +198,8 @@ describe('HIVE_COMMANDS', () => {
         'do not infer scope from task numbers or search generated skill caches',
       ];
       for (const obligation of once) expect(count(output, obligation), obligation).toBe(1);
-      if (host.backgroundSubagents) expect(output).not.toContain('After every returned native task result');
-      if (host.host === 'opencode-v2') expect(output).not.toContain('after compaction or a summary');
+      expect(output).not.toContain('After every returned native task result');
+      expect(output).not.toContain('after compaction or a summary');
       expect(output).not.toContain('Retry or resume native workers directly');
       expect(output).not.toContain('After any usable terminal handoff');
       expect(output).not.toContain('confirmed-stopped interruption recovery');
@@ -220,7 +212,7 @@ describe('HIVE_COMMANDS', () => {
 
   it('routes /grill into the grilling loop as a thin adapter whose body owns the experiment grant, on every host', () => {
     const prose = '  is the retry "fix" sound? -- $ARGUMENTS-style text\n\nan idea, not a spec\n';
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -265,7 +257,7 @@ describe('HIVE_COMMANDS', () => {
 
   it('lets /implementation-brief assemble while references validate but never finalize a pending claim as fact', () => {
     const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
-      agentMode: 'unified', host: createHostProfile('opencode-v2'),
+      agentMode: 'unified', host: createHostProfile(),
       dashReviewLanes: [], vulnerabilityReviewLanes: [],
     }));
     const brief = commands['implementation-brief'].run('the retry fix');
@@ -276,7 +268,7 @@ describe('HIVE_COMMANDS', () => {
   it('suggests DAG-backed milestone prompts after approval and synced readback', () => {
     const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
       agentMode: 'dedicated',
-      host: OPENCODE_V1_PROFILE,
+      host: DEFAULT_HOST_PROFILE,
       dashReviewLanes: [],
       vulnerabilityReviewLanes: [],
     }));
@@ -338,10 +330,7 @@ describe('HIVE_COMMANDS', () => {
       dashReviewLanes: [],
       vulnerabilityReviewLanes: [],
     }))['approve-sync-plan'].run('api-delivery');
-    const v1 = approve(OPENCODE_V1_PROFILE);
-    expect(v1).toContain('The prompt must carry the whole explicit scope into a fresh session with status alone, without a persistent milestone manifest.');
-    expect(v1).not.toContain('native compaction');
-    for (const host of [createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const v2 = approve(host);
       expect(v2).toContain('Say that on this host each next prompt can go in the same session, which continues across native compaction, and that no new session is required between milestones.');
       expect(v2).toContain('Each prompt still carries the whole explicit scope, so it works unchanged in that session or in a completely fresh session with status alone, without a persistent milestone manifest.');
@@ -352,7 +341,7 @@ describe('HIVE_COMMANDS', () => {
 
   it('carries the plan assessment requirement once in /hive-plan and /approve-sync-plan on every host, standing alone for a non-Hive primary', () => {
     const count = (text: string, needle: string) => text.split(needle).length - 1;
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'dedicated', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -389,7 +378,7 @@ describe('HIVE_COMMANDS', () => {
   it('keeps approval authority and the honest stop in the milestone commands when the reference is unavailable', () => {
     // The commands run under a native build agent that may lack executing-plans or its references (disabled or
     // overridden skill, stale cache). Their own text must stop projection or dispatch without guessing from numbering.
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -424,7 +413,7 @@ describe('HIVE_COMMANDS', () => {
     const worklog = HIVE_COMMANDS.find((command) => command.key === 'worklog');
     expect(worklog).toBeDefined();
     expect('agent' in worklog!).toBe(false);
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -455,8 +444,7 @@ describe('HIVE_COMMANDS', () => {
       const codemode = 'When one is not exposed and the host\'s `execute` tool is, use Code Mode for it: call it from code passed to `execute`';
       const unavailable = 'When neither that read nor `execute` is among your exposed tools, that read is unavailable to you.';
       const direct = 'On this host `hive_worklog_read` and `hive_worklog_list` are direct tool calls';
-      if (host.host === 'opencode-v1') expect(output).not.toMatch(/On this host|`execute`/);
-      else if (host.readTransport === 'codemode') {
+      if (host.readTransport === 'codemode') {
         for (const required of [exposed, codemode, unavailable, 'set the oc-arkive option `readTransport` to `direct`', 'Do not attempt a substitute.']) expect(output).toContain(required);
         expect(output).not.toContain('do not attempt a direct call');
         expect(output).not.toContain(direct);
@@ -469,7 +457,7 @@ describe('HIVE_COMMANDS', () => {
   });
 
   it('names the transport of the checkout reads /merge-to-main relies on, for an agent without the Hive system prompt', () => {
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -477,8 +465,7 @@ describe('HIVE_COMMANDS', () => {
       const output = commands['merge-to-main'].run('');
       const codemode = 'On this host, call each of `hive_checkout_brief` and `hive_checkouts_list` that is among your exposed tools directly. When one is not exposed and the host\'s `execute` tool is, use Code Mode for it';
       const direct = 'On this host `hive_checkout_brief` and `hive_checkouts_list` are direct tool calls';
-      if (host.host === 'opencode-v1') expect(output).not.toMatch(/On this host|`execute`/);
-      else if (host.readTransport === 'codemode') {
+      if (host.readTransport === 'codemode') {
         for (const required of [codemode, 'so `hive_checkout_brief` is `tools.hive.checkout_brief`', "`search({ namespace: 'hive', query: 'checkout brief' })`", 'set the oc-arkive option `readTransport` to `direct`']) expect(output).toContain(required);
         expect(output).not.toContain(direct);
       } else {
@@ -496,7 +483,7 @@ describe('HIVE_COMMANDS', () => {
     expect(HIVE_COMMANDS.filter((command) => 'agent' in command).map((command) => command.key)).toEqual(['dash-review', 'test-audit', 'vuln-review']);
     // The renderer wraps the host-supplied text without parsing it.
     const prose = '  also keep the old "v1 shim" -- don\'t touch /grill output;\n\n  then add docs for $ARGUMENTS-style text\nand retry once.\n';
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'dedicated', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -527,7 +514,7 @@ describe('HIVE_COMMANDS', () => {
   });
 
   it('keeps /hill-climb unbound and states the run authority, its discard grant and its limits around the skill handoff', () => {
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'dedicated', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -658,7 +645,7 @@ describe('HIVE_COMMANDS', () => {
       },
     };
     const prose = '  the retry loop "hangs" -- after $ARGUMENTS-style input\n\nonly on v2\n';
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'dedicated', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -681,7 +668,7 @@ describe('HIVE_COMMANDS', () => {
   it('delivers /sharpen unbound as read-only advice that loads the sharpening skill on every host', () => {
     expect(Object.keys(HIVE_COMMANDS.find((command) => command.key === 'sharpen')!).sort()).toEqual(['description', 'key', 'name']);
     const prose = '  build X with a retry queue -- then $ARGUMENTS-style text\n\nand ship it\n';
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2'), createHostProfile('opencode-v2', { readTransport: 'direct' })]) {
+    for (const host of [createHostProfile(), createHostProfile('direct')]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'dedicated', host,
         dashReviewLanes: [], vulnerabilityReviewLanes: [],
@@ -691,7 +678,7 @@ describe('HIVE_COMMANDS', () => {
       expect(output).toContain(`Operator text after /sharpen (blank when none):\n<operator-text>\n${prose}\n</operator-text>`);
       expect(output.split('<operator-text>').length).toBe(2);
       expect(commands.sharpen.run('') as string).toContain('<operator-text>\n\n</operator-text>');
-      expect(output).toContain(`Load the \`sharpening\` skill with ${host.host === 'opencode-v1' ? '`skill({ name: "sharpening" })`' : '`skill({ id })` for the catalog entry named "sharpening"'}`);
+      expect(output).toContain(`Load the \`sharpening\` skill with ${'`skill({ id })` for the catalog entry named "sharpening"'}`);
       for (const required of [
         'Blank text means the prompt or topic this conversation is currently about',
         // The skill is the method; a missing skill stops the command instead of an improvised pass.
@@ -714,7 +701,7 @@ describe('HIVE_COMMANDS', () => {
   it('keeps dash-review steering and ordered challenge in the command handoff', () => {
     const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
       agentMode: 'unified',
-      host: OPENCODE_V1_PROFILE,
+      host: DEFAULT_HOST_PROFILE,
       dashReviewLanes: [{
         sourceAgent: 'reviewer-contract',
         baseAgent: 'code-reviewer',
@@ -741,7 +728,7 @@ describe('HIVE_COMMANDS', () => {
   });
 
   it('delivers the report-only suite audit scope and skill loading on both hosts', () => {
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2')]) {
+    for (const host of [createHostProfile()]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
         agentMode: 'unified', host,
         dashReviewLanes: [
@@ -754,7 +741,7 @@ describe('HIVE_COMMANDS', () => {
       expect(commands['test-audit'].run('')).toContain('Test audit scope: the current repository');
       const output = commands['test-audit'].run('packages/api and duplicate retry coverage');
       expect(output).toContain('Test audit scope: packages/api and duplicate retry coverage');
-      expect(output).toContain(host.host === 'opencode-v1' ? 'skill({ name: "test-quality" })' : 'skill({ id })` for the catalog entry named "test-quality"');
+      expect(output).toContain('skill({ id })` for the catalog entry named "test-quality"');
       expect(output).toContain('test-contracts');
       expect(output).toContain('test-redundancy');
       expect(output).not.toContain('architecture-only');
@@ -766,7 +753,7 @@ describe('HIVE_COMMANDS', () => {
 
   it('renders /council as operator prose plus the council skill, with no roster in the command', () => {
     const prose = '  use the review council to assess "quoted choices"\n\nkeep --strict and --group as prose\n';
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2')]) {
+    for (const host of [createHostProfile()]) {
       const context: HiveCommandContext = { agentMode: 'dedicated', host, dashReviewLanes: [], vulnerabilityReviewLanes: [] };
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => context);
       expect(commands.council.agent).toBeUndefined();
@@ -775,7 +762,7 @@ describe('HIVE_COMMANDS', () => {
       expect(outputs[1]).toContain(`<operator-text>\n${prose}\n</operator-text>`);
       expect(outputs[2]).toContain('<operator-text>\n\n</operator-text>');
       for (const output of outputs) {
-        expect(output).toContain(host.host === 'opencode-v1' ? 'skill({ name: "council" })' : 'skill({ id })` for the catalog entry named "council"');
+        expect(output).toContain('skill({ id })` for the catalog entry named "council"');
         for (const obligation of [
           'Blank text means the current operator request is the directive',
           'If the `council` skill or the hive_councils_list tool is unavailable, say which one is missing and launch nobody',

@@ -9,23 +9,13 @@
 | `<project>/.hive/agent-hive.json`, `<project>/.opencode/agent_hive.json` | none | Ignored. Moving settings here does nothing |
 | `opencode.json` | OpenCode | Plugin list, providers, model `variants`, global `permission`, `skills.paths`/`skills.urls`. Not Agent Hive config |
 
-<!-- hive-host opencode-v1 -->
-When the global file is missing, the plugin's config hook creates it at host startup with the defaults and three `*-example-template` custom agents. Configuration is read at that point and then cached.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 The v2 entry never creates the global file. When it is missing, Hive uses the built-in defaults without the example custom agents, and writing the file is a manual step. Configuration is read once when the plugin activates and then cached.
-<!-- /hive-host -->
 
 After editing either Agent Hive file:
 
 1. If OpenCode loads the plugin from a local checkout (a `file://.../packages/opencode-hive/dist/index.js` plugin entry), rebuild that checkout first (`bun run build`). A build inside a Hive worktree updates only that worktree's bundle.
 2. Identify the long-lived OpenCode process that loaded the plugin, name it, and ask the operator before restarting it: restarting the host interrupts every session it serves. It may be an `opencode` TUI, an `opencode serve` process, or a service unit that runs one. One operator's setup, for example, runs `opencode serve` as the `opencode.service` user unit (`systemctl --user restart opencode.service`); do not assume that unit exists elsewhere. Restarting a client that attaches to a server does not reload the server's plugin.
-<!-- hive-host opencode-v1 -->
-3. Start fresh sessions. Existing child sessions keep their creation-time permissions and prompts.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 3. Send a new message in each session and launch fresh child sessions. Hive adds role instructions to every request from the catalog built at activation, so an open session picks up the reloaded settings on its next request. A child captures its route and constraints when it is dispatched.
-<!-- /hive-host -->
 4. Confirm that no `Failed to read global config` or `Failed to read project agent override` warning appeared. The plugin raises it as an "Agent Hive Config Warning" notification (or a `[hive:config]` host log line when notifications are unavailable), and `hive_status` repeats it in its `warning` field. Either warning means that file was ignored.
 
 ## Validation failure falls back to defaults
@@ -116,7 +106,6 @@ No role has a shipped model. A stored `model` is kept as written, including one 
 - `autoLoadSkills`: merged with the base agent's effective list.
 - Tools and permissions: exactly the base's. Config cannot add tools.
 - IDs must not contain `*` or `?`, and must not be reserved: every built-in name, `__hive_task_trace_summarizer`, `general`, `explore`, `hive`, `architect`, `swarm`, `scout`, `forager`, `hygienic`, `hygienic-reviewer`, `receiver`, `build`, `builder`, `plan`, `code`. Reserved or invalid entries are skipped with a warning.
-- The `*-example-template` entries that a v1 startup seeds into a new file are placeholders; rename or delete them before use.
 
 ## Project override (`.hive/agent-hive.override.json`)
 
@@ -143,14 +132,9 @@ A cleared variant stays cleared. A project `model` that switches a custom agent 
 ## Tool access is not configuration
 
 Hive role permissions are registered by the plugin, not by Agent Hive config or `tools` maps.
-<!-- hive-host opencode-v1 -->
-OpenCode applies agent rules after global `permission` rules, so a global allow cannot re-grant a Hive tool a role denies. Native `general`/`explore` overrides for Hive tools, `task`, `question`, `skill`, and `explore` edit are dropped with a warning.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 On OpenCode v2 the user's `permissions` rules decide what an agent can see, and Hive enforces role and child boundaries inside its own tools and the public execution hook, so a native allow rule cannot authorize a forbidden Hive operation or native effect. Native `general` and `explore` get no Hive tools. Delegated Architect helper calls need `experimental.subagent_depth` of at least 2 in the OpenCode configuration; Hive does not change it.
-<!-- /hive-host -->
 To change who can call a tool, change the plugin source; see [tool-ownership.md](tool-ownership.md) for the current matrix.
 
 ## Skills
 
-Hive-bundled skills are copied at startup into `<OpenCode config dir>/agent-hive/generated/opencode-skills/<hash>/` and registered ahead of user `skills.paths`. Edit packaged sources in the plugin, never the generated copy. A native or user skill with the same frontmatter `name` takes precedence over the bundle, and the packaged directory with it. On v1, a conflict Hive detects keeps the bundled `SKILL.md` and its `references/` out of the materialized copy for that name. On v2, the materialized copy can still hold the bundle, and the host's effective skill catalog resolves the name to the unique user skill. In both cases the user skill's directory is the one loaded for that name, nothing falls back to an older generated copy, and no caller searches generated copies for one. Guidance that must hold without a reference lives in the skill's `SKILL.md`. If configured `skills.urls` cannot be scanned, Hive skips bundled materialization and bundled auto-load for that run.
+Hive-bundled skills are copied at startup into `<OpenCode config dir>/agent-hive/generated/opencode-skills/<hash>/` and added to the native skill catalog through `context.skill.transform`. Edit packaged sources in the plugin, never the generated copy. A native or user skill with the same frontmatter `name` takes precedence over the bundle, and the packaged directory with it: the materialized copy can still hold the bundle, and the host's effective skill catalog resolves the name to the unique user skill. The user skill's directory is the one loaded for that name, nothing falls back to an older generated copy, and no caller searches generated copies for one. Guidance that must hold without a reference lives in the skill's `SKILL.md`.

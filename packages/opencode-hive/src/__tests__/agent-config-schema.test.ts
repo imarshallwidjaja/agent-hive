@@ -9,8 +9,6 @@ const schemaPath = path.resolve(import.meta.dir, '..', '..', 'schema', 'agent_hi
 const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf-8')) as Record<string, any>;
 const projectOverrideSchemaPath = path.resolve(import.meta.dir, '..', '..', 'schema', 'agent_hive.override.schema.json');
 const projectOverrideSchema = JSON.parse(fs.readFileSync(projectOverrideSchemaPath, 'utf-8')) as Record<string, any>;
-const packageJsonPath = path.resolve(import.meta.dir, '..', '..', 'package.json');
-const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as { peerDependencies?: Record<string, string> };
 
 const validateConfigShape = new Ajv2020({ strict: false }).compile(schema);
 const validateProjectOverrideShape = new Ajv2020({ strict: false }).compile(projectOverrideSchema);
@@ -45,10 +43,6 @@ const expectReservedNameToFail = (name: string): void => {
 };
 
 describe('agent_hive schema customAgents contract', () => {
-  it('requires the verified OpenCode task-definition hook runtime', () => {
-    expect(packageJson.peerDependencies?.['@opencode-ai/plugin']).toBe('>=1.18.30');
-  });
-
   it('defines customAgents map and custom agent schema', () => {
     expect(schema.properties.customAgents).toBeDefined();
     expect(schema.properties.customAgents.additionalProperties).toEqual({

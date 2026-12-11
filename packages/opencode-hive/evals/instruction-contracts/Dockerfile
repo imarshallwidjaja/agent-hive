@@ -43,12 +43,11 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=fals
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ripgrep \
  && rm -rf /var/lib/apt/lists/*
 COPY runtime/ /opt/ic/
-RUN cd /opt/ic/v1 && npm ci --no-audit --no-fund && /opt/ic/v1/node_modules/.bin/opencode --version
 RUN cd /opt/ic/v2 && npm ci --no-audit --no-fund && /opt/ic/v2/node_modules/.bin/opencode2 --version
 COPY plugin.tgz /opt/ic/pkg/oc-arkive.tgz
 RUN test -n "${PLUGIN_SHA256}" && echo "${PLUGIN_SHA256}  /opt/ic/pkg/oc-arkive.tgz" | sha256sum -c -
 RUN mkdir -p /opt/ic/plugin && cd /opt/ic/plugin && printf '{"name":"ic-plugin","private":true}\n' > package.json \
- && npm install --save-exact --no-audit --no-fund /opt/ic/pkg/oc-arkive.tgz @opencode-ai/plugin@1.18.30 effect@4.1.0
+ && npm install --save-exact --no-audit --no-fund /opt/ic/pkg/oc-arkive.tgz effect@4.1.0
 ADD harness.tar /opt/ic/harness/
 RUN NODE_IMAGE="${NODE_IMAGE}" node /opt/ic/harness/fixture.ts runtime-report > /opt/ic/runtime-report.json
 USER 1000:1000

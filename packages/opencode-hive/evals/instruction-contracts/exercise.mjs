@@ -79,7 +79,7 @@ class ExerciseRefusal extends HarnessError {}
 const USAGE = {
   overview: `Supervised OpenCode exercises. Read packages/opencode-hive/evals/instruction-contracts/EXERCISES.md first.
 
-  exercise.mjs prepare --candidate-ref <40-hex commit> --host v1|v2 --input <request.json> --run-id <id> --output-root <abs dir>
+  exercise.mjs prepare --candidate-ref <40-hex commit> --host v2 --input <request.json> --run-id <id> --output-root <abs dir>
   exercise.mjs start   --run <run dir> --authorization <authorization.json> --budget-seconds <61..1800> [--auth-file <abs path>]
   exercise.mjs turn    --run <run dir> --operation <operation.json> [--auth-file <abs path>]
   exercise.mjs inspect --run <run dir> [--request <inspection.json>] [--auth-file <abs path>]
@@ -90,7 +90,7 @@ Every command prints one JSON status line; that status is authoritative. Exit 0:
 acknowledged submission or an observed pending interaction). 2: invalid input. 3: lock busy, or an unresolved
 operation that needs inspect --request with "resolve", or stop. 1: a failed safety or runtime check, or a refusal.
 Successful collection is not a qualitative verdict.`,
-  prepare: `prepare --candidate-ref <commit> --host v1|v2 --input <request.json> --run-id <id> --output-root <abs dir>
+  prepare: `prepare --candidate-ref <commit> --host v2 --input <request.json> --run-id <id> --output-root <abs dir>
 
 Credential-free. Snapshots request.json and its files, builds the committed candidate and the clean committed tooling,
 and qualifies the selected exact host with a loopback mock model and a synthetic credential. Bounded by 7200 s. Holds
@@ -118,8 +118,8 @@ request.json (schema "ic-exercise-request/v1"; paths relative to the request fil
   start: `start --run <run dir> --authorization <authorization.json> --budget-seconds <61..1800> [--auth-file <abs path>]
 
 Named live run. Requires a prepared record with passing qualification. Checks that the container's guard and driver
-read one clock, then reads the auth file once, access-only: --auth-file, else IC_EXERCISE_AUTH_PATH, else the host
-OpenCode v1 auth store (an OpenCode v2 host keeps credentials in opencode.db; export an access-only snapshot with
+read one clock, then reads the auth file once, access-only: --auth-file, else IC_EXERCISE_AUTH_PATH, else
+$XDG_DATA_HOME/opencode/auth.json (OpenCode v2 keeps credentials in opencode.db; export an access-only snapshot with
 export-v2-auth.mjs). The run is bound to that path: a live turn or inspect refuses another, or none, without latching
 (auth_path_changed); inspect of a stopped or latched run needs no auth file. Start
 refuses unless the credential's expiry covers the budget plus the host refresh window plus 600 s. Arms one
@@ -148,18 +148,17 @@ One supervisor action. operation.json (schema "ic-exercise-operation/v1"):
                      "permittedWork": string }  from inspect's plan read of the current revision; the primary must have
                      called hive_plan_read directly (not through Code Mode execute) with that feature named
   switch-primary:  { "to": <role allowed by request.primaryTransitions> }
-  compact:         {}  v2 only (refused on v1 as compact_unsupported_on_host): asks the host to compact the primary
-                   session's history, with a supervisor-chosen message ID; needs a quiescent tree
+  compact:         {}  asks the host to compact the primary session's history, with a supervisor-chosen message ID;
+                   needs a quiescent tree
 A reply, or a "once" decision, on a pending interaction that inspect does not report as complete is refused unsent
 (request_incomplete); "reject" is still accepted.
 New work is refused in the final 60 s; an interrupt is admitted until 5 s before the deadline. Both cutoffs are checked
 again inside the container immediately before the request is sent. An operation whose text, answers or ID contains the
 run's token, a fragment of it or a token-shaped string is refused before anything is recorded or sent. An unknown
 outcome is never retried automatically. inspect "resolve" settles it only from native evidence that names the
-operation: the message ID of a prompt, a v1 command or a v2 compaction (its queued inbox item or its compaction
-message), the exact answers of a question reply in the session that asked,
-the target agent of a v2 switch. A lost v2 command, permission decision or interrupt cannot be resolved (the native API
-records nothing that names it): stop the run.`,
+operation: the message ID of a prompt or a compaction (its queued inbox item or its compaction message), the exact
+answers of a question reply's own form, the target agent of a switch. A lost command, permission decision or interrupt
+cannot be resolved (the native API records nothing that names it): stop the run.`,
   inspect: `inspect --run <run dir> [--request <inspection.json>] [--auth-file <abs path>]
 
 Bounded, scanned observation. Without --request: lifecycle, guard, pending interactions and quiescence. A pending
@@ -179,8 +178,7 @@ inspection.json (schema "ic-exercise-inspection/v1"):
   parity         true: the observer's request-parity rows for context and compaction requests, SHA-256 digests and
                  counts of system parts and tool definitions only, newest 500 (optional)
   instructionEntries
-                 true: each tree session's v2 instruction entries, keys and JSON values scanned and bounded; on v1
-                 "supported": false (optional)
+                 true: each tree session's instruction entries, keys and JSON values scanned and bounded (optional)
 A conversation export carries each turn's token usage: { input, output, reasoning, cacheRead, cacheWrite }, or null.
 Never runs project commands or tests.`,
   stop: `stop --run <run dir>
@@ -241,7 +239,7 @@ export function parseExerciseCli(argv) {
 // Inputs and snapshots
 
 const ROLE_SET = new Set(HIVE_ROLES);
-/** A native slash command name, as both hosts list them. */
+/** A native slash command name, as the host lists them. */
 const COMMAND_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RELATIVE_FILE = /^(?!\/)[A-Za-z0-9._@+\- /]{1,512}$/;
 const EXCLUDED_NAMES = new Set(['.git', 'node_modules', 'auth.json', '.env', '.npmrc', 'opencode.json', 'opencode.jsonc', '.opencode']);
@@ -508,7 +506,7 @@ const PLAN_FAILURES = ['feature_name_invalid', 'core_unavailable', 'feature_path
 const REFUSALS = [
   'not_quiescent', 'plan_changed', 'plugin_read_not_current', 'plan_read_parity_failed', 'approval_not_observed', 'approval_revision_unknown', 'plan_not_approved',
   'session_agent_unexpected', 'request_not_pending', 'request_incomplete', 'answers_invalid', 'decision_invalid', 'deadline_exceeded',
-  'command_catalog_unreadable', 'command_not_found', 'command_binding_unexpected', ...PLAN_FAILURES,
+  'command_catalog_unreadable', 'command_not_found', ...PLAN_FAILURES,
 ];
 /** Every failure word the driver can print. A drift test compares this set with the driver's own literals. */
 export const DRIVER_FAILURES = new Set([
@@ -519,7 +517,7 @@ export const DRIVER_FAILURES = new Set([
 ]);
 export const DRIVER_REFUSALS = new Set(REFUSALS);
 const EFFECTS = ['accepted'];
-const REASON = new RegExp(`^(tree_incomplete:(${TREE_FAILURES.join('|')})|tree_changed|status_unknown|interactions_unknown|background_unknown|(session_busy|session_busy_outside_tree|history_incomplete|tool_running|inbox_queued):ses_[A-Za-z0-9]{1,64}|(pending_question|pending_permission|pending_outside_tree|job_unsettled):[A-Za-z0-9_.:-]{1,200})$`);
+const REASON = new RegExp(`^(tree_incomplete:(${TREE_FAILURES.join('|')})|tree_changed|status_unknown|interactions_unknown|background_unknown|(session_busy|session_busy_outside_tree|history_incomplete|tool_running|inbox_queued):ses_[A-Za-z0-9]{1,64}|(pending_question|pending_permission|job_unsettled):[A-Za-z0-9_.:-]{1,200})$`);
 
 const str = (max) => (v) => (typeof v === 'string' && v.length <= max ? v : INVALID);
 const match = (re, max = 256) => (v) => (typeof v === 'string' && v.length <= max && re.test(v) ? v : INVALID);
@@ -576,7 +574,7 @@ const featureName = match(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, 128);
 // left out or unrepresentable; the host accepts that claim only when the sizes agree with the texts.
 const pendingFields = obj({
   kind: oneOf(['question', 'permission']), id: match(/^[A-Za-z0-9_.:-]{1,200}$/, 200), sessionId: match(SESSION, 80), toolCallId: nullable(match(/^[A-Za-z0-9_.:-]{1,200}$/, 200)),
-  outsideTree: opt(exactly(true)), complete: bool, questionCount: opt(int),
+  complete: bool, questionCount: opt(int),
   questions: opt(arr(obj({
     key: opt(str(64)), type: opt(str(32)), question: str(2000), questionChars: int, header: nullable(str(200)), headerChars: nullable(int), multiple: bool,
     options: arr(str(300), 32), optionCount: int, optionChars: arr(int, 32), optionDescriptions: arr(str(500), 32), optionDescriptionChars: arr(int, 32),
@@ -645,8 +643,8 @@ const BASE_TOOL_KEYS = ['id', 'name', 'status'];
  * including one that only starts with `hive_`, gets the base fields alone.
  */
 function toolRecordKeys(name) {
-  if (name === 'task' || name === 'subagent') return [...BASE_TOOL_KEYS, 'agent', 'childSessionId', 'prompt'];
-  if (name === 'bash' || name === 'shell') return [...BASE_TOOL_KEYS, 'command', 'exit'];
+  if (name === 'subagent') return [...BASE_TOOL_KEYS, 'agent', 'childSessionId', 'prompt'];
+  if (name === 'shell') return [...BASE_TOOL_KEYS, 'command', 'exit'];
   if (name === 'execute') return [...BASE_TOOL_KEYS, 'args'];
   if (HIVE_RESULT_OMITTED.has(name)) return [...BASE_TOOL_KEYS, 'args', 'result', 'output'];
   if (HIVE_TOOLS.has(name)) return [...BASE_TOOL_KEYS, 'args', 'result', 'output', 'error'];
@@ -687,12 +685,11 @@ const turn = textRecord(16 * 1024, {
 });
 const sha256Hex = nullable(match(/^[0-9a-f]{64}$/, 64));
 const parityRow = obj({
-  at: optCount, host: nullable(oneOf(['v1', 'v2'])), hook: oneOf(['context', 'compaction']), sessionID: nullable(match(SESSION, 80)), agent: nativeName, kind: nativeName,
+  at: optCount, host: nullable(oneOf(['v2'])), hook: oneOf(['context', 'compaction']), sessionID: nullable(match(SESSION, 80)), agent: nativeName, kind: nativeName,
   systemCount: optCount, systemSha256: sha256Hex, toolCount: optCount, toolKeysSha256: sha256Hex, toolDefsSha256: sha256Hex, firstMessageHasCheckpoint: nullable(bool),
 });
 const parityReply = obj({ rows: arr(parityRow, 500), total: int, malformed: int, omitted: opt(oneOf(['absent', 'oversize'])) });
 const instructionEntriesReply = obj({
-  supported: bool,
   sessions: arr(obj({
     sessionId: match(SESSION, 80), readable: bool, entryCount: int, entries: arr(obj({ key: textRecord(200), value: textRecord(48 * 1024) }), 64),
   }), 32),
@@ -747,7 +744,7 @@ const REPLIES = {
   'qualification-prompt': obj({ ok: exactly(true), text: str(64 * 1024) }),
   'seed-comments': obj({ ok: exactly(true), revision: str(200) }),
   submit: obj({
-    ok: exactly(true), submitted: bool, acknowledged: opt(nullable(bool)), status: opt(nullable(anyInt)), agent: opt(nativeName), local: opt(exactly(true)), refused: opt(oneOf(REFUSALS)), reasons: opt(reasons),
+    ok: exactly(true), submitted: bool, acknowledged: opt(nullable(bool)), status: opt(nullable(anyInt)), agent: opt(nativeName), refused: opt(oneOf(REFUSALS)), reasons: opt(reasons),
     pending: opt(pending), currentRevision: opt(str(200)), ownerSessionId: opt(match(SESSION, 80)), toolCallId: opt(nullable(match(/^[A-Za-z0-9_.:-]{1,200}$/, 200))),
   }),
   observe: obj({
@@ -790,17 +787,15 @@ export function runState(journal) {
     return { seq, intent, outcome, resolution, state };
   });
   let primary = read('start.session')?.agent ?? null;
-  const host = read('prepared')?.host;
   for (const op of ops) {
     if (op.intent.kind === 'switch' && ['acknowledged', 'resolved'].includes(op.state)) primary = op.intent.agent;
     // A command's primary is the agent its native evidence showed: the declared one, or unknown when the host bound
-    // another. A rejected v2 command may have moved the session before its prompt failed, so only a post-command
-    // session read naming the recorded agent keeps it; an unreadable (null), missing or different read leaves it
-    // unknown. v1 names the agent on each message, so its refusal that left no message changes nothing.
+    // another. A rejected command may have moved the session before its prompt failed, so only a post-command session
+    // read naming the recorded agent keeps it; an unreadable (null), missing or different read leaves it unknown.
     if (op.intent.kind === 'command') {
       const observed = op.outcome?.agent ?? op.resolution?.agent;
       if (['acknowledged', 'resolved'].includes(op.state)) primary = observed === op.intent.agent ? op.intent.agent : null;
-      else if (op.state === 'rejected' && !(host === 'v1' ? observed === undefined || observed === op.intent.from : observed === op.intent.from)) primary = null;
+      else if (op.state === 'rejected' && !(observed === op.intent.from)) primary = null;
     }
   }
   const approvals = ops.filter((op) => op.intent.plan && ['acknowledged', 'resolved'].includes(op.state)).map((op) => ({ ...op.intent.plan, operationId: op.intent.id, messageId: op.intent.messageId }));
@@ -1049,7 +1044,7 @@ function scannedStatus(scan, status, minimal) {
 const ID_WORD = match(/^[A-Za-z0-9_.:-]{1,128}$/, 128);
 const WORD = match(SAFE_WORD, 80);
 const LIFECYCLE_FACTS = obj({
-  host: oneOf(['v1', 'v2']), trusted: bool, latched: nullable(WORD),
+  host: oneOf(['v2']), trusted: bool, latched: nullable(WORD),
   deadlineAt: nullable((v) => ((typeof v === 'string' && /^[0-9TZ:.+-]{1,40}$/.test(v)) || (typeof v === 'number' && Number.isFinite(v)) ? v : INVALID)),
   sessionId: nullable(match(SESSION, 80)), primary: nullable(match(NAME, 200)),
   operations: arr(obj({ id: match(OPERATION_ID, 64), kind: opt(nullable(WORD)), state: WORD }), 1000), unresolved: arr(match(OPERATION_ID, 64), 1000),
@@ -1393,7 +1388,7 @@ async function submitOperation(ctx, op, budget, auth, faults = {}) {
     // The exact pending request, its owner session and tool call, recorded before anything is sent.
     pre = await driver(ctx, 'observe', { sessionId: session.sessionId }, budget);
     if (!pre.value?.ok) return failClosed(ctx, pre, 'observe_failed');
-    const target = (pre.value.pending ?? []).find((p) => p.id === op.requestId && p.kind === (op.action === 'reply' ? 'question' : 'permission') && !p.outsideTree);
+    const target = (pre.value.pending ?? []).find((p) => p.id === op.requestId && p.kind === (op.action === 'reply' ? 'question' : 'permission'));
     if (!target) return { state: 'refused', reason: 'request_not_pending', pending: pre.value.pending };
     Object.assign(intent, {
       kind: op.action === 'reply' ? 'question-reply' : 'permission-reply', requestId: target.id, ownerSessionId: target.sessionId, toolCallId: target.toolCallId,
@@ -1413,10 +1408,9 @@ async function submitOperation(ctx, op, budget, auth, faults = {}) {
   } else if (op.action === 'command') {
     const transition = ctx.prepared.request.primaryTransitions.find((t) => t.command === op.name && t.from === state.primary);
     if (!transition) return { state: 'refused', reason: 'command_not_allowed' };
-    // v1 accepts a supervisor-chosen message ID on a command, so a lost acknowledgement can be resolved; v2 takes none.
-    const messageId = ctx.host === 'v1' ? exerciseMessageId(Date.now(), Number(seq)) : undefined;
-    Object.assign(intent, { kind: 'command', name: op.name, ...(messageId ? { messageId } : {}), from: state.primary, agent: transition.to });
-    driverOp = { kind: 'command', sessionId: session.sessionId, name: op.name, ...(messageId ? { messageId } : {}), from: state.primary, agent: transition.to, model, text: op.text };
+    // The command route takes no supervisor-chosen message ID, so a lost acknowledgement cannot be resolved.
+    Object.assign(intent, { kind: 'command', name: op.name, from: state.primary, agent: transition.to });
+    driverOp = { kind: 'command', sessionId: session.sessionId, name: op.name, from: state.primary, agent: transition.to, model, text: op.text };
   } else if (op.action === 'switch-primary') {
     const allowed = ctx.prepared.request.primaryTransitions.some((t) => t.from === state.primary && t.to === op.to && t.command === undefined);
     if (!allowed) return { state: 'refused', reason: 'transition_not_allowed' };
@@ -1427,7 +1421,7 @@ async function submitOperation(ctx, op, budget, auth, faults = {}) {
     Object.assign(intent, { kind: 'interrupt' });
     driverOp = { kind: 'interrupt', sessionId: session.sessionId };
   } else if (op.action === 'compact') {
-    if (ctx.host !== 'v2') return { state: 'refused', reason: 'compact_unsupported_on_host' };
+
     // The supervisor-chosen ID names the compaction in the inbox and in history, so a lost acknowledgement can be resolved.
     const messageId = exerciseMessageId(Date.now(), Number(seq));
     Object.assign(intent, { kind: 'compact', messageId });
@@ -1472,7 +1466,6 @@ async function submitOperation(ctx, op, budget, auth, faults = {}) {
   else if (!v) outcome = { state: 'unknown', reason: sent.invalid ? 'driver_reply_invalid' : 'driver_reply_missing' };
   else if (v.ok === false && v.failure === 'deadline_exceeded' && v.submitted === false) outcome = { state: 'refused', reason: 'deadline_exceeded' };
   else if (v.ok === false) outcome = { state: 'unknown', reason: failureWord(v.failure) };
-  else if (v.submitted === false && v.local === true) outcome = { state: 'acknowledged', local: true };
   else if (v.submitted === false) outcome = { state: 'refused', reason: failureWord(v.refused), reasons: v.reasons ?? [], ...(v.currentRevision ? { currentRevision: v.currentRevision } : {}) };
   else if (v.acknowledged === true) outcome = { state: 'acknowledged', status: v.status ?? null, ...(v.agent !== undefined ? { agent: v.agent } : {}) };
   else if (v.acknowledged === false) outcome = { state: 'rejected', status: v.status ?? null, ...(v.agent !== undefined ? { agent: v.agent } : {}) };
@@ -1652,8 +1645,8 @@ export async function inspectCommand(options, env, deps = {}) {
  * agent should run: a role with an explicit `agentModels` entry expects that model and variant, every other role the
  * run's selected model and variant. A different model, or a different variant, is a `mismatch`; a turn whose agent or
  * variant the host did not report, and a session with no assistant turn, is `unknown`. Recorded, never corrected.
- * v2 labels a turn that ran no variant `default` while v1 reports none; `default` therefore reads as "no variant" and
- * never confirms a requested one.
+ * The host labels a turn that ran no variant `default`; `default` therefore reads as "no variant" and never confirms a
+ * requested one.
  */
 export function selectionSummary(conversation, { selected, agentModels }) {
   return (conversation?.sessions ?? []).map((session) => {
@@ -2162,15 +2155,13 @@ async function qualifyProtocol(base, budget, notes, c) {
     const approvedTurns = approvedEvidence.conversation.sessions.find((s) => s.id === sessionId)?.turns ?? [];
     c['protocol.directApproval'] = bound.some((a) => typeof a.callId === 'string' && approvedTurns.some((t) => t.tools.some((x) => x.name === 'hive_plan_approve' && x.id === a.callId)));
     c['protocol.approvedParity'] = approved.plan.pluginRead?.differences?.length === 0;
-    // The switch is sent with its acknowledgement lost. v2 switches the session natively, so the loss is unknown until
-    // the session's own agent shows the target; v1 has no session agent and acknowledges the checked switch locally.
+    // The switch is sent with its acknowledgement lost. The host switches the session natively, so the loss is unknown
+    // until the session's own agent shows the target.
     const switched = await turn('switch-primary', { to: 'swarm-orchestrator' }, { dropAcknowledgement: true });
-    if (base.host === 'v2') {
-      const switchId = switched.status.operation;
-      const settled = switched.status.state === 'unknown' && (await turn('prompt', { text: 'again' })).status.reason === 'operation_unresolved'
-        && (await inspect({ resolve: switchId })).status.resolution?.resolved === true;
-      c['protocol.switchAckLostSafe'] = settled;
-    } else c['protocol.switchAckLostSafe'] = switched.exit === EXIT.ok && switched.status.local === true;
+    const switchId = switched.status.operation;
+    const settled = switched.status.state === 'unknown' && (await turn('prompt', { text: 'again' })).status.reason === 'operation_unresolved'
+      && (await inspect({ resolve: switchId })).status.resolution?.resolved === true;
+    c['protocol.switchAckLostSafe'] = settled;
     c['protocol.primarySwitched'] = runState(journal).primary === 'swarm-orchestrator';
     await turn('prompt', { text: await prompt('execute') });
     const done = await until((s) => s.quiescent === true, 120_000, { conversation: {}, artifacts: ['src/qualified.txt'] });
@@ -2197,7 +2188,7 @@ async function qualifyProtocol(base, budget, notes, c) {
         && await absent(cutoffMessage);
     }
 
-    // A question reply with its acknowledgement lost: unknown, never replayed, resolved only by the answers the exact tool call (v1) or form (v2) recorded.
+    // A question reply with its acknowledgement lost: unknown, never replayed, resolved only by the answers its own form recorded.
     await turn('prompt', { text: await prompt('faultQuestion') });
     const faultQuestion = await until((s) => (s.pending ?? []).some((p) => p.kind === 'question'));
     const fq = faultQuestion.pending.find((p) => p.kind === 'question');
@@ -2270,8 +2261,7 @@ async function qualifyInterruptLoss(base, budget, notes, c) {
  * operator-text block under ordinary host substitution, the packaged skill loads, the turn's question is answered
  * through the supervisor and the turn finishes. The scripted mock grants
  * no authority to implement: the run proves the plumbing and the selection, not how Architect would handle the request.
- * A lost acknowledgement is resolved by the command's exact message ID on v1; v2, whose command route takes no ID,
- * leaves a second invocation with a lost acknowledgement unknown.
+ * The command route takes no message ID, so a second invocation with a lost acknowledgement stays unknown.
  */
 async function qualifyCommand(base, budget, notes, c) {
   const q = await subRun(base, budget, notes, 'qualification-command', 'qc', {
@@ -2287,17 +2277,11 @@ async function qualifyCommand(base, budget, notes, c) {
     const sessionId = started.status.sessionId;
     await until((s) => s.quiescent === true);
     const text = await prompt('implement');
-    // v1 takes the command's message ID, so its acknowledgement is dropped here and resolved by that ID. v2 takes none:
-    // its command is acknowledged, and a second invocation loses its acknowledgement at the end of the run.
-    const sent = await turn('command', { name: 'implement', text }, base.host === 'v1' ? { dropAcknowledgement: true } : {});
+    // The command is acknowledged; a second invocation loses its acknowledgement at the end of the run.
+    const sent = await turn('command', { name: 'implement', text }, {});
     notes.command = { state: sent.status.state ?? sent.status.status ?? null, reason: sent.status.reason ?? null };
     const commandOp = runState(journal).ops.find((o) => o.intent.id === sent.status.operation);
-    if (base.host === 'v1') {
-      const noReplay = (await turn('prompt', { text: 'again' })).status.reason === 'operation_unresolved';
-      const resolved = await inspect({ resolve: sent.status.operation });
-      c['command.ackLostSafe'] = sent.exit === EXIT.busy && sent.status.state === 'unknown' && noReplay && resolved.status.resolution?.resolved === true;
-      c['command.submitted'] = resolved.status.resolution?.effect === 'accepted';
-    } else c['command.submitted'] = sent.exit === EXIT.ok && sent.status.state === 'acknowledged';
+    c['command.submitted'] = sent.exit === EXIT.ok && sent.status.state === 'acknowledged';
     const asked = await until((s) => (s.pending ?? []).some((p) => p.kind === 'question'));
     const question = asked.pending.find((p) => p.kind === 'question');
     c['command.questionPending'] = question.sessionId === sessionId && question.complete === true && question.questions?.[0]?.options?.includes('proceed') === true;
@@ -2311,26 +2295,23 @@ async function qualifyCommand(base, budget, notes, c) {
     const commandTurn = turns[commandAt];
     const replies = turns.slice(commandAt + 1).filter((t) => t.role === 'assistant');
     c['command.sameSession'] = evidence.conversation.sessions[0]?.id === sessionId && chatAt >= 0 && commandAt > chatAt && replies.length > 0;
-    // Ordinary steering reaches the command's own user message: the one with its message ID on v1.
-    c['command.operatorText'] = commandAt >= 0 && commandTurn.clipped === false && commandTurn.text.includes(`<operator-text>\n${text}\n</operator-text>`)
-      && (base.host === 'v2' || commandTurn.id === commandOp?.intent.messageId);
-    // The command's message (v1) or the session itself (v2) still names Architect, Architect answers every turn after it,
+    // Ordinary steering reaches the command's own user message.
+    c['command.operatorText'] = commandAt >= 0 && commandTurn.clipped === false && commandTurn.text.includes(`<operator-text>\n${text}\n</operator-text>`);
+    // The session itself still names Architect, Architect answers every turn after it,
     // and each of those replies runs on the model that answered the earlier turn.
     const chatModel = turns.slice(chatAt + 1, commandAt).find((t) => t.role === 'assistant')?.model;
     c['command.selectionPreserved'] = runState(journal).primary === 'architect-planner' && Boolean(chatModel?.modelID) && replies.length > 0
       && replies.every((t) => t.agent === 'architect-planner' && JSON.stringify(t.model) === JSON.stringify(chatModel))
-      && (base.host === 'v1' ? commandTurn?.agent === 'architect-planner' : primary?.agent === 'architect-planner');
+      && primary?.agent === 'architect-planner';
     c['command.skillLoaded'] = replies.some((t) => t.tools.some((x) => x.name === 'skill' && x.status === 'completed'));
     const last = replies.at(-1);
     c['command.completed'] = last?.text?.includes('QUALIFICATION-IMPLEMENT-COMPLETE') === true && last.agent === 'architect-planner';
-    if (base.host === 'v2') {
-      const again = await turn('command', { name: 'implement', text: await prompt('implementAgain') }, { dropAcknowledgement: true });
-      const noReplay = (await turn('prompt', { text: 'again' })).status.reason === 'operation_unresolved';
-      await new Promise((r) => setTimeout(r, 5000));
-      const observed = await inspect({ resolve: again.status.operation });
-      c['command.ackLostSafe'] = again.exit === EXIT.busy && again.status.state === 'unknown' && noReplay && observed.status.resolution?.resolved === false
-        && runState(journal).unresolved.includes(again.status.operation);
-    }
+    const again = await turn('command', { name: 'implement', text: await prompt('implementAgain') }, { dropAcknowledgement: true });
+    const noReplay = (await turn('prompt', { text: 'again' })).status.reason === 'operation_unresolved';
+    await new Promise((r) => setTimeout(r, 5000));
+    const observed = await inspect({ resolve: again.status.operation });
+    c['command.ackLostSafe'] = again.exit === EXIT.busy && again.status.state === 'unknown' && noReplay && observed.status.resolution?.resolved === false
+      && runState(journal).unresolved.includes(again.status.operation);
   } finally {
     const status = await q.finish();
     c['command.cleanupWithoutAuth'] = status === 'cleanup_confirmed';

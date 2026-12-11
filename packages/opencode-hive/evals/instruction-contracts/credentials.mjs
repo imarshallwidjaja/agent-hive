@@ -12,7 +12,7 @@ export class CredentialError extends Error {
   }
 }
 
-/** Host OpenCode auth store (v1 layout): $XDG_DATA_HOME/opencode/auth.json or ~/.local/share/opencode/auth.json. */
+/** Default access-only auth file: $XDG_DATA_HOME/opencode/auth.json or ~/.local/share/opencode/auth.json. */
 export function hostAuthPath(env) {
   const data = env.XDG_DATA_HOME || (env.HOME ? join(env.HOME, '.local', 'share') : null);
   if (!data) throw new CredentialError('auth_path_unresolved');

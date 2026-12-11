@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
 
 export function renderHiveHelperPrompt(host: HostProfile): string {
   const shell = host.shell;
@@ -46,7 +46,7 @@ Stop when the question is answered or the evidence gap is explicit. Do not decid
 `;
 }
 
-export const HIVE_HELPER_PROMPT = renderHiveHelperPrompt(OPENCODE_V1_PROFILE);
+export const HIVE_HELPER_PROMPT = renderHiveHelperPrompt(DEFAULT_HOST_PROFILE);
 
 export const hiveHelperAgent = {
   name: 'Hive Helper',

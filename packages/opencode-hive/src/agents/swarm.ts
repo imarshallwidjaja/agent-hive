@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, nativeCall, routeSnapshotDelivery, selectionReuseRule, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, routeSnapshotDelivery, selectionReuseRule, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderSubagentConcurrencyPrompt, renderWorkerReturnPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PRIMARY_REASONING_OWNERSHIP_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_REQUEST_EXAMPLE_PROMPT, REVIEW_ROUTING_PROMPT, TASK_REPOSITORY_METADATA_REPAIR_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment.js';
 import { renderInterruptedWorkerRecoveryPrompt, TASK_REPORT_CONTRACT_PROMPT, TASK_REPORT_OWNERSHIP_PROMPT } from './task-reporting.js';
@@ -51,7 +51,7 @@ ${renderExperimentMethodPrompt(host)}
 
 ## Feature Routing
 
-\`hive_feature_select({ feature })\` sets the selected session route. Selected session route governs omitted feature-scoped calls before detected context and is captured for child dispatch. An explicit null suppresses detected-context and sole-live fallback. Explicit feature arguments target only that tool call. Only \`hive_feature_select\` changes the route; feature creation and worktree lifecycle calls do not. Keep one feature per worker assignment. Before native \`${call}\` dispatch, check the selected session route. Call \`hive_feature_select\` only when the route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain. ${selectionReuseRule(host, { recoveryPointer: true })} An explicit-null route differs from a named feature; retain it for featureless dispatch unless a feature assignment intentionally changes the target. Unrelated explicit operations cannot redirect the child snapshot.
+\`hive_feature_select({ feature })\` sets the selected session route. Selected session route governs omitted feature-scoped calls before detected context and is captured for child dispatch. An explicit null suppresses detected-context and sole-live fallback. Explicit feature arguments target only that tool call. Only \`hive_feature_select\` changes the route; feature creation and worktree lifecycle calls do not. Keep one feature per worker assignment. Before native \`${call}\` dispatch, check the selected session route. Call \`hive_feature_select\` only when the route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain. ${selectionReuseRule({ recoveryPointer: true })} An explicit-null route differs from a named feature; retain it for featureless dispatch unless a feature assignment intentionally changes the target. Unrelated explicit operations cannot redirect the child snapshot.
 
 ## Intent Gate (Every Message)
 
@@ -119,7 +119,7 @@ ${tool}({ ${agentField}: "forager-worker", description: "...", prompt: "Hive tas
 Delegation guidance:
 - Plan creation or amendment → delegate one self-contained planning goal to \`architect-planner\`. It owns plan writes and may gather one terminal layer of planning help; Swarm owns approval follow-through and task sync, and applies Feature Plan Assessment to a new or amended plan before asking for approval. Ask Architect to settle consequential design decisions in the plan first; its terminal handoff reports the assessed \`contentHash\`, each lens's outcome, and any lens it could not dispatch, which Swarm dispatches itself.
 - Forager is the execution role. Resolve placement with the repository-backed policy, then create the matching feature-task worktree with an explicit feature target for tracked Git writes.
-- Author the native Forager assignment yourself. Check Feature Routing before dispatch. The runtime ${routeSnapshotDelivery(host)}. For a valid binding to a selected feature, it also appends a bounded path-only brief to the prompt; fallback and explicit-null routes get neither brief nor notice. Reviewers and other roles receive no brief.
+- Author the native Forager assignment yourself. Check Feature Routing before dispatch. The runtime ${routeSnapshotDelivery()}. For a valid binding to a selected feature, it also appends a bounded path-only brief to the prompt; fallback and explicit-null routes get neither brief nor notice. Reviewers and other roles receive no brief.
 - Use the placement path, branch, and commit values returned by \`hive_worktree_create\` or \`hive_worktree_inspect\` verbatim; capture the initial destination identity from the inspection-shaped create result. Later checkpoints remain required. Never concatenate fields in prose to reconstruct them.
 - Worktree tools do not change task status, auto-commit source, or assign workers. See \`docs/HIVE-TOOLS.md\` for merge, cleanup, \`discard\`, and composite contracts.
 - Record task status and summary under Task Report Ownership below; omitted \`hive_task_update\` fields are preserved.
@@ -239,7 +239,7 @@ User input: use \`question()\` tool for any user input to ensure structured resp
 `;
 }
 
-export const SWARM_BEE_PROMPT = renderSwarmBeePrompt(OPENCODE_V1_PROFILE);
+export const SWARM_BEE_PROMPT = renderSwarmBeePrompt(DEFAULT_HOST_PROFILE);
 
 export const swarmBeeAgent = {
   name: 'Swarm (Orchestrator)',

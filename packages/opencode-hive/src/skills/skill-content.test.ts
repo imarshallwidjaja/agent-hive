@@ -16,9 +16,8 @@ import {
 } from 'hive-core';
 import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
 import { parseNativeSkillMarkdown, resolvePackagedSkillsDir } from './native-materializer.js';
-import { CODEMODE_READ_TOOLS, OPENCODE_V1_PROFILE, createHostProfile, renderRequestGuidance, type HostProfile } from '../runtime/host-profile.js';
+import { CODEMODE_READ_TOOLS, createHostProfile, renderRequestGuidance } from '../runtime/host-profile.js';
 import { renderHiveSystemPrompt } from '../hooks/system-hook.js';
-import { renderHostMarkdown } from './host-renderer.js';
 
 type PackagedSkill = {
   name: string;
@@ -521,7 +520,6 @@ describe('skill content', () => {
 
     const brainstorming = BUILTIN_SKILLS.find((entry) => entry.name === 'brainstorming')!.template;
     expect(brainstorming).toContain('Ad-hoc or direct work continues through its own placement and verification and needs no plan');
-    expect(brainstorming).toContain('When the route is a Hive feature plan, use `skill({ name: "writing-plans" })`');
     expect(brainstorming).toContain('When the route is a Hive feature plan, use `skill({ id })` for the catalog entry named "writing-plans"');
     expect(brainstorming).not.toContain('- Use `skill({ name: "writing-plans" })` to create detailed implementation plan');
 
@@ -1697,22 +1695,18 @@ describe('skill content', () => {
 
     expect(skill).toBeDefined();
     // The complete fan-out calls are disclosed examples; the rules that make them safe stay inline.
-    expect(readSkillReference('parallel-exploration', 'research-examples.md')).toContain('task({');
-    expect(readSkillReference('parallel-exploration', 'research-examples.md')).toContain('// BAD: Wait for each before spawning next');
+    expect(readSkillReference('parallel-exploration', 'research-examples.md')).toContain('subagent({');
+    expect(readSkillReference('parallel-exploration', 'research-examples.md')).toContain('// BAD: the wait between launches serializes the fan-out');
     expect(skill!.template).toContain(
       'Launch every currently known, necessary, non-duplicative independent question before waiting for any results.'
     );
     expect(skill!.template).toContain('fit in one context window');
     expect(skill!.template).toContain('return to Hive');
     expect(skill!.template).toContain('Dependency decides serial vs parallel');
-    expect(skill!.template).toContain('Blocking does not mean serial');
-    expect(skill!.template).toContain('If the only reason for serializing is that `task()` is blocking, that is incorrect');
-    expect(skill!.template).toContain('one primary goal');
-    expect(skill!.template).toContain('Every returned result is terminal');
-    expect(skill!.template).toContain('Every returned result is terminal, so every follow-up uses a fresh child session');
-    expect(skill!.template).toContain('one terminal report');
-    expect(skill!.template).toContain('Pass `task_id` only when explicit operator instruction or runtime-owned interruption recovery authorizes continuation');
-    expect(skill!.template).toContain('If the child may still be active or its lifecycle is uncertain');
+    expect(skill!.template).toContain('Emit all independent `subagent()` calls in the same assistant message');
+    expect(skill!.template).toContain('one primary goal and one final report');
+    expect(skill!.template).toContain('Scouts are one-shot: omit `sessionID` and launch a fresh session for every follow-up.');
+
   });
 
   it('launches every admitted Scout question in one wave and makes later waves evidence-driven', () => {
@@ -2139,7 +2133,6 @@ describe('skill content', () => {
     expect(skill).toBeDefined();
     expect(skill!.template).toContain('hive_worktree_create');
     expect(skill!.template).toContain('Forager assignment');
-    expect(skill!.template).toContain('Each native `task()` call blocks until its worker returns');
     expect(skill!.template).toContain('otherwise wait for its final report before the dependent step');
     expect(skill!.template).toContain('When a worker\'s liveness is uncertain, read it with `hive_background_status`');
     expect(skill!.template).toContain("apply the primary's Review Routing");
@@ -2203,22 +2196,17 @@ describe('skill content', () => {
 
   it('renders v2 route delivery and compaction-surviving selection evidence in the dispatch skills', () => {
     const visibleCall = "Reuse a matching selection across a same-feature batch only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature, with no later explicit-null or other-feature selection";
-    const v1Rule = `${visibleCall}. When that evidence is not visible (for example after compaction or a summary, at session start, or in mixed ad-hoc/feature batches), or you are uncertain, call \`hive_feature_select\` for the dispatch target.`;
     const v2Rule = `${visibleCall}, or when this session's \`hive.session\` session instruction entry shows that feature as the selected route; that entry survives compaction. When neither is visible (for example at session start or in mixed ad-hoc/feature batches), or you are uncertain, call \`hive_feature_select\` for the dispatch target.`;
     for (const skill of ['executing-plans', 'dispatching-parallel-agents']) {
       const source = readFileSync(path.join(resolvePackagedSkillsDir(), skill, 'SKILL.md'), 'utf8');
-      const v1 = renderHostMarkdown(source, OPENCODE_V1_PROFILE, `${skill}/SKILL.md`);
-      const v2 = renderHostMarkdown(source, createHostProfile('opencode-v2'), `${skill}/SKILL.md`);
-      expect(v1, skill).toContain(v1Rule);
-      expect(v1, skill).not.toContain('hive.session');
+      const v2 = source;
       expect(v2, skill).toContain(v2Rule);
       expect(v2, skill).not.toContain('When that evidence is not visible');
       expect(v2, skill).not.toContain('Compaction Checkpoint Recovery');
-      for (const rendered of [v1, v2]) expect(rendered, skill).toContain('Explicit null suppresses fallback and stays featureless unless the dispatch intentionally targets a feature.');
+      expect(v2, skill).toContain('Explicit null suppresses fallback and stays featureless unless the dispatch intentionally targets a feature.');
     }
     const dispatching = readFileSync(path.join(resolvePackagedSkillsDir(), 'dispatching-parallel-agents', 'SKILL.md'), 'utf8');
-    expect(renderHostMarkdown(dispatching, OPENCODE_V1_PROFILE, 'dispatching-parallel-agents/SKILL.md')).toContain('At dispatch, the runtime appends a route snapshot (project root and selected feature) plus session and feature constraints.');
-    const v2Dispatching = renderHostMarkdown(dispatching, createHostProfile('opencode-v2'), 'dispatching-parallel-agents/SKILL.md');
+    const v2Dispatching = dispatching;
     expect(v2Dispatching).toContain("At dispatch, the runtime writes a route snapshot (project root and selected feature) plus session and feature constraints to the child's `hive.session` session instruction entry.");
     expect(v2Dispatching).not.toContain('appends a route snapshot');
   });
@@ -2417,7 +2405,7 @@ describe('skill content', () => {
     );
 
     expect(skill).toBeDefined();
-    expect(completeDevelopment).toContain('skill({ name: "verification" })');
+    expect(completeDevelopment).toContain('skill({ id })` for the catalog entry named "verification"');
     expect(completeDevelopment).toContain('hive_worktree_merge');
     expect(completeDevelopment).toContain('the primary calls `hive_worktree_merge`');
     expect(completeDevelopment).toContain('same-call cleanup');
@@ -2449,14 +2437,13 @@ describe('skill content', () => {
 
     expect(skill).toBeDefined();
     const launches = readSkillReference('dispatching-parallel-agents', 'launch-examples.md');
-    expect(launches).toContain('task({');
+    expect(launches).toContain('subagent({');
     expect(launches).toContain('hive_adhoc_worktree_create({ runId: lane.runId, repoIds })');
-    expect(launches).toContain("subagent_type: 'forager-worker'");
-    expect(skill!.template).toContain('Put the complete Forager packet directly in the unchanged native `task.prompt`');
-    expect(skill!.template).toContain('ordinary Scout, advisor, and reviewer packets also go in `task.prompt`');
+    expect(launches).toContain("agent: 'forager-worker'");
+    expect(skill!.template).toContain('Put the complete Forager packet directly in the unchanged native `subagent.prompt`');
+    expect(skill!.template).toContain('ordinary Scout, advisor, and reviewer packets also go in `subagent.prompt`');
     expect(skill!.template).toContain('objective and done criteria, known findings and file or reference pointers, prior failures or attempts');
-    expect(launches).toContain('Every `task()` call blocks until its child returns, so there is no separate background launch.');
-    expect(launches).toContain('Each case has one example per host, and neither host needs a status call after a launch.');
+    expect(launches).toContain('No case needs a status call after a launch.');
     expect(skill!.template).toContain('references/launch-examples.md');
     expect(skill!.template).toContain('Independent Forager worktrees may be created and dispatched under one parent');
     expect(skill!.template).toContain('hive_worktree_create');
@@ -2478,16 +2465,12 @@ describe('skill content', () => {
     expect(skill!.template).toContain('**Destination checkpoints:**');
     expect(skill!.template).toContain('it does not trigger an overlapping replacement writer');
     expect(skill!.template).toContain('Distinct worktrees do not isolate fixed-path fixtures, ports, databases, containers, generated outputs, or external mutable resources');
-    // One complete example per host: the raw reference holds both, and each host's rendering holds exactly one.
-    expect(launches.match(/hive_feature_select\(\{ feature: "feature-name" \}\)/g)).toHaveLength(2);
-    for (const host of [OPENCODE_V1_PROFILE, createHostProfile('opencode-v2')]) {
-      const rendered = renderHostMarkdown(launches, host, 'dispatching-parallel-agents/references/launch-examples.md');
-      expect(rendered.match(/hive_feature_select\(\{ feature: "feature-name" \}\)/g)).toHaveLength(1);
-      expect(rendered).toContain('Targeted single-repository worktree');
-      expect(rendered).toContain('return sourceCommit.');
-      expect(rendered).toContain('untargeted composite run');
-      expect(rendered).toContain('complete sourceCommits map keyed by repository ID');
-    }
+    // One complete example of each launch.
+    expect(launches.match(/hive_feature_select\(\{ feature: "feature-name" \}\)/g)).toHaveLength(1);
+    expect(launches).toContain('Targeted single-repository worktree');
+    expect(launches).toContain('return sourceCommit.');
+    expect(launches).toContain('untargeted composite run');
+    expect(launches).toContain('complete sourceCommits map keyed by repository ID');
     for (const skill of BUILTIN_SKILLS) {
       const dir = path.join(resolvePackagedSkillsDir(), skill.name, 'references');
       if (!existsSync(dir)) continue;
@@ -2503,37 +2486,31 @@ describe('skill content', () => {
 
   it('executes each delivered legacy composite launch preflight against saved selections', async () => {
     const launches = readSkillReference('dispatching-parallel-agents', 'launch-examples.md');
-    // Each host shows one lane-scoped composite launch: v1's blocks, and v2's runs in the background with no follow-up status call.
-    for (const [host, read] of [
-      [OPENCODE_V1_PROFILE, 'hive_repositories_status()'],
-      [createHostProfile('opencode-v2'), '// repositories: the repositories array from the hive_repositories_status result'],
-    ] as const) {
-      const rendered = renderHostMarkdown(launches, host, 'dispatching-parallel-agents/references/launch-examples.md');
-      expect(rendered.split('Resume the untargeted composite run').length - 1, host.host).toBe(1);
-      if (host.backgroundSubagents) expect(rendered).not.toMatch(/background: (true|false)/);
-      const section = rendered.split('## Ad-hoc launch with placement check')[1].split('## Diagnosis-only fan-out')[0];
-      const examples = [...section.matchAll(/```ts\n([\s\S]*?)```/g)].map((match) => match[1]);
-      expect(examples).toHaveLength(1);
-      expect(examples[0]).toContain(read);
-      expect(examples[0]).toContain('Placement blocker: saved lane.repoIds must be nonempty, unique, and configured');
-      expect(examples[0]).toContain('Hive run: ${lane.runId}');
-      expect(examples[0]).not.toContain('hive_background_status');
-      for (const example of examples) {
-        const execute = new Function('lane', 'repositories', 'hive_repositories_status', 'hive_adhoc_worktree_create', 'task', 'subagent', `return (async () => { ${example} })();`);
-        const valid = [['beta'], ['alpha', 'gamma']];
-        for (const repoIds of [...valid, [], ['missing'], ['beta', 'beta']]) {
-          // Snapshot the saved selection and each create call so an example that mutates its input cannot widen both sides.
-          const expectedRepoIds = [...repoIds];
-          const created: unknown[] = [];
-          const repositories = [{ id: 'alpha' }, { id: 'beta' }, { id: 'gamma' }];
-          const run = () => execute({ runId: 'saved-run', repoIds }, repositories, () => ({ repositories }), (input: unknown) => created.push(structuredClone(input)), () => ({}), () => ({}));
-          if (valid.includes(repoIds)) {
-            await run();
-            expect(created).toEqual([{ runId: 'saved-run', repoIds: expectedRepoIds }]);
-          } else {
-            await expect(run()).rejects.toThrow('Placement blocker');
-            expect(created).toEqual([]);
-          }
+    // One lane-scoped composite launch runs in the background with no follow-up status call.
+    expect(launches.split('Resume the untargeted composite run').length - 1).toBe(1);
+    expect(launches).not.toMatch(/background: (true|false)/);
+    const section = launches.split('## Ad-hoc launch with placement check')[1].split('## Diagnosis-only fan-out')[0];
+    const examples = [...section.matchAll(/```ts\n([\s\S]*?)```/g)].map((match) => match[1]);
+    expect(examples).toHaveLength(1);
+    expect(examples[0]).toContain('// repositories: the repositories array from the hive_repositories_status result');
+    expect(examples[0]).toContain('Placement blocker: saved lane.repoIds must be nonempty, unique, and configured');
+    expect(examples[0]).toContain('Hive run: ${lane.runId}');
+    expect(examples[0]).not.toContain('hive_background_status');
+    for (const example of examples) {
+      const execute = new Function('lane', 'repositories', 'hive_repositories_status', 'hive_adhoc_worktree_create', 'task', 'subagent', `return (async () => { ${example} })();`);
+      const valid = [['beta'], ['alpha', 'gamma']];
+      for (const repoIds of [...valid, [], ['missing'], ['beta', 'beta']]) {
+        // Snapshot the saved selection and each create call so an example that mutates its input cannot widen both sides.
+        const expectedRepoIds = [...repoIds];
+        const created: unknown[] = [];
+        const repositories = [{ id: 'alpha' }, { id: 'beta' }, { id: 'gamma' }];
+        const run = () => execute({ runId: 'saved-run', repoIds }, repositories, () => ({ repositories }), (input: unknown) => created.push(structuredClone(input)), () => ({}), () => ({}));
+        if (valid.includes(repoIds)) {
+          await run();
+          expect(created).toEqual([{ runId: 'saved-run', repoIds: expectedRepoIds }]);
+        } else {
+          await expect(run()).rejects.toThrow('Placement blocker');
+          expect(created).toEqual([]);
         }
       }
     }
@@ -2593,7 +2570,7 @@ describe('skill content', () => {
       const skill = BUILTIN_SKILLS.find((entry) => entry.name === name);
 
       expect(skill).toBeDefined();
-      expect(skill!.template, name).toContain('ordinary `task()` call');
+      expect(skill!.template, name).toContain('ordinary `subagent()` call');
       expect(skill!.template, name).toContain('Native helpers keep only their bounded operational permissions');
     }
     for (const name of ['dispatching-parallel-agents', 'executing-plans']) {
@@ -2840,12 +2817,11 @@ describe('skill content', () => {
       }
     });
 
-    it('states the same-name skill override per host and names no fallback copy', () => {
+    it('states the same-name skill override and names no fallback copy', () => {
       const configuration = reference('configuration.md');
       const ownership = readRepoFile('packages/opencode-hive/docs/SKILL-OWNERSHIP.md');
       for (const text of [configuration, ownership]) {
-        expect(text).toMatch(/[Oo]n v1/);
-        expect(text).toMatch(/[Oo]n v2,? the (materialized )?copy can still hold the bundle/);
+        expect(text).toContain('the materialized copy can still hold the bundle');
         expect(text).toContain('resolves the name to the unique user skill');
         expect(text).toContain('nothing falls back to an older generated copy');
       }
@@ -2897,8 +2873,8 @@ describe('skill content', () => {
 
         expect(getNativeSessionsPath(root, 'opencode-v1')).toBe(path.join(hiveDir, 'sessions.json'));
         expect(getNativeSessionsPath(root, 'opencode-v2')).toBe(path.join(hiveDir, 'runtime', 'opencode-v2', 'sessions.json'));
-        expect(layout).toContain('`.hive/sessions.json` belongs to OpenCode v1; OpenCode v2 uses the same file name under `.hive/runtime/opencode-v2/`');
-        expect(layout).toContain('An absent v2 store is empty, not a lost copy of v1');
+        expect(layout).toContain('The plugin reads and writes `.hive/runtime/opencode-v2/sessions.json`; `.hive/sessions.json` holds only what an earlier OpenCode v1 host wrote.');
+        expect(layout).toContain('An absent v2 store is empty, not a lost copy of the v1 one.');
 
         expect(getNextIndexedFeatureDirectoryName(root, 'my-feature')).toBe('01_my-feature');
         expect(layout).toContain('<NN>_<feature-name>');
@@ -3092,7 +3068,7 @@ describe('skill content', () => {
   it('discovers both complexity skills with distinct scopes and one operator-request placeholder', () => {
     const review = BUILTIN_SKILLS.find((entry) => entry.name === 'complexity-review');
     const audit = BUILTIN_SKILLS.find((entry) => entry.name === 'complexity-audit');
-    const conversationFallback = 'use ordinary conversation and name the requested skill instead';
+    const conversationFallback = 'Use ordinary conversation and name the requested skill instead';
 
     expect(review).toBeDefined();
     expect(audit).toBeDefined();
@@ -3144,8 +3120,8 @@ describe('skill content', () => {
       readRepoFile('packages/opencode-hive/README.md'),
       readRepoFile('docs/OPERATOR-GUIDE.md'),
     ]) {
-      // The docs request the skills by name or by v2 TUI @-mention, never by slash command.
-      expect(content).toMatch(/Ask for `complexity-review` by name|ask for the skill by name/);
+      // The docs request the skills by name or by TUI @-mention, never by slash command.
+      expect(content).toMatch(/Ask for `complexity-review` by name|[Aa]sk for the skill by name/);
       expect(content).toContain('`@complexity-review <scope>`');
       expect(content).toContain('`@complexity-audit <scope>`');
       expect(content).not.toMatch(/\/complexity-(review|audit)/);
@@ -3506,9 +3482,8 @@ describe('security-audit skill contracts', () => {
   });
 });
 
-describe('host sections in packaged skills', () => {
-  const V2 = createHostProfile('opencode-v2');
-  const HOSTS: HostProfile[] = [OPENCODE_V1_PROFILE, V2];
+describe('native syntax in packaged skills', () => {
+  const V2 = createHostProfile();
   const skillsRoot = resolvePackagedSkillsDir();
 
   function markdownFiles(): string[] {
@@ -3516,22 +3491,17 @@ describe('host sections in packaged skills', () => {
       .filter((relative) => relative.endsWith('.md') && existsSync(path.join(skillsRoot, relative.split(path.sep)[0]!, 'SKILL.md')));
   }
   const rawText = (relative: string) => readFileSync(path.join(skillsRoot, relative), 'utf8');
-  const rendered = (relative: string, host: HostProfile) => renderHostMarkdown(rawText(relative), host, relative);
-  const sectionTexts = (name: string, host: HostProfile) => markdownFiles()
+  const sectionTexts = (name: string) => markdownFiles()
     .filter((relative) => relative.split(path.sep)[0] === name)
-    .map((relative) => rendered(relative, host))
+    .map(rawText)
     .join('\n');
   const hostSensitive = ['dispatching-parallel-agents', 'parallel-exploration', 'executing-plans', 'hive-config'];
 
-  it('pairs every host section, closes it, and removes every marker when rendered', () => {
+  it('ships no host markers or placeholders in packaged skill Markdown', () => {
     for (const relative of markdownFiles()) {
       const raw = rawText(relative);
-      expect((raw.match(/^<!-- hive-host opencode-v1 -->$/gm) ?? []).length, relative).toBe((raw.match(/^<!-- hive-host opencode-v2 -->$/gm) ?? []).length);
-      for (const host of HOSTS) {
-        const out = rendered(relative, host);
-        expect(out, relative).not.toContain('hive-host');
-        expect(out, relative).not.toMatch(/\{\{|@@|%HOST%/);
-      }
+      expect(raw, relative).not.toContain('hive-host');
+      expect(raw, relative).not.toMatch(/\{\{|@@|%HOST%/);
     }
   });
 
@@ -3539,29 +3509,26 @@ describe('host sections in packaged skills', () => {
     for (const relative of markdownFiles()) expect(rawText(relative), relative).not.toContain('\\`');
   });
 
-  it('keeps every host section readable in the raw package source with no placeholders', () => {
+  it('keeps the dispatch skill readable in the raw package source with no placeholders', () => {
     const raw = rawText('dispatching-parallel-agents/SKILL.md');
-    expect(raw).toContain('Every `task()` call blocks until its child returns; independent calls issued in one message still run in parallel.');
     expect(raw).toContain('Every `subagent()` call runs in the background and returns a launch receipt;');
     expect(raw).not.toMatch(/\{\{|@@|%HOST%/);
     expect(parseNativeSkillMarkdown('raw', raw)?.name).toBe('dispatching-parallel-agents');
   });
 
-  it('renders OpenCode v1 wording without v2 syntax and OpenCode v2 wording without v1 syntax', () => {
+  it('names native syntax only as OpenCode v2 writes it', () => {
     const allSkills = readdirSync(skillsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-    // Every skill is checked, so a new native-syntax sentence outside a host section fails here.
+    // Every skill is checked, so a new sentence with another host's native syntax fails here.
     expect(allSkills).toEqual(expect.arrayContaining(hostSensitive));
     for (const name of allSkills) {
-      const v1 = sectionTexts(name, OPENCODE_V1_PROFILE);
-      const v2 = sectionTexts(name, V2);
-      expect(v1, name).not.toMatch(/\bsubagent\(|sessionID|`subagent`|skill\(\{ id/);
+      const v2 = sectionTexts(name);
       expect(v2, name).not.toMatch(/\btask\(|subagent_type|`task\.prompt`|skill\(\{ name/);
       // `task_id` is only the Hive trace tool's own argument on v2.
       expect(v2.replace(/hive_task_trace\(\{ task_id/g, ''), name).not.toContain('task_id');
     }
   });
 
-  it('keeps every raw code example complete, with host markers outside the fences', () => {
+  it('keeps every raw code example complete, with no marker inside a fence', () => {
     // Native discovery serves the raw file, so a fence must hold one whole example and never a marker.
     const hostsMentioned = (code: string) => [/\btask\(/.test(code), /\bsubagent\(/.test(code)].filter(Boolean).length;
     const unbalanced = (code: string) => {
@@ -3596,30 +3563,18 @@ describe('host sections in packaged skills', () => {
       }
       expect(open, `${relative} leaves a code fence open`).toBeUndefined();
     }
-    expect(checked).toBeGreaterThan(10);
-  });
-
-  it('renders the same number of complete examples for each host', () => {
-    const fenceCount = (text: string) => (text.match(/^```(?:ts|typescript)$/gm) ?? []).length;
-    for (const relative of markdownFiles()) {
-      expect(fenceCount(rendered(relative, OPENCODE_V1_PROFILE)), relative).toBe(fenceCount(rendered(relative, V2)));
-    }
+    expect(checked).toBe(9);
   });
 
   it('obtains repository status through the selected read transport on every profile', () => {
-    const profiles = [OPENCODE_V1_PROFILE, V2, createHostProfile('opencode-v2', { readTransport: 'direct' })];
+    const profiles = [V2, createHostProfile('direct')];
     for (const host of profiles) {
-      const skill = sectionTexts('dispatching-parallel-agents', host);
+      const skill = sectionTexts('dispatching-parallel-agents');
       // What an executing primary's request carries: the stable system prompt plus the request-time host guidance.
       // Under the direct transport the reads reach the request as tools; under Code Mode they run inside `execute`.
       const tools = new Set(['subagent', 'execute', ...(host.readTransport === 'direct' ? CODEMODE_READ_TOOLS : [])]);
       const system = renderHiveSystemPrompt(host) + renderRequestGuidance(host, { child: false, tools, reads: CODEMODE_READ_TOOLS });
-      if (host.host === 'opencode-v1') {
-        // Direct host: the example reads the status as an ordinary call.
-        expect(skill).toContain('const { repositories } = hive_repositories_status();');
-        expect(system).not.toContain('Hive Read Transport');
-        continue;
-      }
+
       // Neither v2 transport can issue the read as a direct call from the example.
       expect(skill).not.toMatch(/hive_repositories_status\(/);
       expect(skill).toContain('// repositories: the repositories array from the hive_repositories_status result, read through the Hive read transport first.');
@@ -3640,56 +3595,35 @@ describe('host sections in packaged skills', () => {
   });
 
   it('keeps the corruption preflight on the active host\'s session index', () => {
-    const layout = (host: HostProfile) => {
-      const text = rendered('hive-config/references/runtime-layout.md', host);
-      const start = text.indexOf('The session index is');
-      return text.slice(start, text.indexOf('## Live subagent children'));
-    };
-    const v1 = layout(OPENCODE_V1_PROFILE);
-    expect(v1).toContain('The session index is `.hive/sessions.json`.');
-    expect(v1).toContain('The host\'s `chat.message` hook');
-    const v2 = layout(V2);
+    const text = rawText('hive-config/references/runtime-layout.md');
+    const v2 = text.slice(text.indexOf('The session index is'), text.indexOf('## Live subagent children'));
     expect(v2).toContain('The session index is `.hive/runtime/opencode-v2/sessions.json`.');
     expect(v2).toContain('`sessions.json.corrupt-<timestamp>` sibling in the same directory');
     expect(v2).toContain('`sessions.json.corrupt-*` sibling exists in its directory');
     // No v1 path or v1 hook claim in a recipe an OpenCode v2 agent would follow.
     expect(v2).not.toContain('.hive/sessions.json');
     expect(v2).not.toContain('chat.message');
-    for (const host of HOSTS) {
-      const text = layout(host);
-      expect(text).toContain('So read the session index directly, with a shell or file read, before any session-resolving call.');
-      expect(text).toContain('report the index path (and the backup path if a `sessions.json.corrupt-*` sibling exists) to the primary or operator, who decides how to restore it');
-      expect(text).toContain('Direct file reads, `peekGlobal`, `peekListGlobal`, and the VS Code standing-constraints inspector never reset the index; they report a malformed index as unreadable and leave it unchanged, without a lock or backup.');
-      expect(text).toContain('avoid session-resolving calls; when you need a feature-scoped read, pass `feature` explicitly');
-    }
-    const overview = rendered('hive-config/SKILL.md', V2);
+    expect(v2).toContain('So read the session index directly, with a shell or file read, before any session-resolving call.');
+    expect(v2).toContain('report the index path (and the backup path if a `sessions.json.corrupt-*` sibling exists) to the primary or operator, who decides how to restore it');
+    expect(v2).toContain('Direct file reads, `peekGlobal`, `peekListGlobal`, and the VS Code standing-constraints inspector never reset the index; they report a malformed index as unreadable and leave it unchanged, without a lock or backup.');
+    expect(v2).toContain('avoid session-resolving calls; when you need a feature-scoped read, pass `feature` explicitly');
+    const overview = rawText('hive-config/SKILL.md');
     expect(overview).toContain('(`.hive/runtime/opencode-v2/sessions.json`)');
     expect(overview).not.toContain('chat message');
-    expect(rendered('hive-config/SKILL.md', OPENCODE_V1_PROFILE)).toContain('a corrupt `sessions.json` is reset by the next chat message or by any tool call that resolves a session route');
   });
 
-  it('describes the live child tools as each host delivers them', () => {
-    const ownership = (host: HostProfile) => rendered('hive-config/references/tool-ownership.md', host);
-    expect(ownership(OPENCODE_V1_PROFILE)).toContain('On OpenCode v1 both always return `success: false` with reason `unsupported_on_host`');
-    expect(ownership(V2)).toContain('cancel interrupts one child\'s active execution, which does not stop `shell` commands or descendant jobs it already moved to the background');
-    expect(ownership(V2)).toContain('read them live, and write no `.hive` file');
+  it('describes the live child tools as the host delivers them', () => {
+    const ownership = rawText('hive-config/references/tool-ownership.md');
+    expect(ownership).toContain('cancel interrupts one child\'s active execution, which does not stop `shell` commands or descendant jobs it already moved to the background');
+    expect(ownership).toContain('read them live, and write no `.hive` file');
   });
 
-  it('keeps native dispatch rules at the same strength on both hosts', () => {
-    for (const host of HOSTS) {
-      const dispatch = sectionTexts('dispatching-parallel-agents', host);
-      const call = host.nativeTask.tool + '()';
-      expect(dispatch).toContain(`A rare native \`general\` exception is an ordinary \`${call}\` call with ordinary tools only: no Hive authority, recursion, or questions.`);
-      expect(dispatch).toContain(`${host.nativeTask.agentField}: 'forager-worker'`);
-      expect(dispatch).toContain(`${host.nativeTask.agentField}: 'forager-investigator'`);
-      expect(dispatch).toContain('do not send another prompt or launch an overlapping writer');
-    }
-    // v1 continues a child only on explicit authorization; v2 continues only a settled child of a resumable role.
-    const v1 = sectionTexts('dispatching-parallel-agents', OPENCODE_V1_PROFILE);
-    expect(v1).toContain('Dispatch one primary goal per native `task()` invocation and expect one terminal report.');
-    expect(v1).toContain('Primaries must not pass `task_id` or infer continuation eligibility');
-    expect(v1).toContain('Pass `task_id` only when explicit operator instruction or runtime-owned interruption recovery authorizes continuation; otherwise launch fresh.');
-    const v2 = sectionTexts('dispatching-parallel-agents', V2);
+  it('keeps native dispatch rules and the continuation pointer in the dispatch skills', () => {
+    const v2 = sectionTexts('dispatching-parallel-agents');
+    expect(v2).toContain('A rare native `general` exception is an ordinary `subagent()` call with ordinary tools only: no Hive authority, recursion, or questions.');
+    expect(v2).toContain("agent: 'forager-worker'");
+    expect(v2).toContain("agent: 'forager-investigator'");
+    expect(v2).toContain('do not send another prompt or launch an overlapping writer');
     expect(v2).toContain('Dispatch one primary goal per native `subagent()` invocation and expect one final report.');
     // `## Native Subagent Wait` owns the resumable roles and follow-up limit; the skills point there instead of restating them.
     const pointer = 'Follow `## Native Subagent Wait` for which settled roles may continue with `sessionID`, which roles are one-shot, and when to start a fresh child; a fresh child may reuse the same Hive task/worktree.';
@@ -3698,12 +3632,11 @@ describe('host sections in packaged skills', () => {
     // `## Native Subagent Wait` gates the liveness check and the parent handoff by what the request reaches; the skill points there.
     expect(v2).toContain('wait for its final report, and follow `## Native Subagent Wait`, where your system prompt has it, for checking its liveness or handing an unresolved one to your parent; do not send another prompt or launch an overlapping writer.');
     expect(v2).not.toContain('in a primary session, read `hive_background_status`');
-    const exploration = sectionTexts('parallel-exploration', V2);
+    const exploration = sectionTexts('parallel-exploration');
     expect(exploration).toContain('Scouts are one-shot: omit `sessionID` and launch a fresh session for every follow-up. Follow `## Native Subagent Wait` for which other settled roles may continue with `sessionID`.');
-    // Collect Results owns result delivery on each host; Synthesize Findings does not restate it.
+    // Collect Results owns result delivery; Synthesize Findings does not restate it.
     expect(exploration).toContain("collect each Scout's final report as the host delivers it; a launch receipt or a `state=\"running\"` report is not the result");
-    expect(sectionTexts('parallel-exploration', OPENCODE_V1_PROFILE)).toContain('collect the task results through the normal `task()` return flow');
-    for (const host of HOSTS) expect(sectionTexts('parallel-exploration', host)).toContain('### 5. Synthesize Findings\n\nCollect the outputs from each task and proceed to synthesis.');
+    expect(exploration).toContain('### 5. Synthesize Findings\n\nCollect the outputs from each task and proceed to synthesis.');
   });
 
   it('routes standalone experiments to Investigators as disposable evidence across the workflow skills', () => {
@@ -3718,11 +3651,8 @@ describe('host sections in packaged skills', () => {
     expect(debugging).toContain('A verify-only assignment changes no source, test, fixture, snapshot, or gate.');
   });
 
-  it('keeps the OpenCode v1 database recipes version-scoped and gives v2 only public reads', () => {
-    const v1 = sectionTexts('hive-config', OPENCODE_V1_PROFILE);
-    const v2 = sectionTexts('hive-config', V2);
-    expect(v1).toContain('## OpenCode v1 session store');
-    expect(v1).toContain('sqlite3 -readonly');
+  it('gives v2 sessions only public reads, never the host database', () => {
+    const v2 = sectionTexts('hive-config');
     expect(v2).toContain('## OpenCode v2 sessions');
     expect(v2).toContain('`hive_task_trace_content`');
     expect(v2).toContain('do not read the host\'s database directly');
@@ -3730,22 +3660,17 @@ describe('host sections in packaged skills', () => {
   });
 
   it('describes v2 nesting settings without a config rewrite', () => {
-    expect(sectionTexts('hive-config', V2)).toContain('Hive does not rewrite it');
+    expect(sectionTexts('hive-config')).toContain('Hive does not rewrite it');
   });
 
   it('documents the live child tools in the runtime layout without a launch store', () => {
-    for (const host of HOSTS) {
-      const layout = rendered('hive-config/references/runtime-layout.md', host);
-      expect(layout).toContain('Hive keeps no record of background subagent launches.');
-      expect(layout).toContain('`background-jobs.json` (the retired background board, in `.hive/` or `.hive/runtime/opencode-v2/`)');
-    }
+    const layout = rawText('hive-config/references/runtime-layout.md');
+    expect(layout).toContain('Hive keeps no record of background subagent launches.');
+    expect(layout).toContain('`background-jobs.json` (the retired background board, in `.hive/` or `.hive/runtime/opencode-v2/`)');
   });
 
-  it('dispatches independent Scouts together on both hosts, blocking for the batch on v1 and waiting on final reports by dependency on v2', () => {
-    const v1 = rendered('parallel-exploration/SKILL.md', OPENCODE_V1_PROFILE);
-    const v2 = rendered('parallel-exploration/SKILL.md', V2);
-    expect(v1).toContain('Blocking does not mean serial: emit all independent `task()` calls in the same assistant message, then wait for the batch results.');
-    expect(v1).toContain('For a dependent question, make one `task()` call, wait for its result, then decide the next.');
+  it('dispatches independent Scouts together and waits on final reports by dependency', () => {
+    const v2 = rawText('parallel-exploration/SKILL.md');
     expect(v2).toContain('returns a launch receipt, not the result');
     expect(v2).toContain('Emit all independent `subagent()` calls in the same assistant message, keep doing independent work while they run, and wait for the relevant final report only before a step that depends on it.');
     expect(v2).toContain('Launch a dependent question only after the final report it depends on has arrived.');
@@ -3753,11 +3678,8 @@ describe('host sections in packaged skills', () => {
     expect(v2).not.toMatch(/blocking|Blocking|wait for the batch results|wait for all results|wait for the result,/);
   });
 
-  it('keeps blocking in the v1 Scout examples and separates launch receipts from final reports in the v2 examples', () => {
-    const v1 = rendered('parallel-exploration/references/research-examples.md', OPENCODE_V1_PROFILE);
-    const v2 = rendered('parallel-exploration/references/research-examples.md', V2);
-    expect(v1).toContain('Each `task()` call blocks until its Scout returns; calls issued together run in parallel and return together.');
-    expect(v1).toContain('Blocking applies after dispatch, not between independent dispatches.');
+  it('separates launch receipts from final reports in the Scout examples', () => {
+    const v2 = rawText('parallel-exploration/references/research-examples.md');
     expect(v2).toContain("Each `subagent()` call returns a launch receipt, not the Scout's result. Keep doing independent work, and wait for a Scout's final report only before the step that depends on it.");
     expect(v2).toContain("// GOOD: launch all in the same assistant message; each returns a launch receipt");
     expect(v2).toContain("// Wait for a Scout's final report only before the step that depends on it.");
@@ -3773,9 +3695,8 @@ describe('host sections in packaged skills', () => {
     for (const line of badFence.split('\n').filter((entry) => entry.trim() !== '')) expect(line, 'BAD example line').toMatch(/^\/\/ /);
   });
 
-  it('runs grilling research beside the questions on v2 and before the dependent question on v1', () => {
-    const v1 = rendered('grilling/SKILL.md', OPENCODE_V1_PROFILE);
-    const v2 = rendered('grilling/SKILL.md', V2);
+  it('runs grilling research beside the questions and waits only at a dependency barrier', () => {
+    const v2 = rawText('grilling/SKILL.md');
     // v2 keeps asking independent questions while children and background shell commands run, and waits only at a barrier.
     // Overlap is conditional: an explicit no-background instruction keeps the loop serial.
     expect(v2).toContain('A `subagent()` call returns a launch receipt, and a long `shell` command can run in the background. Unless you were told not to work in the background, keep asking the operator questions and running checks that do not depend on a launched lane.');
@@ -3785,24 +3706,12 @@ describe('host sections in packaged skills', () => {
     // Confirmation waits on settlement of the whole child tree and of background shell commands, even after a terminal report.
     expect(v2).toContain('`## Native Subagent Wait` defines when a child is settled; its final report alone may not show that.');
     expect(v2).toContain("When a lane's work is known to be still running, end the turn and wait for it to settle before you ask for confirmation, without polling or launching a duplicate lane.");
-    // The shared confirmation gate survives host rendering on both hosts.
-    for (const host of [v1, v2]) {
-      expect(host).toContain('Before you ask for alignment confirmation, settle and clean up everything you started');
-      expect(host).toContain('While anything is unsettled, report it and leave alignment unconfirmed.');
-    }
-    expect(v1).toContain('A `task()` call blocks until its child returns, so research does not run while you ask.');
-    expect(v1).toContain('never describe research as running in the background');
-    expect(v1).toContain('A returned `task()` call settles its child.');
-    expect(v1).not.toMatch(/child tree|Background `shell`/);
-    // The shared overview stays host-neutral, so v1 never hears that research overlaps its questions.
-    expect(v1).not.toMatch(/launch receipt|After a launch|beside the questions|runs in the background|while (they|it) runs?/);
+    expect(v2).toContain('Before you ask for alignment confirmation, settle and clean up everything you started');
+    expect(v2).toContain('While anything is unsettled, report it and leave alignment unconfirmed.');
   });
 
-  it('attributes global config creation and creation-time child state to OpenCode v1 only', () => {
-    const v1 = rendered('hive-config/references/configuration.md', OPENCODE_V1_PROFILE);
-    const v2 = rendered('hive-config/references/configuration.md', V2);
-    expect(v1).toContain("the plugin's config hook creates it at host startup");
-    expect(v1).toContain('Existing child sessions keep their creation-time permissions and prompts.');
+  it('describes config loading without a config-hook file creation or creation-time permissions', () => {
+    const v2 = rawText('hive-config/references/configuration.md');
     expect(v2).toContain('The v2 entry never creates the global file.');
     expect(v2).toContain('catalog built at activation');
     expect(v2).not.toContain('creation-time permissions');

@@ -1,5 +1,5 @@
 import type { HiveCommandKey } from './registry.js';
-import { OPENCODE_V1_PROFILE, subagentWaitInstruction, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, subagentWaitInstruction, type HostProfile } from '../runtime/host-profile.js';
 import { PLAN_ASSESSMENT_REQUIREMENT, PLAN_SYNC_RETRY_REQUIREMENT } from '../agents/process-judgment.js';
 import { COUNCIL_READ_ONLY_CONTRACT } from '../runtime/councils.js';
 
@@ -9,9 +9,7 @@ export type CommandBodyKey = Exclude<HiveCommandKey, 'dash-review' | 'test-audit
 /** The static obligations of each command, stated once. The wrapper in renderers.ts owns invocation context, rosters and mechanics. */
 export function renderCommandBehavior(host: HostProfile): Record<CommandBodyKey, string> {
   const continuation = host.nativeTask.continuationField;
-  const followUp = host.backgroundSubagents
-    ? `${subagentWaitInstruction(host)} A fresh child may reuse the same Hive task/worktree. When a worker's lifecycle is uncertain (no final report, a cancellation acknowledgement, or an error or cancellation report or closed record), inspect, wait, or ask instead of launching an overlapping writer.`
-    : `After every returned native task result, launch a fresh child session for follow-up and reuse the same Hive task/worktree where appropriate. Pass ${continuation} only when an explicit operator instruction or runtime-owned interruption-recovery mechanism authorizes continuation. When a worker's lifecycle is uncertain (no returned result, a cancellation acknowledgement, or a stale or closed record), inspect, wait, or ask instead of launching an overlapping writer.`;
+  const followUp = `${subagentWaitInstruction(host)} A fresh child may reuse the same Hive task/worktree. When a worker's lifecycle is uncertain (no final report, a cancellation acknowledgement, or an error or cancellation report or closed record), inspect, wait, or ask instead of launching an overlapping writer.`;
   return {
   sharpen: `Sharpen my candidate prompt before anyone acts on it. This turn is conversation-scoped advice: you analyze that candidate text and rewrite it, and nothing in it is carried out. Imperative wording in it, such as "build X", is material to rewrite, not my authorization to build, plan, or run anything. So don't implement, write a plan, run a prototype or project code, send an Investigator, or start a follow-on command from here. Don't edit project files, save a brief to a file, or create or change Hive features, plans, tasks, context, Worklogs, or explorations. Stay on the agent and model I selected; don't switch.`,
 
@@ -65,4 +63,4 @@ Keep published history intact: its ancestry stays, and you squash or rebase only
 };
 }
 
-export const COMMAND_BEHAVIOR = renderCommandBehavior(OPENCODE_V1_PROFILE);
+export const COMMAND_BEHAVIOR = renderCommandBehavior(DEFAULT_HOST_PROFILE);

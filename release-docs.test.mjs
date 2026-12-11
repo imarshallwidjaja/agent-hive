@@ -62,7 +62,7 @@ describe('release documentation and runtime contract', () => {
   });
 
   it('keeps active runtime source free of removed admission and private-review machinery', () => {
-    const runtime = read('packages/opencode-hive/src/runtime.ts');
+    const runtime = read('packages/opencode-hive/src/v2/dispatch.ts');
     const services = read('packages/opencode-hive/src/runtime/hive-services.ts');
     const tools = read('packages/opencode-hive/src/runtime/hive-tools.ts');
     const policy = read('packages/opencode-hive/src/runtime/role-policy.ts');
@@ -79,7 +79,7 @@ describe('release documentation and runtime contract', () => {
     assert.match(policy, /hive_feature_select/);
     assert.match(services, /sourceDirectory cannot be combined with repoIds/);
     assert.match(runtime, /composeDispatchPrompt/);
-    assert.match(dispatch, /hive-route-snapshot/);
+    assert.match(dispatch, /hive-task-brief/);
   });
 
   it('keeps release guidance on the manual workflow', () => {
@@ -89,7 +89,7 @@ describe('release documentation and runtime contract', () => {
     assert.match(read('AGENTS.md'), /release:check/);
   });
 
-  it('keeps dual-host setup and authority guidance consistent with the shipped entries', () => {
+  it('keeps v2 setup and authority guidance consistent with the shipped entry', () => {
     const plugin = read('packages/opencode-hive/README.md');
     const tools = read('packages/opencode-hive/docs/HIVE-TOOLS.md');
     const guide = read('docs/OPERATOR-GUIDE.md');
@@ -97,10 +97,16 @@ describe('release documentation and runtime contract', () => {
     assert.doesNotMatch(plugin, /background orchestration and session-trace tools are not yet/);
     const manifest = JSON.parse(read('packages/opencode-hive/plugin.json'));
     assert.match(plugin, new RegExp(`${manifest.tools.length} Hive tools.*${manifest.commands.length} commands`));
-    assert.match(plugin, /\*\*5\.0\.0\*\* is the first release that serves both OpenCode hosts/);
-    assert.match(plugin, /Releases through 4\.2\.0 are v1-only/);
+    assert.match(plugin, /The plugin supports OpenCode v2 only and is qualified on \*\*2\.5\.1\*\*/);
+    assert.match(plugin, /Releases through 4\.2\.0 were v1-only/);
+    assert.doesNotMatch(plugin, /^### OpenCode v1$/m);
     assert.match(plugin, /^### OpenCode v2$/m);
-    for (const [file, text] of [['packages/opencode-hive/README.md', plugin], ['README.md', read('README.md')]]) assert.match(text, /npm install oc-arkive@7\.0\.0/, file);
+    // The registry release was qualified on 2.4.2; a 2.5.1 host installs a tarball packed from the checkout until the next release.
+    for (const [file, text] of [['packages/opencode-hive/README.md', plugin], ['README.md', read('README.md')]]) {
+      assert.match(text, /npm install oc-arkive@7\.0\.0/, file);
+      assert.match(text, /`oc-arkive@7\.0\.0` was qualified on 2\.4\.2/, file);
+      assert.match(text, /a 2\.5\.1 host installs a tarball packed from this checkout/i, file);
+    }
     assert.match(plugin, /host-side registry resolution at first use was not part of it/);
     assert.match(plugin, /"readTransport": "direct"/);
     assert.match(plugin, /"package": "\/absolute\/install\/node_modules\/oc-arkive\/dist"/);
@@ -114,13 +120,13 @@ describe('release documentation and runtime contract', () => {
     assert.match(plugin, /top-level session uses the explicit CLI\/session model/);
     assert.match(plugin, /trusted shell\/tool subprocesses/);
     assert.match(tools, /every Hive executor and the native `execute.before` hook/);
-    assert.match(tools, /each always returns `\{ success: false, reason: 'unsupported_on_host', error \}`/);
+    assert.doesNotMatch(tools, /unsupported_on_host/);
     assert.match(tools, /`shell` commands and descendant jobs it already moved to the background keep running/);
     assert.doesNotMatch(tools, /read_access\.code/);
     assert.match(tools, /`read_access` string names.*`not_configured`, `unauthorized`, `unreachable`, `wrong_location`, `wrong_instance`, `caller_unavailable` or `caller_displaced`/);
     assert.match(tools, /`target_unavailable` and `inconsistent_lookup`.*`unavailable_or_unauthorized` without `read_access`/);
     assert.match(tools, /existing native direct child whose Hive binding is missing or has no parent/);
-    assert.match(tools, /Ordinary v1 trace\/content cancellation behavior is unchanged/);
+    assert.match(tools, /Ordinary trace\/content reads stop with the calling invocation/);
     assert.match(tools, /there is no later sweeper/);
     assert.match(guide, /Never copy, merge or rename a native store/);
     assert.match(guide, /separate native config\/data\/cache home/);
@@ -129,7 +135,7 @@ describe('release documentation and runtime contract', () => {
     assert.match(guide, /does not configure native authentication/);
     assert.match(agents, /Set direct reads when `execute` is denied/);
     assert.match(agents, /existing native direct child whose Hive binding is missing or has no parent/);
-    assert.match(agents, /5\.0\.0 is the first dual-host release; releases through 4\.2\.0 are v1-only/);
+    assert.match(agents, /the plugin supports OpenCode v2 only and qualifies it on 2\.5\.1/);
   });
 
   it('retires pre-release v2 wording and keeps host setup links on their canonical anchor', () => {
@@ -152,14 +158,14 @@ describe('release documentation and runtime contract', () => {
     }
   });
 
-  it('provisions Hive configuration in the new home before the host handover starts the new host', () => {
+  it('provisions Hive configuration in the new home before the move from v1 starts the v2 host', () => {
     const guide = read('docs/OPERATOR-GUIDE.md');
-    const steps = guide.split('To hand over one project sequentially:\n\n')[1].split('\n\n')[0].split('\n');
+    const steps = guide.split('to a v2 host:\n\n')[1].split('\n\n')[0].split('\n');
     steps.forEach((step, index) => assert.ok(step.startsWith(`${index + 1}. `), step));
     const indexOf = (pattern) => steps.findIndex((step) => pattern.test(step));
-    const home = indexOf(/^\d+\. Give the other host a separate native config\/data\/cache home before you start it/);
+    const home = indexOf(/^\d+\. Give the v2 host a separate native config\/data\/cache home before you start it/);
     const config = indexOf(/^\d+\. Provision Agent Hive's own configuration in that home before the first start.*agent_hive\.json/);
-    const start = indexOf(/^\d+\. Start the other host/);
+    const start = indexOf(/^\d+\. Start the v2 host/);
     assert.ok(home >= 0 && config > home && start > config, `home ${home}, config ${config}, start ${start}`);
     assert.doesNotMatch(steps[start], /agent_hive\.json.*(copy|recreate)/);
   });

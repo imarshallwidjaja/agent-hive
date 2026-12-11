@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { independentBatchWait, renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PROCESS_JUDGMENT_PROMPT, REVIEW_HANDOFF_PROMPT } from './process-judgment.js';
 import { renderPrimaryExplorationPrompt } from './exploration-guidance.js';
@@ -211,7 +211,7 @@ Refresh \`context/overview.md\` as the primary human-facing review surface, whil
 `;
 }
 
-export const ARCHITECT_BEE_PROMPT = renderArchitectBeePrompt(OPENCODE_V1_PROFILE);
+export const ARCHITECT_BEE_PROMPT = renderArchitectBeePrompt(DEFAULT_HOST_PROFILE);
 
 export const architectBeeAgent = {
   name: 'Architect (Planner)',

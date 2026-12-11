@@ -14,7 +14,7 @@ import { createV2Summarizer, createV2TraceOperations, createV2TraceSource, regis
 import type { V2Catalog } from './registration.js';
 
 // The v2 trace source owns its native mapping, complete-history paging, authorization and in-process summarizer.
-// The shared engine contracts (cursors, refs, recovery rules) are owned by task-trace.test.ts; these tests drive
+// The shared engine contracts (cursors, refs, recovery rules) are owned by trace/engine.test.ts; these tests drive
 // them through the v2 source to show the same contracts hold over v2 records.
 
 type Raw = Record<string, unknown>;
@@ -159,7 +159,7 @@ function summarizerContext(options: {
       }),
       create: (input: any) => Effect.suspend(() => {
         created.push(input);
-        return options.create?.(input, created.length) ?? Effect.succeed({ id: input.id ?? `ses_summary_${created.length}` });
+        return options.create?.(input, created.length) ?? Effect.succeed({ id: input.id });
       }),
       generate: ({ sessionID, prompt }: { sessionID: string; prompt: string }) => Effect.gen(function* () {
         // Like the host, the request runs on the session's own model, else on the host default (no variant).
@@ -411,8 +411,8 @@ describe('v2 compaction messages', () => {
     const error = { type: 'provider', message: 'context window exceeded', status: 400 };
     const snapshot = v2Snapshot([compaction('msg_c1', 'running'), compaction('msg_c2', 'failed', { error })]);
     expect(snapshot.messages).toEqual([
-      { id: 'msg_c1', role: 'assistant', closed: false, summary: false, parts: [{ kind: 'compaction', index: -1 }] },
-      { id: 'msg_c2', role: 'assistant', closed: true, summary: false, error, parts: [{ kind: 'compaction', index: -1 }] },
+      { id: 'msg_c1', role: 'assistant', closed: false, parts: [{ kind: 'compaction', index: -1 }] },
+      { id: 'msg_c2', role: 'assistant', closed: true, error, parts: [{ kind: 'compaction', index: -1 }] },
     ]);
 
     const base = [user('msg_u1', 'Implement the task.'), assistant('msg_a1', [read('call_before')])];

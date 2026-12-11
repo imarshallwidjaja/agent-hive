@@ -27,11 +27,10 @@ import { ARCHITECT_PLANNING_BASES, ROUTING_BASES, agentPermission, createRolePol
  */
 export const UNIVERSAL_AUTO_LOAD_SKILL = 'unslop';
 
-/** One registered Hive agent as both hosts describe it before translating to their own configuration shape. */
+/** One registered Hive agent as described before translating to the host's configuration shape. */
 export type HiveAgentEntry = Omit<RuntimeSubagentConfig, 'mode'> & {
   mode: 'primary' | 'subagent' | 'all';
   hidden?: boolean;
-  permission: NonNullable<RuntimeSubagentConfig['permission']>;
 };
 
 /** Hive's base role and configured presentation for one agent, before a host checks whether it can call it. */
@@ -48,7 +47,7 @@ type DeclaredCatalogIsNotCommandInput = AssertFalse<RoleCatalog['declaredAgents'
 /**
  * Every Hive agent with its composed instructions, for one host. `prompt` is the agent's own prompt; agents
  * without one carry their instructions in `requestPrompts`, which the host adds at request time on top of its
- * default prompt (v1 parity for the orchestrators and Forager).
+ * default prompt.
  */
 export type RoleCatalog = {
   agents: Record<string, HiveAgentEntry>;
@@ -64,15 +63,14 @@ export type RoleCatalog = {
 };
 
 /**
- * The skills a host can offer, by name. A host that discovers skills on the filesystem passes the materializer's
- * result; one that has a live skill catalog passes that catalog, so guidance follows what the agent can load.
+ * The skills an agent can load now, read from the host's live skill catalog, and the bundled skills Hive
+ * configuration disabled, so guidance follows what the agent can load.
  */
 export type SkillLookups = {
   nativeSkillsByName: ReadonlyMap<string, NativeSkillIdentity>;
   nativeSkillsById?: ReadonlyMap<string, NativeSkillIdentity>;
   ambiguousNames?: ReadonlyMap<string, readonly string[]>;
-  skillsByName: ReadonlyMap<string, NativeSkillIdentity>;
-  skipped: ReadonlyArray<{ name: string; reason: string }>;
+  skipped: ReadonlyArray<{ name: string; reason: 'disabled' }>;
 };
 
 type Warn = (message: string) => void;
@@ -82,19 +80,17 @@ type Warn = (message: string) => void;
  * configured may also be an exact catalog id, because the operator chose that entry.
  */
 function buildAutoLoadSkillsPromptAppendix(host: HostProfile, agentName: string, configured: readonly string[], skills: SkillLookups, warn: Warn, implicit: readonly string[] = []): string {
-  const skipped = new Map(skills.skipped.map((entry) => [entry.name, entry]));
+  const skipped = new Set(skills.skipped.map((entry) => entry.name));
   const names = [...new Set([...implicit, ...configured])].flatMap((skillId) => {
     const ambiguous = skills.ambiguousNames?.get(skillId);
     const byId = configured.includes(skillId) ? skills.nativeSkillsById?.get(skillId) : undefined;
-    const skill = skills.nativeSkillsByName.get(skillId) ?? byId ?? skills.skillsByName.get(skillId);
+    const skill = skills.nativeSkillsByName.get(skillId) ?? byId;
     if (!ambiguous && skill) return [skill];
     // An operator who disables the universal skill has chosen; repeating that for every role would only be noise.
-    if (!ambiguous && skillId === UNIVERSAL_AUTO_LOAD_SKILL && skipped.get(skillId)?.reason === 'disabled') return [];
+    if (!ambiguous && skillId === UNIVERSAL_AUTO_LOAD_SKILL && skipped.has(skillId)) return [];
     const reason = ambiguous ? `multiple user skills share this name (ids: ${ambiguous.join(', ')}); specify an exact catalog id`
-      : skipped.get(skillId)?.reason === 'disabled'
-      ? 'it is disabled in Hive config'
-      : skipped.get(skillId)?.reason === 'url-scan-incomplete'
-        ? 'configured skills URLs could not be fully scanned for conflicts during this config-hook run'
+      : skipped.has(skillId)
+        ? 'it is disabled in Hive config'
         : 'it was not found in OpenCode native skill discovery or eligible Hive bundled skills';
     warn(`[hive] Auto-load skill "${skillId}" was not added to guidance for agent "${agentName}" because ${reason}.`);
     return [];
@@ -129,10 +125,9 @@ const REQUEST_PROMPT_AGENTS = new Set<BuiltInRole>(['hive-master', 'swarm-orches
 
 /**
  * Composes every Hive role and configured custom agent for one host profile from the global Hive configuration.
- * With `skills`, each prompt carries its skill guidance (v1, which knows its skills when it builds). Without
- * them the prompts omit it and the host adds `skillGuidance` once it can see its skill catalog.
+ * The prompts omit skill guidance; the host adds `skillGuidance` once it can see its skill catalog.
  */
-export function buildRoleCatalog(host: HostProfile, configService: ConfigService, skills?: SkillLookups): RoleCatalog {
+export function buildRoleCatalog(host: HostProfile, configService: ConfigService): RoleCatalog {
   const systemPrompt = renderHiveSystemPrompt(host);
   const custom = configService.getCustomAgentConfigs();
   const policy = createRolePolicy(custom);
@@ -168,7 +163,7 @@ export function buildRoleCatalog(host: HostProfile, configService: ConfigService
   // A role with its own prompt replaces the host's system prompt, so it also carries the host facts that prompt held.
   const hostFacts = renderBackgroundReportFact(host);
   const prompts = Object.fromEntries(Object.entries(sources).map(([name, { body, routing = '' }]) =>
-    [name, body + (REQUEST_PROMPT_AGENTS.has(name as BuiltInRole) ? '' : hostFacts) + (skills ? skillGuidance(name, skills) : '') + routing])) as Record<BuiltInRole, string>;
+    [name, body + (REQUEST_PROMPT_AGENTS.has(name as BuiltInRole) ? '' : hostFacts) + routing])) as Record<BuiltInRole, string>;
   const requestPrompts = new Map<string, string>();
   const mk = (name: BuiltInRole, mode: HiveAgentEntry['mode'], description: string): HiveAgentEntry => {
     const settings = configService.getAgentConfig(name);
@@ -192,17 +187,11 @@ export function buildRoleCatalog(host: HostProfile, configService: ConfigService
     'dash-reviewer': { ...mk('dash-reviewer', 'primary', 'Dash Reviewer - Read-only implementation review orchestrator.'), hidden: true },
     'vulnerability-review-primary': { ...mk('vulnerability-review-primary', 'primary', 'Private vulnerability review orchestrator.'), hidden: true },
   };
-  // A custom agent's own auto-load names follow its base prompt, which already carries the base role's names and the universal skill.
-  const customAutoLoad = skills ? Object.fromEntries(Object.entries(custom).map(([name, config]) => {
-    const inherited = configService.getAgentConfig(config.baseAgent).autoLoadSkills ?? [];
-    return [name, buildAutoLoadSkillsPromptAppendix(host, name, (config.autoLoadSkills ?? []).filter((skill) => skill !== UNIVERSAL_AUTO_LOAD_SKILL && !inherited.includes(skill)), skills, console.warn)];
-  })) : {};
   const customAgents = buildCustomSubagents({
     customAgents: custom,
     baseAgents: agents as Record<string, RuntimeSubagentConfig>,
     // A custom agent on a request-prompt base inherits that base's canonical request prompt, whichever bases those are.
     baseRuntimePrompts: Object.fromEntries(requestPrompts),
-    autoLoadSkillAppendices: customAutoLoad,
     registerRuntimePrompt: (name, prompt) => requestPrompts.set(name, prompt),
   });
   Object.assign(agents, customAgents);

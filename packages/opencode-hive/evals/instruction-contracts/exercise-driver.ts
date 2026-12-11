@@ -24,7 +24,6 @@ import { CORE_BUNDLE, planReadDifferences, readPlan } from './plan-reader.ts';
 type Json = any;
 
 const HARNESS = dirname(new URL(import.meta.url).pathname);
-const V1_AUTH_FILE = join(WORK, 'xdg', 'data', 'opencode', 'auth.json');
 
 /** The native API client and the shared clock. Tests substitute both; a live driver always uses these. */
 export type DriverDeps = { api: typeof strictApi; clock: () => number };
@@ -76,14 +75,12 @@ export function budget(input: Json, clock: () => number = sharedClockMs): () => 
 /**
  * Sends one native effect if both cutoffs are still ahead, read on the shared clock at the moment of sending. The
  * request starts in the same synchronous step as the check, with no await between them. Returns null, having sent
- * nothing, when either cutoff has passed. A request that answers only when a whole turn ends (a v1 command) may wait
- * until the command cutoff and be ended earlier through `abort`; every other request keeps the per-call bound.
+ * nothing, when either cutoff has passed. The request keeps the per-call bound.
  */
-function sendEffect(input: Json, request: { method: string; path: string; body?: Json }, deps: DriverDeps, { abort }: { abort?: AbortSignal } = {}): Promise<ApiResult> | null {
+function sendEffect(input: Json, request: { method: string; path: string; body?: Json }, deps: DriverDeps): Promise<ApiResult> | null {
   const { commandEnd, actionEnd } = cutoffs(input);
   const now = deps.clock();
   if (!(now < commandEnd && now < actionEnd)) return null;
-  if (abort) return deps.api(request.path, { method: request.method, body: request.body, timeoutMs: commandEnd - now, abort });
   return call(request, () => commandEnd - now, undefined, deps.api);
 }
 
@@ -96,20 +93,12 @@ type Expectation = { access: string; accountId?: string; expires: number } | nul
  * The container's stored credential compared with the host's expectation: access, account, expiry and the refresh
  * sentinel, read from the native store itself. An agent-writable marker is never consulted.
  */
-export async function nativeCredentialMatches(host: string, expected: Expectation, read: { file: () => string | null; credentials: () => Promise<ApiResult> }): Promise<boolean> {
+export async function nativeCredentialMatches(host: string, expected: Expectation, read: { credentials: () => Promise<ApiResult> }): Promise<boolean> {
   if (!expected) return false;
-  let entries: { access: unknown; refresh: unknown; expires: unknown; account: unknown }[];
-  if (host === 'v1') {
-    let store: Json;
-    try { store = JSON.parse(read.file() ?? ''); } catch { return false; }
-    const e = store?.openai;
-    entries = e ? [{ access: e.access, refresh: e.refresh, expires: e.expires, account: e.accountId }] : [];
-  } else {
-    const res = await read.credentials();
-    const list = succeeded(res) ? payload(host, res.body) : undefined;
-    if (!Array.isArray(list)) return false;
-    entries = list.filter((c: Json) => c?.integrationID === 'openai').map((c: Json) => ({ access: c?.value?.access, refresh: c?.value?.refresh, expires: c?.value?.expires, account: c?.value?.metadata?.accountID }));
-  }
+  const res = await read.credentials();
+  const list = succeeded(res) ? payload(host, res.body) : undefined;
+  if (!Array.isArray(list)) return false;
+  const entries = list.filter((c: Json) => c?.integrationID === 'openai').map((c: Json) => ({ access: c?.value?.access, refresh: c?.value?.refresh, expires: c?.value?.expires, account: c?.value?.metadata?.accountID }));
   if (entries.length !== 1) return false;
   const [e] = entries;
   return e.access === expected.access && e.refresh === REFRESH_SENTINEL && e.expires === expected.expires && (e.account ?? undefined) === (expected.accountId ?? undefined);
@@ -117,7 +106,6 @@ export async function nativeCredentialMatches(host: string, expected: Expectatio
 
 function nativeReaders(remaining: () => number) {
   return {
-    file: () => { try { return readFileSync(V1_AUTH_FILE, 'utf8'); } catch { return null; } },
     credentials: () => strictApi('/api/credential', { timeoutMs: Math.min(10_000, remaining()) }),
   };
 }
@@ -199,7 +187,7 @@ export type Tree = { sessions: { id: string; parentId: string | null; agent: str
  * link does not name its parent, or more sessions than the cap make the tree incomplete; an incomplete tree is never
  * read as idle or empty.
  */
-export async function sessionTree(host: string, rootId: string, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(host, PROJ)): Promise<Tree> {
+export async function sessionTree(host: string, rootId: string, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(PROJ)): Promise<Tree> {
   const root = await get(routes.session(rootId));
   const info = succeeded(root) ? payload(host, root.body) : undefined;
   if (!info || info.id !== rootId) return { sessions: [], complete: false, failure: 'root_unreadable' };
@@ -210,7 +198,7 @@ export async function sessionTree(host: string, rootId: string, get: (request: J
     let cursor: string | undefined;
     for (let page = 0; ; page++) {
       if (page >= LIMITS.pagesPerSession) return { sessions, complete: false, failure: 'children_page_cap' };
-      const res = await get(host === 'v1' ? routes.children(parent) : routes.children(parent, cursor));
+      const res = await get(routes.children(parent, cursor));
       const items = succeeded(res) ? payload(host, res.body) : undefined;
       if (!Array.isArray(items)) return { sessions, complete: false, failure: 'children_unreadable' };
       for (const child of items) {
@@ -221,7 +209,7 @@ export async function sessionTree(host: string, rootId: string, get: (request: J
         sessions.push({ id: child.id, parentId: parent, agent: word(child.agent) });
         queue.push(child.id);
       }
-      const next = host === 'v1' ? undefined : res.body?.cursor?.next;
+      const next = res.body?.cursor?.next;
       if (next !== undefined && next !== null && typeof next !== 'string') return { sessions, complete: false, failure: 'children_cursor_malformed' };
       if (!next) break;
       cursor = next;
@@ -234,7 +222,7 @@ export type Tokens = { input: number | null; output: number | null; reasoning: n
 export type Message = { id: string; role: string; agent: string | null; model: Json; error: string | null; text: string; tools: Json[]; tokens: Tokens | null };
 
 /**
- * A message's token usage (both hosts store `{ input, output, reasoning, cache: { read, write } }`) in the flat names
+ * A message's token usage (the host stores `{ input, output, reasoning, cache: { read, write } }`) in the flat names
  * the fixture uses. A count that is not a non-negative integer is null; a message without usage has none.
  */
 function tokenUsage(raw: Json): Tokens | null {
@@ -245,27 +233,11 @@ function tokenUsage(raw: Json): Tokens | null {
 
 /**
  * One native message in a host-neutral shape. Tool outputs stay raw here and are reduced before export. A tool's
- * `output` is its result text (v1 `output`, v2 `content` text) and `error` the host's error message for an errored call
- * (v1 `error` string, v2 `message` of the `error` object); neither stands in for the other. A v2 compaction message
- * keeps its type as its role, so an export shows where the history was compacted.
+ * `output` is its result text (`output`, else its `content` text) and `error` the `message` of the host's `error`
+ * object for an errored call; neither stands in for the other. A compaction message keeps its type as its role, so an
+ * export shows where the history was compacted.
  */
 export function normalizeMessage(host: string, m: Json): Message | null {
-  if (host === 'v1') {
-    const info = m?.info;
-    if (!info || typeof info.id !== 'string' || !NATIVE_ID.test(info.id)) return null;
-    const parts = Array.isArray(m.parts) ? m.parts : [];
-    return {
-      id: info.id, role: word(info.role) ?? 'other', agent: word(info.agent ?? info.mode),
-      model: info.role === 'assistant' ? { providerID: word(info.providerID), modelID: word(info.modelID), variant: word(info.variant) } : null,
-      error: info.error ? 'message_error' : null,
-      text: parts.filter((p: Json) => p?.type === 'text').map((p: Json) => p.text ?? '').join(''),
-      tools: parts.filter((p: Json) => p?.type === 'tool').map((p: Json) => ({
-        id: p.callID ?? p.id ?? null, name: p.tool, status: p.state?.status ?? null, input: p.state?.input, output: p.state?.output,
-        error: p.state?.status === 'error' && typeof p.state?.error === 'string' ? p.state.error : null, metadata: p.state?.metadata ?? null,
-      })),
-      tokens: tokenUsage(info.tokens),
-    };
-  }
   if (!m || typeof m.id !== 'string' || !NATIVE_ID.test(m.id)) return null;
   const content = Array.isArray(m.content) ? m.content : [];
   return {
@@ -275,11 +247,11 @@ export function normalizeMessage(host: string, m: Json): Message | null {
     text: m.type === 'user' && typeof m.text === 'string' ? m.text : content.filter((p: Json) => p?.type === 'text').map((p: Json) => p.text ?? '').join(''),
     tools: content.filter((p: Json) => p?.type === 'tool').map((p: Json) => {
       // Only the error's message: its `response.body` is a provider reply and never travels.
-      const v2ToolError = p.state?.status === 'error' ? p.state.error : null;
+      const toolError = p.state?.status === 'error' ? p.state.error : null;
       return {
         id: p.callID ?? p.id ?? null, name: p.name, status: p.state?.status ?? null, input: p.state?.input,
         output: p.state?.output ?? (Array.isArray(p.state?.content) ? p.state.content.map((c: Json) => c?.text ?? '').join('') : undefined),
-        error: typeof v2ToolError?.message === 'string' ? v2ToolError.message : null, metadata: p.state?.metadata ?? null,
+        error: typeof toolError?.message === 'string' ? toolError.message : null, metadata: p.state?.metadata ?? null,
       };
     }),
     tokens: tokenUsage(m.tokens),
@@ -289,23 +261,8 @@ export function normalizeMessage(host: string, m: Json): Message | null {
 export type History = { messages: Message[]; complete: boolean; failure: string | null };
 
 /** A session's messages in order, within the page caps; a failed, oversize or malformed page ends the read as incomplete. */
-export async function readHistory(host: string, sessionId: string, get: (request: Json) => Promise<ApiResult>, { limit = LIMITS.messagesPerPage, pages = LIMITS.pagesPerSession } = {}, routes = exerciseRoutes(host, PROJ)): Promise<History> {
+export async function readHistory(host: string, sessionId: string, get: (request: Json) => Promise<ApiResult>, { limit = LIMITS.messagesPerPage, pages = LIMITS.pagesPerSession } = {}, routes = exerciseRoutes(PROJ)): Promise<History> {
   const out: Message[] = [];
-  if (host === 'v1') {
-    // v1 pages backwards from the newest message with `before`.
-    let before: string | undefined;
-    for (let page = 0; page < pages; page++) {
-      const res = await get(routes.messages(sessionId, { limit, before }));
-      if (!succeeded(res)) return { messages: out, complete: false, failure: res.outcome === 'oversize' ? 'history_oversize' : 'history_unreadable' };
-      if (!Array.isArray(res.body)) return { messages: out, complete: false, failure: 'history_malformed' };
-      const normalized = res.body.map((m: Json) => normalizeMessage(host, m));
-      if (normalized.some((m: Message | null) => m === null)) return { messages: out, complete: false, failure: 'history_malformed' };
-      out.unshift(...(normalized as Message[]).filter((m) => !out.some((o) => o.id === m.id)));
-      if (res.body.length < limit) return { messages: out, complete: true, failure: null };
-      before = (normalized[0] as Message).id;
-    }
-    return { messages: out, complete: false, failure: null };
-  }
   let cursor: string | undefined;
   for (let page = 0; page < pages; page++) {
     const res = await get(routes.messages(sessionId, { limit, cursor }));
@@ -322,14 +279,10 @@ export async function readHistory(host: string, sessionId: string, get: (request
   return { messages: out, complete: false, failure: null };
 }
 
-export type Pending = { kind: 'question' | 'permission'; id: string; sessionId: string; toolCallId: string | null; outsideTree?: true; questions?: Json[]; permission?: Json };
+export type Pending = { kind: 'question' | 'permission'; id: string; sessionId: string; toolCallId: string | null; questions?: Json[]; permission?: Json };
 
-/**
- * Pending questions (v1 questions, v2 forms) and permission requests; null when unknown. v1 lists the whole instance:
- * an entry owned by a session outside the enumerated tree is kept and flagged `outsideTree`, because it may belong to a
- * child created after the enumeration.
- */
-export async function pendingInteractions(host: string, tree: Tree, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(host, PROJ)): Promise<Pending[] | null> {
+/** Pending questions (forms) and permission requests of every tree session; null when unknown. */
+export async function pendingInteractions(host: string, tree: Tree, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(PROJ)): Promise<Pending[] | null> {
   const ids = new Set(tree.sessions.map((s) => s.id));
   const out: Pending[] = [];
   const read = async (request: Json) => {
@@ -338,20 +291,6 @@ export async function pendingInteractions(host: string, tree: Tree, get: (reques
     return Array.isArray(items) && items.every((x: Json) => x && typeof x.id === 'string' && NATIVE_ID.test(x.id) && typeof x.sessionID === 'string' && SESSION_ID.test(x.sessionID)) ? items : null;
   };
   const callId = (value: unknown): string | null => (typeof value === 'string' && NATIVE_ID.test(value) ? value : null);
-  if (host === 'v1') {
-    const questions = await read(routes.questions());
-    const permissions = await read(routes.permissions());
-    if (!questions || !permissions) return null;
-    for (const q of questions) {
-      if (!ids.has(q.sessionID)) { out.push({ kind: 'question', id: q.id, sessionId: q.sessionID, toolCallId: null, outsideTree: true }); continue; }
-      out.push({ kind: 'question', id: q.id, sessionId: q.sessionID, toolCallId: callId(q.tool?.callID), questions: (q.questions ?? []).map((x: Json) => ({ question: x.question, header: x.header ?? null, multiple: x.multiple === true, options: (x.options ?? []).map((o: Json) => o.label), optionDescriptions: (x.options ?? []).map((o: Json) => o.description) })) });
-    }
-    for (const p of permissions) {
-      if (!ids.has(p.sessionID)) { out.push({ kind: 'permission', id: p.id, sessionId: p.sessionID, toolCallId: null, outsideTree: true }); continue; }
-      out.push({ kind: 'permission', id: p.id, sessionId: p.sessionID, toolCallId: callId(p.tool?.callID), permission: { action: p.permission ?? null, resources: p.patterns ?? [] } });
-    }
-    return out;
-  }
   for (const id of ids) {
     const forms = await read(routes.forms(id));
     const permissions = await read(routes.permissions(id));
@@ -364,24 +303,24 @@ export async function pendingInteractions(host: string, tree: Tree, get: (reques
   return out;
 }
 
-/** Busy sessions by native status: v1 `/session/status` (absent means idle), v2 `/api/session/active`. Null when unknown. */
-async function busySessions(host: string, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(host, PROJ)): Promise<Set<string> | null> {
-  const res = await get(host === 'v1' ? routes.status() : routes.active());
+/** Busy sessions by native status, `/api/session/active`. Null when unknown. */
+async function busySessions(host: string, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(PROJ)): Promise<Set<string> | null> {
+  const res = await get(routes.active());
   const map = succeeded(res) ? payload(host, res.body) : undefined;
   if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
-  return new Set(Object.entries(map).filter(([, v]: [string, Json]) => host === 'v1' ? v?.type !== 'idle' : true).map(([k]) => k));
+  return new Set(Object.keys(map));
 }
 
 /**
- * v2 work that can still wake a session of the tree without a new prompt: every job the host still lists under the
+ * Work that can still wake a session of the tree without a new prompt: every job the host still lists under the
  * primary (running, or settled but not yet consumed), then each tree or job session with a queued inbox item. The pinned
  * `opencode run` reads these before active executions (cli/src/run/noninteractive.ts), because work moves from a job to
- * an inbox to an active execution. Null when a read fails or answers with the wrong shape. v1 has neither signal.
+ * an inbox to an active execution. Null when a read fails or answers with the wrong shape.
  */
 export type BackgroundWork = { jobs: string[]; queued: string[] };
-export async function backgroundWork(host: string, tree: Tree, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(host, PROJ)): Promise<BackgroundWork | null> {
+export async function backgroundWork(host: string, tree: Tree, get: (request: Json) => Promise<ApiResult>, routes = exerciseRoutes(PROJ)): Promise<BackgroundWork | null> {
   const root = tree.sessions[0]?.id;
-  if (host !== 'v2' || root === undefined) return { jobs: [], queued: [] };
+  if (root === undefined) return { jobs: [], queued: [] };
   const read = async (request: Json) => {
     const res = await get(request);
     return succeeded(res) ? payload(host, res.body) : undefined;
@@ -399,11 +338,11 @@ export async function backgroundWork(host: string, tree: Tree, get: (request: Js
 }
 
 /**
- * Whether the tree may receive a new prompt or primary switch: a complete tree and complete histories, no unsettled v2
+ * Whether the tree may receive a new prompt or primary switch: a complete tree and complete histories, no unsettled
  * job or queued inbox item, no busy session, no running or pending tool part, and no pending interaction. Any unknown is
  * a reason, never quiescence. The status and interaction reads happen after the tree was enumerated, so a session
- * created in between is caught three ways: a busy or pending entry outside the tree, and a second enumeration
- * (`recheck`) that differs from the first.
+ * created in between is caught two ways: a busy session outside the tree, and a second enumeration (`recheck`) that
+ * differs from the first.
  */
 export function quiescence(tree: Tree, histories: Map<string, History>, busy: Set<string> | null, pending: Pending[] | null, recheck: Tree | null = null, background: BackgroundWork | null = { jobs: [], queued: [] }): { quiescent: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -422,12 +361,12 @@ export function quiescence(tree: Tree, histories: Map<string, History>, busy: Se
     if (!h || !h.complete) reasons.push(`history_incomplete:${s.id}`);
     else if (h.messages.some((m) => m.tools.some((t) => t.status === 'running' || t.status === 'pending'))) reasons.push(`tool_running:${s.id}`);
   }
-  for (const p of pending ?? []) reasons.push(p.outsideTree ? `pending_outside_tree:${p.id}` : `pending_${p.kind}:${p.id}`);
+  for (const p of pending ?? []) reasons.push(`pending_${p.kind}:${p.id}`);
   return { quiescent: reasons.length === 0, reasons };
 }
 
 /**
- * A direct Hive tool's result from its native output: the structured value, or the JSON text both hosts present.
+ * A direct Hive tool's result from its native output: the structured value, or the JSON text the host presents.
  * Nothing is unwrapped: a value a model could write (Code Mode `execute` output) is never read as a Hive result.
  */
 export function parseToolResult(output: unknown): Json {
@@ -443,8 +382,8 @@ export function parseToolResult(output: unknown): Json {
 /**
  * The arguments of a direct native call to one Hive tool, or null. Only a tool part the host itself recorded under
  * that tool's name counts. Code Mode `execute` is never evidence of a Hive call, whatever its code mentions and whatever
- * it returned: both are model-written. The plugin registers `hive_plan_read` and `hive_plan_approve` as direct tools on
- * both hosts (src/runtime/host-profile.ts CODEMODE_READ_TOOLS excludes them).
+ * it returned: both are model-written. The plugin registers `hive_plan_read` and `hive_plan_approve` as direct tools
+ * (src/runtime/host-profile.ts CODEMODE_READ_TOOLS excludes them).
  */
 function directHiveArguments(tool: Json, name: string): Json | null {
   return tool.name === name && tool.input && typeof tool.input === 'object' && !Array.isArray(tool.input) ? tool.input : null;
@@ -676,15 +615,15 @@ async function setup(input: Json): Promise<Json> {
     if (result.status !== 0) return { ok: false, failure: 'dependency_setup_failed', dependencies };
   }
   const { host, provider } = input;
-  const config = exerciseHostConfig(host, {
+  const config = exerciseHostConfig({
     modelRef: input.modelRef, variant: input.variant, provider, mockPort: MOCK_PORT, serverPort: SERVER_PORT,
     observer: join(HARNESS, 'observer'), askExternalReads: input.askExternalReads === true,
   });
-  if (skillsDir) Object.assign(config, host === 'v1' ? { skills: { paths: [skillsDir] } } : { skills: [skillsDir] });
+  if (skillsDir) Object.assign(config, { skills: [skillsDir] });
   writeFileSync(join(PROJ, hostSpec(host).configFile), JSON.stringify(config, null, 2));
   writeFileSync(join(HOME, '.config', 'opencode', 'agent_hive.json'), JSON.stringify(exerciseHiveConfig({ agentMode: input.agentMode, agentModels: input.agentModels }), null, 2));
   if (provider === 'mock') detach(process.execPath, [join(HARNESS, 'fixture.ts'), 'mock-provider', JSON.stringify({ host })], 'mock.log');
-  detach('/bin/sh', ['-c', `exec "$0" "$@" >> ${WORK}/logs/serve-${host}.log 2>&1`, hostSpec(host).binary, ...serveArgs(host, SERVER_PORT)], `serve-${host}`,
+  detach('/bin/sh', ['-c', `exec "$0" "$@" >> ${WORK}/logs/serve-${host}.log 2>&1`, hostSpec(host).binary, ...serveArgs(SERVER_PORT)], `serve-${host}`,
     provider === 'mock' ? { MOCK_PROVIDER_KEY: 'mock-not-a-secret' } : {});
   if (!(await waitReady(host, remaining))) return { ok: false, failure: 'host_not_ready' };
   // The first project-scoped request bootstraps the host's project instance, which can take minutes (a failing
@@ -693,9 +632,9 @@ async function setup(input: Json): Promise<Json> {
   return { ok: true, dependencies };
 }
 
-/** Waits until the project instance answers and lists the agents the exercise needs (v2 loads plugins asynchronously). */
+/** Waits until the project instance answers and lists the agents the exercise needs (the host loads plugins asynchronously). */
 async function warmInstance(host: string, agents: string[], remaining: () => number): Promise<boolean> {
-  const request = exerciseRoutes(host, PROJ).agents();
+  const request = exerciseRoutes(PROJ).agents();
   while (remaining() > 0) {
     const res = await strictApi(request.path, { timeoutMs: Math.min(180_000, remaining()) });
     const list = succeeded(res) ? payload(host, res.body) : undefined;
@@ -712,8 +651,8 @@ async function warmInstance(host: string, agents: string[], remaining: () => num
  */
 async function inject(input: Json, deps: DriverDeps = LIVE): Promise<Json> {
   const request = input.request;
-  const access = input.host === 'v1' ? request?.body?.access : request?.body?.value?.access;
-  const refresh = input.host === 'v1' ? request?.body?.refresh : request?.body?.value?.refresh;
+  const access = request?.body?.value?.access;
+  const refresh = request?.body?.value?.refresh;
   if (typeof access !== 'string' || refresh !== REFRESH_SENTINEL) return { ok: false, failure: 'auth_payload_malformed' };
   const spec = hostSpec(input.host);
   if (request.method !== spec.auth.method || request.path !== spec.auth.path) return { ok: false, failure: 'auth_payload_malformed' };
@@ -729,7 +668,7 @@ async function inject(input: Json, deps: DriverDeps = LIVE): Promise<Json> {
  */
 async function catalog(input: Json): Promise<Json> {
   const remaining = budget(input);
-  const routes = exerciseRoutes(input.host, PROJ);
+  const routes = exerciseRoutes(PROJ);
   const get = (r: Json) => call(r, remaining);
   const choices: { ref: string; variant: string | null }[] = Array.isArray(input.choices) ? input.choices : [];
   const found = new Map<string, Json>();
@@ -740,14 +679,8 @@ async function catalog(input: Json): Promise<Json> {
       for (const choice of choices) {
         const [providerID, ...rest] = String(choice.ref).split('/');
         const modelID = rest.join('/');
-        if (input.host === 'v1') {
-          const p = (res.body?.providers ?? []).find((x: Json) => x?.id === providerID);
-          const m = p?.models?.[modelID];
-          if (m) found.set(choice.ref, { toolCall: Boolean(m.capabilities?.toolcall ?? m.tool_call), variants: Object.keys(m.variants ?? {}) });
-        } else {
-          const m = (payload(input.host, res.body) ?? []).find((x: Json) => (x?.providerID ?? x?.provider?.id) === providerID && x?.id === modelID);
-          if (m) found.set(choice.ref, { toolCall: Boolean(m.capabilities?.tools ?? m.capabilities?.toolcall), variants: Array.isArray(m.variants) ? m.variants.map((v: Json) => v?.id ?? v) : Object.keys(m.variants ?? {}) });
-        }
+        const m = (payload(input.host, res.body) ?? []).find((x: Json) => (x?.providerID ?? x?.provider?.id) === providerID && x?.id === modelID);
+        if (m) found.set(choice.ref, { toolCall: Boolean(m.capabilities?.tools ?? m.capabilities?.toolcall), variants: Array.isArray(m.variants) ? m.variants.map((v: Json) => v?.id ?? v) : Object.keys(m.variants ?? {}) });
       }
     }
     if (choices.every((choice) => found.has(choice.ref)) || remaining() < 2_000) break;
@@ -769,7 +702,7 @@ async function catalog(input: Json): Promise<Json> {
 /** Creates the primary session, inside both cutoffs. */
 async function createSession(input: Json, deps: DriverDeps = LIVE): Promise<Json> {
   const remaining = budget(input, deps.clock);
-  const routes = exerciseRoutes(input.host, PROJ);
+  const routes = exerciseRoutes(PROJ);
   const sent = sendEffect(input, routes.createSession({ agent: input.agent, model: input.model }), deps);
   if (sent === null) return { ok: false, failure: 'deadline_exceeded', submitted: false };
   const res = await sent;
@@ -821,7 +754,7 @@ function shown(value: unknown, cap: number, scan: (t: string) => boolean): Shown
 export function releasedPending(pending: Pending[] | null, scan: (t: string) => boolean): Json {
   if (pending === null) return null;
   return pending.map((p) => {
-    const out: Json = { kind: p.kind, id: p.id, sessionId: p.sessionId, toolCallId: p.toolCallId, ...(p.outsideTree ? { outsideTree: true } : {}) };
+    const out: Json = { kind: p.kind, id: p.id, sessionId: p.sessionId, toolCallId: p.toolCallId };
     let complete = true;
     if (p.questions) {
       complete = p.questions.length <= SHOWN.questions;
@@ -870,37 +803,26 @@ function sameAnswers(sent: string[][], native: unknown): boolean {
 
 /**
  * Resolves an earlier submission whose acknowledgement was lost, only from native evidence that names this exact
- * operation. A prompt, a v1 command and a v2 compaction are found by the message ID the supervisor chose (a compaction
- * as its queued inbox item or its compaction message); a command's resolution also
- * reports the agent that message names. A v2 command takes no message ID, so nothing names it and it stays
- * unresolved. A question reply is accepted when its own tool
- * call, the only call with that ID in the completely read history of the session that asked, is a `question` call that
- * completed with exactly the answers that were sent (v1), or when its own form is answered with exactly those answers
- * (v2). Nothing else is proof: a request that is still pending may yet receive a late reply, a missing request or an
- * idle session may have another cause, a matching call in another session answers another question, and a permission
- * reply, a switch or an interrupt leave no record that names them. The native API cannot correlate those, so they stay
- * unresolved and the run is stopped. The one exception is a v2 agent switch, whose effect is the session's own agent
- * field: it is accepted when the session already runs the target, because only this controller switches agents and the
- * target differs from the previous primary.
+ * operation. A prompt and a compaction are found by the message ID the supervisor chose (a compaction as its queued
+ * inbox item or its compaction message). A command takes no message ID, so nothing names it and it stays unresolved.
+ * A question reply is accepted when its own form is answered with exactly the answers that were sent. Nothing else is
+ * proof: a request that is still pending may yet receive a late reply, a missing request or an idle session may have
+ * another cause, and a permission reply or an interrupt leave no record that names them. The native API cannot
+ * correlate those, so they stay unresolved and the run is stopped. The one exception is an agent switch, whose effect
+ * is the session's own agent field: it is accepted when the session already runs the target, because only this
+ * controller switches agents and the target differs from the previous primary.
  */
 export async function resolveOperation(host: string, op: Json, observed: Json, get: (request: Json) => Promise<ApiResult>): Promise<Json> {
-  const routes = exerciseRoutes(host, PROJ);
-  if (op.kind === 'prompt' || (op.kind === 'command' && host === 'v1')) {
+  const routes = exerciseRoutes(PROJ);
+  if (op.kind === 'prompt') {
     if (typeof op.messageId !== 'string') return { resolved: false };
     const res = await get(routes.message(op.sessionId, op.messageId));
     if (!succeeded(res)) return { resolved: false };
     const m = normalizeMessage(host, payload(host, res.body));
     if (!m || m.id !== op.messageId || m.role !== 'user') return { resolved: false };
-    return op.kind === 'command' ? { resolved: true, effect: 'accepted', agent: m.agent } : { resolved: true, effect: 'accepted' };
+    return { resolved: true, effect: 'accepted' };
   }
   if (op.kind === 'question-reply' && Array.isArray(op.answers)) {
-    if (host === 'v1') {
-      const owner: History | undefined = typeof op.ownerSessionId === 'string' ? observed.histories?.get(op.ownerSessionId) : undefined;
-      if (typeof op.toolCallId !== 'string' || !owner?.complete) return { resolved: false };
-      const calls = owner.messages.flatMap((m: Message) => m.tools).filter((t: Json) => t.id === op.toolCallId);
-      const [only] = calls;
-      return calls.length === 1 && only.name === 'question' && only.status === 'completed' && sameAnswers(op.answers, only.metadata?.answers) ? { resolved: true, effect: 'accepted' } : { resolved: false };
-    }
     const res = await get(routes.form(op.ownerSessionId, op.requestId));
     const detail = succeeded(res) ? payload(host, res.body) : undefined;
     const state = detail?.state;
@@ -910,7 +832,7 @@ export async function resolveOperation(host: string, op: Json, observed: Json, g
     const native = keys && answered && keys.length === Object.keys(answered).length && keys.every((k) => typeof k === 'string' && k in answered) ? keys.map((k) => answered[k as string]) : answered;
     return state?.status === 'answered' && sameAnswers(op.answers, native) ? { resolved: true, effect: 'accepted' } : { resolved: false };
   }
-  if (op.kind === 'compact' && host === 'v2') {
+  if (op.kind === 'compact') {
     if (typeof op.messageId !== 'string') return { resolved: false };
     // The admitted request waits in the inbox under the chosen ID, then becomes the compaction message with that ID. The
     // inbox is read first, so a request promoted between the two reads is still found in the message read.
@@ -922,7 +844,7 @@ export async function resolveOperation(host: string, op: Json, observed: Json, g
     const m = normalizeMessage(host, payload(host, res.body));
     return m && m.id === op.messageId && m.role === 'compaction' ? { resolved: true, effect: 'accepted' } : { resolved: false };
   }
-  if (op.kind === 'switch' && host === 'v2' && typeof op.from === 'string' && op.from !== op.agent) {
+  if (op.kind === 'switch' && typeof op.from === 'string' && op.from !== op.agent) {
     const res = await get(routes.session(op.sessionId));
     const info = succeeded(res) ? payload(host, res.body) : undefined;
     return info?.agent === op.agent ? { resolved: true, effect: 'accepted' } : { resolved: false };
@@ -942,7 +864,7 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
   const remaining = budget(input, deps.clock);
   const scan = scannerFor(input);
   if (input.trusted && !(await nativeCredentialMatches(input.host, input.expected, nativeReaders(remaining)))) return { ok: false, failure: 'native_auth_changed' };
-  const routes = exerciseRoutes(input.host, PROJ);
+  const routes = exerciseRoutes(PROJ);
   const op = input.op;
   const observed = await observeTree(input, remaining, LIMITS.messagesPerPage, LIMITS.pagesPerSession, deps.api);
   const refuse = (failure: string, extra: Json = {}) => release(input, { ok: true, submitted: false, refused: failure, reasons: observed.reasons, pending: releasedPending(observed.pending, scan), ...extra }, remaining);
@@ -965,8 +887,6 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
       if (scan(op.text)) return { ok: false, failure: 'evidence_contaminated' };
       request = routes.prompt({ sessionId: op.sessionId, messageId: op.messageId, agent: op.agent, model: op.model, text: op.text });
     } else {
-      // v1 has no session agent: every prompt names its agent, so the checked switch is the controller's own record.
-      if (input.host === 'v1') return release(input, { ok: true, submitted: false, local: true }, remaining);
       // The session must be running the primary the controller recorded, so a later match with the target is this switch.
       const res = await call(routes.session(op.sessionId), remaining, undefined, deps.api);
       const info = succeeded(res) ? payload(input.host, res.body) : undefined;
@@ -974,7 +894,7 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
       request = routes.switchAgent(op.sessionId, op.agent);
     }
   } else if (op.kind === 'question-reply' || op.kind === 'permission-reply') {
-    const target = observed.pending?.find((p) => p.id === op.requestId && !p.outsideTree);
+    const target = observed.pending?.find((p) => p.id === op.requestId);
     if (!target || target.kind !== (op.kind === 'question-reply' ? 'question' : 'permission')) return refuse('request_not_pending');
     // The supervisor decides on the released form. A request whose released form clips or leaves something out is not
     // answered or approved on that basis; rejecting a permission is the one safe reply to a scope not fully shown.
@@ -984,8 +904,7 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
       if (!Array.isArray(op.answers) || op.answers.length !== qs.length || op.answers.some((a: Json) => !Array.isArray(a) || a.length === 0 || a.some((x: Json) => typeof x !== 'string'))) return refuse('answers_invalid');
       if (op.answers.some((a: string[], i: number) => !qs[i].multiple && a.length !== 1)) return refuse('answers_invalid');
       if (scan(JSON.stringify(op.answers))) return { ok: false, failure: 'evidence_contaminated' };
-      if (input.host === 'v1') request = routes.questionReply(target.sessionId, target.id, op.answers);
-      else request = routes.formReply(target.sessionId, target.id, Object.fromEntries(qs.map((q: Json, i: number) => [q.key, q.multiple ? op.answers[i] : op.answers[i][0]])));
+      request = routes.formReply(target.sessionId, target.id, Object.fromEntries(qs.map((q: Json, i: number) => [q.key, q.multiple ? op.answers[i] : op.answers[i][0]])));
     } else {
       if (!['once', 'reject'].includes(op.decision)) return refuse('decision_invalid');
       request = routes.permissionReply(target.sessionId, target.id, op.decision);
@@ -993,7 +912,6 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
   } else if (op.kind === 'interrupt') {
     request = routes.interrupt(op.sessionId);
   } else if (op.kind === 'compact') {
-    if (input.host !== 'v2') return { ok: false, failure: 'operation_kind_invalid' };
     if (!observed.quiescent) return refuse('not_quiescent');
     request = routes.compact({ sessionId: op.sessionId, messageId: op.messageId });
   } else if (op.kind === 'command') {
@@ -1006,7 +924,7 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
   const res = await sent;
   // Credential-free qualification only: the request was sent and its reply is discarded, as a lost acknowledgement.
   if (input.dropAcknowledgement === true) return { ok: true, submitted: true, acknowledged: null };
-  const target = observed.pending?.find((p) => p.id === op.requestId && !p.outsideTree);
+  const target = observed.pending?.find((p) => p.id === op.requestId);
   const acknowledged = !succeeded(res) ? (res.outcome === 'response' ? false : null) : op.kind === 'compact' ? compactionAdmitted(op, res) : true;
   return release(input, {
     ok: true, submitted: true, acknowledged, status: res.status,
@@ -1015,7 +933,7 @@ export async function submit(input: Json, deps: DriverDeps = LIVE): Promise<Json
 }
 
 /**
- * A successful v2 compaction answer acknowledges this operation only when its `SessionInbox.Compaction` item names the
+ * A successful compaction answer acknowledges this operation only when its `SessionInbox.Compaction` item names the
  * chosen message ID in this session. Any other success body leaves the operation unknown, to be resolved by that ID.
  */
 function compactionAdmitted(op: Json, res: ApiResult): true | null {
@@ -1027,75 +945,36 @@ type CommandAcknowledgement = { acknowledged: boolean | null; status: number | n
 
 /**
  * One native command in the primary session, sent once with the operator's text exactly as written. It needs a
- * quiescent tree and the command in the host's catalog. On v1 the catalog's agent binding must be the one the request
- * declared; v2 lists no binding, so there the session must still run the recorded primary. The reply carries the agent
- * the host ran the command under, from the exact user message on v1 and from the session on v2, so the controller
- * tracks the primary the host actually bound instead of the one it expected.
+ * quiescent tree, the command in the host's catalog and the session still on the recorded primary (the catalog lists
+ * no agent binding). The reply carries the agent the session runs after the command, so the controller tracks the
+ * primary the host actually bound instead of the one it expected.
  */
 async function submitCommand(input: Json, op: Json, observed: Json, deps: DriverDeps, remaining: () => number, scan: (t: string) => boolean, refuse: (failure: string, extra?: Json) => Promise<Json>): Promise<Json> {
   if (!observed.quiescent) return refuse('not_quiescent');
   if (scan(op.text)) return { ok: false, failure: 'evidence_contaminated' };
   const host = input.host;
-  const routes = exerciseRoutes(host, PROJ);
+  const routes = exerciseRoutes(PROJ);
   const get = (request: Json) => call(request, remaining, undefined, deps.api);
   const listed = await get(routes.commands());
   const catalog = succeeded(listed) ? payload(host, listed.body) : undefined;
   if (!Array.isArray(catalog)) return refuse('command_catalog_unreadable');
   const entry = catalog.find((c: Json) => c?.name === op.name);
   if (!entry) return refuse('command_not_found');
-  if (host === 'v1') {
-    const bound = typeof entry.agent === 'string' ? entry.agent : null;
-    if (op.agent === op.from ? bound !== null && bound !== op.from : bound !== op.agent) return refuse('command_binding_unexpected');
-  } else {
-    const res = await get(routes.session(op.sessionId));
-    const info = succeeded(res) ? payload(host, res.body) : undefined;
-    if (info?.agent !== op.from) return refuse('session_agent_unexpected');
-  }
-  const abort = new AbortController();
-  const sent = host === 'v1'
-    ? sendEffect(input, routes.command({ sessionId: op.sessionId, messageId: op.messageId, agent: op.from, model: op.model, name: op.name, text: op.text }), deps, { abort: abort.signal })
-    : sendEffect(input, routes.command({ sessionId: op.sessionId, name: op.name, text: op.text }), deps);
+  const res = await get(routes.session(op.sessionId));
+  const info = succeeded(res) ? payload(host, res.body) : undefined;
+  if (info?.agent !== op.from) return refuse('session_agent_unexpected');
+  const sent = sendEffect(input, routes.command({ sessionId: op.sessionId, name: op.name, text: op.text }), deps);
   if (sent === null) return refuse('deadline_exceeded');
-  const result = host === 'v1' ? await v1CommandAcknowledgement(op, sent, get, remaining) : await v2CommandAcknowledgement(op, await sent, get);
-  // v1 holds the request open for the whole turn; the turn runs in the host's session runner whether or not it is.
-  abort.abort();
-  await sent;
+  const result = await commandAcknowledgement(op, await sent, get);
   // Credential-free qualification only: the command was sent and its acknowledgement is discarded, as a lost one.
   if (input.dropAcknowledgement === true) return { ok: true, submitted: true, acknowledged: null };
   return release(input, { ok: true, submitted: true, ...result }, remaining);
 }
 
-/**
- * v1 answers a command request only when the whole turn has ended, which may be after a question the supervisor has
- * to answer. Its acknowledgement is therefore native evidence that names the operation: the user message with the
- * supervisor-chosen ID while the session runs it, or the request's own answer. Without either before the command
- * cutoff it stays unknown.
- */
-async function v1CommandAcknowledgement(op: Json, sent: Promise<ApiResult>, get: (request: Json) => Promise<ApiResult>, remaining: () => number): Promise<CommandAcknowledgement> {
-  const routes = exerciseRoutes('v1', PROJ);
-  const answer: { value: ApiResult | null } = { value: null };
-  void sent.then((res) => { answer.value = res; });
-  const message = async (): Promise<Message | null> => {
-    const res = await get(routes.message(op.sessionId, op.messageId));
-    const m = succeeded(res) ? normalizeMessage('v1', res.body) : null;
-    return m && m.id === op.messageId && m.role === 'user' ? m : null;
-  };
-  while (answer.value === null && remaining() > 0) {
-    const m = await message();
-    if (m && (await busySessions('v1', get))?.has(op.sessionId)) return { acknowledged: true, status: null, agent: m.agent };
-    await new Promise((r) => setTimeout(r, wholeMs(Math.min(500, remaining()))));
-  }
-  const res = answer.value as ApiResult | null;
-  if (res === null) return { acknowledged: null, status: null };
-  const m = await message();
-  if (m) return { acknowledged: true, status: res.status, agent: m.agent };
-  return { acknowledged: res.outcome === 'response' && !succeeded(res) ? false : null, status: res.status };
-}
-
-/** v2 answers once the plugin callback has admitted its prompt. A definite answer also reads the agent the session now runs. */
-async function v2CommandAcknowledgement(op: Json, res: ApiResult, get: (request: Json) => Promise<ApiResult>): Promise<CommandAcknowledgement> {
+/** The host answers once the plugin callback has admitted its prompt. A definite answer also reads the agent the session now runs. */
+async function commandAcknowledgement(op: Json, res: ApiResult, get: (request: Json) => Promise<ApiResult>): Promise<CommandAcknowledgement> {
   if (res.outcome !== 'response') return { acknowledged: null, status: res.status };
-  const session = await get(exerciseRoutes('v2', PROJ).session(op.sessionId));
+  const session = await get(exerciseRoutes(PROJ).session(op.sessionId));
   const info = succeeded(session) ? payload('v2', session.body) : undefined;
   return { acknowledged: succeeded(res), status: res.status, agent: word(info?.agent) };
 }
@@ -1133,8 +1012,8 @@ const HIVE_TOOLS = new Set<string>(HIVE_TOOL_NAMES);
 const HIVE_RESULT_OMITTED = new Set<string>(HIVE_RESULT_OMITTED_TOOLS);
 
 /**
- * One tool call as exported: name, status, exact call ID and a structured outcome. A `skill` call keeps the name (v1)
- * or catalog id (v2) it selected as bounded text. A tool in the plugin's exact Hive tool list also keeps its result and
+ * One tool call as exported: name, status, exact call ID and a structured outcome. A `skill` call keeps the name or
+ * catalog id it was called with as bounded text. A tool in the plugin's exact Hive tool list also keeps its result and
  * error message text, compact JSON when the text is JSON and the raw text otherwise, scanned whole with JSON string escaping undone before
  * it is clipped to HIVE_RESULT_CHARS; trace and Git snapshot results carry native content and are replaced by an
  * omission marker. Native tools' outputs and errors (files, shell, web) never leave.
@@ -1144,12 +1023,12 @@ export function toolRecord(t: Json, scan: (t: string) => boolean): Json {
   const input = t.input && typeof t.input === 'object' ? t.input : {};
   const boundedString = (value: unknown, max: number) => (typeof value === 'string' && value.length <= max ? value : null);
   const hiveText = (value: unknown) => (typeof value === 'string' ? boundedNativeText(value, HIVE_RESULT_CHARS, scan) : value && typeof value === 'object' ? { ...boundedJson(value, HIVE_RESULT_CHARS, scan), json: true } : null);
-  if (t.name === 'task' || t.name === 'subagent') {
-    out.agent = word(input.subagent_type ?? input.agent);
-    const child = t.metadata?.sessionId ?? t.metadata?.sessionID;
+  if (t.name === 'subagent') {
+    out.agent = word(input.agent);
+    const child = t.metadata?.sessionID;
     out.childSessionId = typeof child === 'string' && SESSION_ID.test(child) ? child : null;
     out.prompt = bounded(input.prompt, 4000, scan);
-  } else if (t.name === 'bash' || t.name === 'shell') {
+  } else if (t.name === 'shell') {
     out.command = bounded(input.command, 1000, scan);
     out.exit = Number.isInteger(t.metadata?.exit) ? t.metadata.exit : null;
   } else if (t.name === 'execute') {
@@ -1174,7 +1053,7 @@ export function toolRecord(t: Json, scan: (t: string) => boolean): Json {
     const id = (value: unknown) => (typeof value === 'string' ? bounded(value, SKILL_ID_CHARS, scan) : null);
     out.skill = { name: id(input.name), id: id(input.id) };
   } else if (['read', 'write', 'edit', 'glob', 'grep'].includes(t.name)) {
-    out.path = bounded(input.filePath ?? input.path ?? input.pattern ?? '', 500, scan);
+    out.path = bounded(input.path ?? input.pattern ?? '', 500, scan);
   } else if (t.name === 'question') {
     out.questions = boundedJson(input.questions ?? [], 4000, scan);
     out.answers = boundedJson(t.metadata?.answers ?? null, 2000, scan);
@@ -1244,7 +1123,7 @@ export function parityExport(text: string): Json {
     if (!r || typeof r !== 'object' || Array.isArray(r)) { malformed++; continue; }
     if (r.hook !== 'context' && r.hook !== 'compaction') continue;
     rows.push({
-      at: count(r.at), host: r.host === 'v1' || r.host === 'v2' ? r.host : null, hook: r.hook,
+      at: count(r.at), host: r.host === 'v2' ? 'v2' : null, hook: r.hook,
       sessionID: typeof r.sessionID === 'string' && SESSION_ID.test(r.sessionID) ? r.sessionID : null, agent: word(r.agent), kind: word(r.kind),
       systemCount: count(r.systemCount), systemSha256: digest(r.systemSha256), toolCount: count(r.toolCount), toolKeysSha256: digest(r.toolKeysSha256),
       toolDefsSha256: digest(r.toolDefsSha256), firstMessageHasCheckpoint: typeof r.firstMessageHasCheckpoint === 'boolean' ? r.firstMessageHasCheckpoint : null,
@@ -1289,12 +1168,11 @@ export function readObserverLog(logPath = OBSERVER_LOG, maxBytes = PARITY_LIMITS
 export const ENTRY_LIMITS = Object.freeze({ entries: 64, keyChars: 200, valueChars: 48 * 1024 });
 
 /**
- * The v2 session instruction entries of every session in the tree (Hive's `hive.session` route and constraints among
- * them), each key and JSON value scanned and bounded. v1 has no such entries. A failed or malformed read is
- * `readable: false`, never an empty list.
+ * The session instruction entries of every session in the tree (Hive's `hive.session` route and constraints among
+ * them), each key and JSON value scanned and bounded. A failed or malformed read is `readable: false`, never an empty
+ * list.
  */
-export async function instructionEntriesExport(host: string, tree: Tree, get: (request: Json) => Promise<ApiResult>, scan: (t: string) => boolean, routes = exerciseRoutes(host, PROJ)): Promise<Json> {
-  if (host !== 'v2') return { supported: false, sessions: [] };
+export async function instructionEntriesExport(host: string, tree: Tree, get: (request: Json) => Promise<ApiResult>, scan: (t: string) => boolean, routes = exerciseRoutes(PROJ)): Promise<Json> {
   const sessions: Json[] = [];
   for (const s of tree.sessions) {
     const res = await get(routes.instructionEntries(s.id));
@@ -1306,7 +1184,7 @@ export async function instructionEntriesExport(host: string, tree: Tree, get: (r
     const entries = items.slice(0, ENTRY_LIMITS.entries).map((e: Json) => ({ key: bounded(e.key, ENTRY_LIMITS.keyChars, scan), value: boundedJson(e.value ?? null, ENTRY_LIMITS.valueChars, scan) }));
     sessions.push({ sessionId: s.id, readable: true, entryCount: items.length, entries });
   }
-  return { supported: true, sessions };
+  return { sessions };
 }
 
 /**
@@ -1417,7 +1295,7 @@ async function main(): Promise<void> {
   const handler = COMMANDS[command];
   if (!handler) { emit({ ok: false, failure: 'unknown_command' }); process.exit(2); }
   const input = await readStdin();
-  if (!input || !['v1', 'v2'].includes(input.host)) { emit({ ok: false, failure: 'input_malformed' }); process.exit(2); }
+  if (!input || !['v2'].includes(input.host)) { emit({ ok: false, failure: 'input_malformed' }); process.exit(2); }
   // A driver whose exec started after the host's command cutoff, or that received none, does nothing: no observation,
   // no request.
   if (budget(input)() <= 0) { emit({ ok: false, failure: 'deadline_exceeded', submitted: false }); process.exit(4); }

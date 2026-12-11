@@ -75,10 +75,6 @@ export function serializeHiveJson(result: unknown): string {
   return JSON.stringify(result);
 }
 
-export function presentHiveResult(operation: HiveOperation, result: unknown): string {
-  return operation.output === 'text' ? result as string : serializeHiveJson(result);
-}
-
 function operation<Shape extends ArgShape>(definition: {
   description: string;
   args: Shape;

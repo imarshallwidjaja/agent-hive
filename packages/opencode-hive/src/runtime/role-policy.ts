@@ -1,5 +1,4 @@
 import { CUSTOM_AGENT_BASES, type CustomAgentBase, type ResolvedCustomAgentConfig } from 'hive-core';
-import type { RuntimeSubagentConfig } from '../agents/custom-agents.js';
 import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
 
 /**
@@ -8,7 +7,21 @@ import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
  * by its name and never inferred from how it is displayed.
  */
 
-type AgentPermission = NonNullable<RuntimeSubagentConfig['permission']>;
+type PermissionEffect = 'allow' | 'ask' | 'deny';
+
+/** One ordered native permission rule, as an OpenCode v2 agent carries it. */
+export type PermissionRule = { action: string; resource: string; effect: PermissionEffect };
+
+/**
+ * The native permissions a role holds, keyed by the v2 action they govern, in rule order. `subagent` is either one
+ * effect or the delegation allowlist keyed by the requested agent.
+ */
+type NativePermission = {
+  edit?: PermissionEffect;
+  question?: PermissionEffect;
+  subagent?: PermissionEffect | Record<string, PermissionEffect>;
+  skill?: PermissionEffect;
+};
 
 export type BuiltInRole =
   | 'hive-master' | 'architect-planner' | 'swarm-orchestrator' | 'hive-builder'
@@ -20,7 +33,7 @@ export type RolePolicy = {
   /** Hive tools the role may call; every other `hive_*` tool is denied. */
   hiveTools: readonly string[];
   /** Native permissions that follow the Hive grants, including the delegation allowlist. */
-  permission: AgentPermission;
+  permission: NativePermission;
 };
 
 /**
@@ -79,23 +92,9 @@ export const PRIMARY_ONLY_TOOLS = [
   ...CONSTRAINT_MUTATIONS, 'hive_context_archive', ...BACKGROUND_TOOLS, ...AUTHORED_PRIMARY_WRITES, COUNCIL_ROSTER,
 ];
 
-/**
- * Primary-only operations whose OpenCode v1 executor also checks the role grant and the session's live parent before
- * running, so neither a broad operator allow rule nor a missing `primary_tools` entry can let a child call them.
- * The authored writes stamp the caller as the author of shared records. The council roster is a primary-only read whose
- * role grant a delegated Architect child shares; v1 writes `primary_tools` into a child only when it is created, so a
- * child created before the tool existed and later continued has no stored deny. The check fails closed when the
- * session cannot be read. OpenCode v2 runs the same check for every Hive tool in its registrar guard.
- */
-export const LIVE_PARENT_CHECKED_TOOLS: readonly string[] = [...AUTHORED_PRIMARY_WRITES, COUNCIL_ROSTER];
-
-export function mergePrimaryOnlyTools(existing: readonly string[] | undefined): string[] {
-  return [...new Set([...(existing ?? []), ...PRIMARY_ONLY_TOOLS])];
-}
-
 /** Built-in role grants. Custom agents inherit their base role's entry through the custom-agent builder. */
 export function createRolePolicy(customAgents: Record<string, ResolvedCustomAgentConfig>): Record<BuiltInRole, RolePolicy> {
-  const taskPermission = (bases: readonly CustomAgentBase[], extra: string[] = []): AgentPermission['task'] => ({
+  const delegation = (bases: readonly CustomAgentBase[], extra: string[] = []): Record<string, PermissionEffect> => ({
     '*': 'deny',
     ...Object.fromEntries([...bases, ...extra].map((name) => [name, 'allow'])),
     ...Object.fromEntries(Object.entries(customAgents)
@@ -104,13 +103,13 @@ export function createRolePolicy(customAgents: Record<string, ResolvedCustomAgen
   });
   // Architect convenes council seats and commissions experiments through Investigators; implementation Foragers stay
   // with execution primaries.
-  const architectTaskPermission = taskPermission([...new Set([...ARCHITECT_PLANNING_BASES, ...COUNCIL_SEAT_BASES])], ['hive-helper']);
-  const primaryTaskPermission = taskPermission(ROUTING_BASES, ['architect-planner', 'hive-helper', 'general', 'explore']);
+  const architectDelegation = delegation([...new Set([...ARCHITECT_PLANNING_BASES, ...COUNCIL_SEAT_BASES])], ['hive-helper']);
+  const primaryDelegation = delegation(ROUTING_BASES, ['architect-planner', 'hive-helper', 'general', 'explore']);
   // Review primaries run candidates through Investigators for runtime exercises; edit stays denied for the primary.
-  const reviewTaskPermission = taskPermission(ROUTING_BASES.filter((base) => base !== 'forager-worker'), ['hive-helper']);
-  const primary: RolePolicy = { hiveTools: [...HIVE_TOOL_NAMES], permission: { question: 'allow', task: primaryTaskPermission, skill: 'allow' } };
-  const readOnlyChild = (hiveTools: readonly string[]): RolePolicy => ({ hiveTools, permission: { edit: 'deny', question: 'deny', task: 'deny', skill: 'allow' } });
-  const reviewPrimary: RolePolicy = { hiveTools: REVIEW_PRIMARY_TOOLS, permission: { edit: 'deny', question: 'allow', task: reviewTaskPermission, skill: 'allow' } };
+  const reviewDelegation = delegation(ROUTING_BASES.filter((base) => base !== 'forager-worker'), ['hive-helper']);
+  const primary: RolePolicy = { hiveTools: [...HIVE_TOOL_NAMES], permission: { question: 'allow', subagent: primaryDelegation, skill: 'allow' } };
+  const readOnlyChild = (hiveTools: readonly string[]): RolePolicy => ({ hiveTools, permission: { edit: 'deny', question: 'deny', subagent: 'deny', skill: 'allow' } });
+  const reviewPrimary: RolePolicy = { hiveTools: REVIEW_PRIMARY_TOOLS, permission: { edit: 'deny', question: 'allow', subagent: reviewDelegation, skill: 'allow' } };
 
   return {
     'hive-master': primary,
@@ -120,17 +119,17 @@ export function createRolePolicy(customAgents: Record<string, ResolvedCustomAgen
         'hive_repositories_discover', 'hive_repositories_update', 'hive_context_archive', ...AUTHORED_PRIMARY_WRITES,
         // Experiment placement only: Architect never merges, and child sessions deny both as primary-only operations.
         'hive_adhoc_worktree_create', 'hive_adhoc_worktree_cleanup', WORKTREE_RECOVERY],
-      permission: { question: 'allow', task: architectTaskPermission, edit: 'deny', skill: 'allow' },
+      permission: { question: 'allow', subagent: architectDelegation, edit: 'deny', skill: 'allow' },
     },
     'swarm-orchestrator': primary,
     'hive-builder': primary,
     'scout-researcher': readOnlyChild([...READ_TOOLS, 'hive_repositories_discover']),
     'forager-worker': {
       hiveTools: [...REVIEW_TOOLS, ...INSPECTION_TOOLS, ...TASK_TRACE_TOOLS, 'hive_task_update', 'hive_worktree_create'],
-      permission: { question: 'deny', task: 'deny', skill: 'allow' },
+      permission: { question: 'deny', subagent: 'deny', skill: 'allow' },
     },
     // Native edit and shell stay available for scratch experiments; their scope is instruction-bound, not sandboxed.
-    'forager-investigator': { hiveTools: [...READ_TOOLS, ...INSPECTION_TOOLS], permission: { question: 'deny', task: 'deny', skill: 'allow' } },
+    'forager-investigator': { hiveTools: [...READ_TOOLS, ...INSPECTION_TOOLS], permission: { question: 'deny', subagent: 'deny', skill: 'allow' } },
     'hive-helper': readOnlyChild([...READ_TOOLS, ...INSPECTION_TOOLS, ...TASK_TRACE_TOOLS]),
     'plan-reviewer': readOnlyChild(REVIEW_TOOLS),
     'code-reviewer': readOnlyChild(REVIEW_TOOLS),
@@ -142,9 +141,19 @@ export function createRolePolicy(customAgents: Record<string, ResolvedCustomAgen
   };
 }
 
+function nativeRules(permission: NativePermission): PermissionRule[] {
+  return Object.entries(permission).flatMap(([action, value]): PermissionRule[] => typeof value === 'string'
+    ? [{ action, resource: '*', effect: value }]
+    : Object.entries(value).map(([resource, effect]) => ({ action, resource, effect })));
+}
+
 /** The ordered permission rules a registered agent carries: deny every Hive tool, allow the role's grants, then its native rules. */
-export function agentPermission(policy: RolePolicy): AgentPermission {
-  return { 'hive_*': 'deny', ...Object.fromEntries(policy.hiveTools.map((tool) => [tool, 'allow'])), ...policy.permission };
+export function agentPermission(policy: RolePolicy): PermissionRule[] {
+  return [
+    { action: 'hive_*', resource: '*', effect: 'deny' },
+    ...policy.hiveTools.map((action): PermissionRule => ({ action, resource: '*', effect: 'allow' })),
+    ...nativeRules(policy.permission),
+  ];
 }
 
 /**
@@ -181,7 +190,7 @@ export function authorizeHiveCall(policy: Record<BuiltInRole, RolePolicy>, input
 }
 
 /**
- * The canonical tool ID for a name the host reports to `execute.before`. OpenCode v2.4.2 reports a Code Mode tool
+ * The canonical tool ID for a name the host reports to `execute.before`. OpenCode v2.5.1 reports a Code Mode tool
  * that a model calls at top level by its qualified name (`automation.create`, `hive.worklog_read`) under that dotted
  * name, and then runs the tool without a second hook, so the guards decide on the canonical ID (`automation_create`).
  */
@@ -196,11 +205,11 @@ export function canonicalToolName(tool: string): string {
  */
 export const NATIVE_LIFECYCLE_BYPASS_TOOLS = ['opencode_worktree_create', 'opencode_worktree_remove', 'opencode_session_move', 'opencode_session_interrupt'] as const;
 
-/** v2.4.2 `opencode.session.interrupt` stops any session except the caller and its ancestors; it is the operator's. */
+/** v2.5.1 `opencode.session.interrupt` stops any session except the caller and its ancestors; it is the operator's. */
 const NATIVE_SESSION_INTERRUPT_TOOL = 'opencode_session_interrupt';
 
 /**
- * Native OpenCode v2 tools that change project automations, which v2.4.2 registers in the `automation` namespace unless
+ * Native OpenCode v2 tools that change project automations, which v2.5.1 registers in the `automation` namespace unless
  * the operator turns automations off. An armed automation later prompts a session or starts a subagent child outside the
  * `subagent` call Hive wraps, without Hive's route binding, delegation limits, managed model and continuation checks,
  * and pausing or deleting one changes the operator's schedule for the whole project. These are the operator's to use;
@@ -221,6 +230,11 @@ const OPERATOR_ONLY_NATIVE_TOOLS: readonly string[] = [...NATIVE_AUTOMATION_TOOL
  * agent is denied none: a top-level operator agent keeps its native authority, and automations that already exist are
  * the operator's to manage, which Hive does not inspect or stop. `authorizeNativeCall` still refuses the automation and
  * session-interrupt tools in every child session, whatever its agent.
+ *
+ * Other v2.5.1 native tools stay under native permissions because they change nothing Hive owns: the artifact tools
+ * (`artifact_create`, `artifact_update`, `artifact_delete`) publish pages to the operator's artifact provider,
+ * `machine.forward` and `machine.unforward` map loopback ports between machines as a shell command could, and `cd`
+ * changes the working directory but not the session's location, which Hive state follows.
  */
 export function deniedNativeBypassTools(caller: CallerAuthority): readonly string[] {
   if (caller.kind === 'unmanaged') return [];
@@ -235,11 +249,11 @@ function nativeBypassReason(tool: string): string {
 }
 
 /**
- * The role permission that governs each native OpenCode v2 tool Hive guards, as canonical tool IDs. v2.4.2
+ * The role permission that governs each native OpenCode v2 tool Hive guards, as canonical tool IDs. v2.5.1
  * `machine.copy` writes the target file and `machine.move` also removes the source, so both are edits.
  */
-const NATIVE_TOOL_PERMISSION: Record<string, 'edit' | 'question' | 'task'> = {
-  edit: 'edit', write: 'edit', patch: 'edit', machine_copy: 'edit', machine_move: 'edit', question: 'question', subagent: 'task',
+const NATIVE_TOOL_PERMISSION: Record<string, 'edit' | 'question' | 'subagent'> = {
+  edit: 'edit', write: 'edit', patch: 'edit', machine_copy: 'edit', machine_move: 'edit', question: 'question', subagent: 'subagent',
 };
 
 /** Native tools whose decision depends on whether the calling session is a child. */
@@ -264,13 +278,13 @@ export function authorizeNativeCall(policy: Record<BuiltInRole, RolePolicy>, inp
   const { toolInput, caller, isChild } = input;
   const tool = canonicalToolName(input.tool);
   const key = NATIVE_TOOL_PERMISSION[tool];
-  const target = key === 'task' && toolInput && typeof toolInput === 'object' ? (toolInput as { agent?: unknown }).agent : undefined;
+  const target = key === 'subagent' && toolInput && typeof toolInput === 'object' ? (toolInput as { agent?: unknown }).agent : undefined;
   if (typeof target === 'string' && PRIMARY_ONLY_AGENTS.includes(target)) {
     return { allowed: false, reason: `${target} is a primary-only orchestrator and cannot be a delegation target.` };
   }
   const denial = unconditionalNativeDenial(policy, { tool, caller, isChild, target });
   if (denial) return denial;
-  if (caller.kind === 'role' && key === 'task') {
+  if (caller.kind === 'role' && key === 'subagent') {
     const rule = policy[caller.role].permission[key];
     if (rule !== undefined && typeof rule !== 'string') {
       const effect = typeof target === 'string' && Object.prototype.hasOwnProperty.call(rule, target) ? rule[target] : rule['*'];
@@ -296,7 +310,7 @@ function unconditionalNativeDenial(policy: Record<BuiltInRole, RolePolicy>, inpu
     const rule = key ? policy[caller.role].permission[key] : undefined;
     if (typeof rule === 'string' || rule === undefined) {
       if (rule === 'deny') {
-        return { allowed: false, reason: key === 'task' ? delegationDenialReason(caller.role, target) : `The ${caller.role} role cannot use ${tool}.` };
+        return { allowed: false, reason: key === 'subagent' ? delegationDenialReason(caller.role, target) : `The ${caller.role} role cannot use ${tool}.` };
       }
     } else if (rule['*'] === 'deny' && !Object.values(rule).some((effect) => effect === 'allow' || effect === 'ask')) {
       return { allowed: false, reason: delegationDenialReason(caller.role, target) };
@@ -323,36 +337,10 @@ export function isToolUnconditionallyDenied(policy: Record<BuiltInRole, RolePoli
   return unconditionalNativeDenial(policy, { tool, caller, isChild }) !== undefined;
 }
 
-type V2Rule = { action: string; resource: string; effect: 'allow' | 'deny' | 'ask' };
-
-/** OpenCode v2 names the v1 `task` and `bash` permissions after its tools. */
-const V2_ACTION_NAMES: Record<string, string> = { task: 'subagent', bash: 'shell' };
-
-/** Translates an ordered v1-shaped permission object into the ordered rule list an OpenCode v2 agent carries. */
-export function toV2PermissionRules(permission: Record<string, unknown>): V2Rule[] {
-  return Object.entries(permission).flatMap(([key, value]): V2Rule[] => {
-    const action = V2_ACTION_NAMES[key] ?? key;
-    if (typeof value === 'string') return [{ action, resource: '*', effect: value as V2Rule['effect'] }];
-    return Object.entries(value as Record<string, V2Rule['effect']>).map(([resource, effect]) => ({ action, resource, effect }));
-  });
-}
-
-/**
- * Hive owns the permission boundaries of the native `general` and `explore` subagents: no Hive tools, delegation or
- * questions, skills allowed, and `explore` cannot edit. Operator rules for other permissions are preserved.
- */
-export function nativeSubagentBoundary(name: 'general' | 'explore', existing: Record<string, unknown> | undefined): { permission: Record<string, unknown>; warning?: string } {
-  const droppedKeys: string[] = [];
-  const kept = Object.fromEntries(Object.entries(existing ?? {})
-    .filter(([key]) => {
-      const drop = key.startsWith('hive_') || ['task', 'question', 'skill'].includes(key) || (name === 'explore' && key === 'edit');
-      if (drop) droppedKeys.push(key);
-      return !drop;
-    }));
-  return {
-    permission: { ...kept, 'hive_*': 'deny', task: 'deny', question: 'deny', skill: 'allow', ...(name === 'explore' ? { edit: 'deny' } : {}) },
-    ...(droppedKeys.length > 0
-      ? { warning: `[hive:config] Dropping agent.${name}.permission overrides for ${droppedKeys.join(', ')}: Hive owns native subagent boundaries (Hive tools, task and question denied; skill allowed${name === 'explore' ? '; edit denied' : ''}). Other permission rules are preserved.` }
-      : {}),
-  };
+/** Base permission rules for the native subagents that Hive does not manage. */
+export function nativeSubagentBoundary(name: 'general' | 'explore'): PermissionRule[] {
+  return [
+    { action: 'hive_*', resource: '*', effect: 'deny' },
+    ...nativeRules({ subagent: 'deny', question: 'deny', skill: 'allow', ...(name === 'explore' ? { edit: 'deny' as const } : {}) }),
+  ];
 }

@@ -26,7 +26,6 @@ import {
   nativeCallNeedsAncestry,
   nativeSubagentBoundary,
   resolveCallerAuthority,
-  toV2PermissionRules,
   type BuiltInRole,
   type CallDecision,
   type CallerAuthority,
@@ -82,9 +81,9 @@ export function registerCatalog(input: { context: Plugin.Context; identity: Iden
     const services = createHiveServices({ projectRoot, detectedFeature: detected.feature, nativeObservationOwner: 'opencode-v2' });
     const { configService } = services;
     if (services.configFallbackWarning) console.warn(`[hive:config] ${services.configFallbackWarning}`);
-    const host = createHostProfile('opencode-v2', { readTransport: options.readTransport });
+    const host = createHostProfile(options.readTransport);
     // The live catalog read by `effectiveSkills` settles user shadows, so no bundled skill is withheld on a disk guess.
-    const prepared = yield* Effect.promise(() => prepareNativeHiveSkills({ host, directory: projectRoot, worktree: workTarget, disableSkills: configService.getDisabledSkills(), hostResolvesShadows: true }));
+    const prepared = yield* Effect.promise(() => prepareNativeHiveSkills({ disableSkills: configService.getDisabledSkills() }));
     const roles = buildRoleCatalog(host, configService);
     const authority = createHiveAuthority(context, roles.customAgents);
     const registrar = createHiveToolRegistrar({ context, readTransport: host.readTransport, guard: authority.guardHive });
@@ -164,12 +163,12 @@ function registerAgents(context: Plugin.Context, roles: RoleCatalog, authority: 
         if (entry.description !== undefined) agent.description = entry.description;
         if (entry.prompt !== undefined) agent.system = entry.prompt;
         if (entry.model !== undefined) agent.model = toModelRef(entry.model, entry.variant);
-        agent.permissions.push(...toV2PermissionRules(entry.permission), ...bypassDeny(id));
+        agent.permissions.push(...entry.permission, ...bypassDeny(id));
       });
     }
     for (const name of ['general', 'explore'] as const) {
       editor.update(name, (agent) => {
-        agent.permissions.push(...toV2PermissionRules(nativeSubagentBoundary(name, undefined).permission), ...bypassDeny(name));
+        agent.permissions.push(...nativeSubagentBoundary(name), ...bypassDeny(name));
       });
     }
     editor.default(roles.defaultAgent);
@@ -197,7 +196,7 @@ function effectiveSkills(context: Plugin.Context, prepared: PreparedNativeHiveSk
         if (preferred.length === 1) byName.set(name, preferred[0]!);
         else ambiguousNames.set(name, preferred.map((skill) => skill.id));
       }
-      return { nativeSkillsByName: byName, nativeSkillsById: new Map(data.map((skill) => [skill.id, skill])), ambiguousNames, skillsByName: new Map(), skipped: prepared.skipped };
+      return { nativeSkillsByName: byName, nativeSkillsById: new Map(data.map((skill) => [skill.id, skill])), ambiguousNames, skipped: prepared.skipped };
     }),
     Effect.orDie,
   );

@@ -556,7 +556,7 @@ export async function build(docker, resources, { repoRoot, outDir, identities, a
     writeOnce(join(ctx, file), result.stdout);
   };
   archive(['archive', '--format=tar', `${identities.harnessCommit}:${HARNESS_REL}`], 'harness.tar');
-  for (const name of ['Dockerfile', '.dockerignore', 'runtime/v1/package.json', 'runtime/v1/package-lock.json', 'runtime/v2/package.json', 'runtime/v2/package-lock.json']) {
+  for (const name of ['Dockerfile', '.dockerignore', 'runtime/v2/package.json', 'runtime/v2/package-lock.json']) {
     mkdirSync(dirname(join(ctx, name)), { recursive: true });
     writeOnce(join(ctx, name), gitOut(['show', `${identities.harnessCommit}:${HARNESS_REL}/${name}`], repoRoot));
   }

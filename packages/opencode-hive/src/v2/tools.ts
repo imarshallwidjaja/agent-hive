@@ -40,7 +40,7 @@ export function standardSchema<Schema extends z.ZodType>(schema: Schema): Standa
   };
 }
 
-/** The structured result a `json` operation declares: any JSON value, as its v1 JSON presentation encodes it. */
+/** The structured result a `json` operation declares: any JSON value, as its JSON text presentation encodes it. */
 const jsonResult = standardSchema(z.json());
 
 /**
@@ -91,7 +91,7 @@ export function toToolInfo(name: string, operation: HiveOperation, readTransport
     })),
     Effect.map((result) => {
       if (operation.output === 'text') return { content: String(result) };
-      // The v1 presentation is the JSON text; the structured output is that same JSON, so both hosts agree.
+      // The text presentation is the JSON text; the structured output is that same JSON, so the two agree.
       const text = serializeHiveJson(result) ?? 'null';
       return { output: JSON.parse(text) as z.core.util.JSONType, content: text };
     }),

@@ -115,7 +115,7 @@ export class GuardState {
   /** Binds run, host and the initial fingerprint once, before arming. Binding never changes the deadline. */
   bind(request) {
     const fingerprint = parseWireFingerprint(request?.fingerprint);
-    if (!fingerprint || typeof request.runId !== 'string' || !RUN_ID.test(request.runId) || !['v1', 'v2'].includes(request.host)) return { ok: false, failure: 'request_invalid' };
+    if (!fingerprint || typeof request.runId !== 'string' || !RUN_ID.test(request.runId) || !['v2'].includes(request.host)) return { ok: false, failure: 'request_invalid' };
     if (this.binding !== null) return { ok: false, failure: 'already_bound', ...this.status() };
     if (this.armedAt !== null) return { ok: false, failure: 'bind_after_arm', ...this.status() };
     this.binding = { runId: request.runId, host: request.host, fingerprint };

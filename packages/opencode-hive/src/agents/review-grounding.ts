@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
 
 export function renderReviewGroundingPrompt(host: HostProfile): string {
   return `## Review Grounding
@@ -15,4 +15,4 @@ Before applying your method, ground the review in the requirements that govern t
 - Review Basis: in the output's Review Basis entry, name the target, the instruction paths and skills you actually applied, and material gaps or conflicts in one or two lines. Describe a skill as unavailable or failed only when your native ${skillCall(host)} call returned an error, and cite or quote that error; identify an applicable skill you did not request as not loaded. Compact metadata may precede findings; keep substantive findings first in the review itself.`;
 }
 
-export const REVIEW_GROUNDING_PROMPT = renderReviewGroundingPrompt(OPENCODE_V1_PROFILE);
+export const REVIEW_GROUNDING_PROMPT = renderReviewGroundingPrompt(DEFAULT_HOST_PROFILE);

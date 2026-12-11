@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
   describeError,
+  generatedReply,
   mapCardSchema,
   mapContract,
   mapEnvelopeSchema,
-  normalizeReply,
   parseReply,
   reduceContract,
   reduceSchema,
@@ -57,9 +57,9 @@ const INVALID_CURSOR_HINT = 'Pass coverage.next_cursor unchanged, or omit cursor
 // Native IDs outside visible ASCII or 256 bytes are treated as missing so refs stay bounded.
 const NATIVE_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
 // Recorded input keys that identify an action when the whole input is too large to show.
-const IDENTIFYING_INPUT_KEYS = ['description', 'command', 'filePath', 'path', 'pattern', 'name', 'url', 'query', 'subagent_type'];
+const IDENTIFYING_INPUT_KEYS = ['description', 'command', 'path', 'pattern', 'url', 'query', 'name', 'agent'];
 const EVENT_FIELD_NAMES = ['text', 'input', 'output', 'error', 'files'] as const;
-const COVERAGE_LIMITATIONS = ['compacted_source', 'compacted_tool_output', 'unsupported_parts', 'positional_identity'] as const;
+const COVERAGE_LIMITATIONS = ['compacted_source', 'unsupported_parts', 'positional_identity'] as const;
 const MIN_MAP_BATCH_BYTES = 20 * 1024;
 const FALLBACK_MAP_BATCH_BYTES = 256 * 1024;
 const MAP_INPUT_CONTEXT_RATIO = 0.7;
@@ -82,7 +82,7 @@ const CONTENT_FIELDS = ['text', 'tool.input', 'tool.output', 'tool.error', 'assi
 
 type RecordValue = Record<string, unknown>;
 type Actor = 'user' | 'assistant';
-type StepState = 'closed' | 'open' | 'malformed';
+type StepState = 'closed' | 'open';
 type ContentField = typeof CONTENT_FIELDS[number];
 type ContentLocator = [2, number, number, number, number, string];
 type RecoveryBasis = 'observed' | 'reasoning' | 'mixed';
@@ -180,8 +180,6 @@ interface IRStep {
   message: number;
   actor: Actor;
   state: StepState;
-  explicit: boolean;
-  meaningful: number;
   texts: IRText[];
   tools: IRTool[];
   errors: IRError[];
@@ -198,7 +196,7 @@ interface TraceIR {
   partCount: number;
   compactionCount: number;
   digest: string;
-  latestMessage: { index: number; role?: string; closed: boolean; summary: boolean } | undefined;
+  latestMessage: { index: number; role?: string; closed: boolean; compaction: boolean } | undefined;
 }
 
 type EventKind = 'text' | 'tool' | 'retry' | 'assistant_error' | 'patch' | 'compaction' | 'unsupported';
@@ -233,8 +231,6 @@ interface TraceEvent {
   title?: string;
   type?: string;
   synthetic?: true;
-  summary?: true;
-  compacted?: true;
   // Recorded, not yet authorized, child identity of a native task call.
   childSessionID?: string;
   childSessionRecord?: unknown[];
@@ -289,14 +285,12 @@ function normalizeTrace(snapshot: SourceSnapshot): TraceIR {
   let compactionCount = 0;
   let latestMessage: TraceIR['latestMessage'];
 
-  const openStep = (actor: Actor, explicit: boolean, message: number): IRStep => {
+  const openStep = (actor: Actor, message: number, closed: boolean): IRStep => {
     const step: IRStep = {
       number: steps.length + 1,
       message,
       actor,
-      state: 'open',
-      explicit,
-      meaningful: 0,
+      state: closed ? 'closed' : 'open',
       texts: [],
       tools: [],
       errors: [],
@@ -310,37 +304,17 @@ function normalizeTrace(snapshot: SourceSnapshot): TraceIR {
     return step;
   };
 
-  // A v1 compaction is two records: a request message carrying the compaction part and a summary message whose
-  // parentID names that request. A summary counts on its own only when no such request is recorded.
-  const compactionRequests = new Set(snapshot.messages.flatMap((message) => {
-    const id = nativeID(message.id);
-    return id !== undefined && message.parts.some((part) => part.kind === 'compaction') ? [id] : [];
-  }));
-
+  // Each message is one step: the host records an assistant step as one message with its content items.
   snapshot.messages.forEach((message, messageIndex) => {
     const actor: Actor = message.role === 'user' ? 'user' : 'assistant';
     const { closed } = message;
-    const summary = message.summary || message.parts.some((part) => part.kind === 'compaction');
-    latestMessage = { index: messageIndex, role: message.role, closed, summary };
+    const compaction = message.parts.some((part) => part.kind === 'compaction');
+    latestMessage = { index: messageIndex, role: message.role, closed, compaction };
     partCount += message.parts.length;
-    const parentID = nativeID(message.parentID);
-    if (message.summary && (parentID === undefined || !compactionRequests.has(parentID))) compactionCount += 1;
     let current: IRStep | undefined;
 
     message.parts.forEach((part) => {
-      if (part.kind === 'step' && part.boundary === 'start') {
-        if (current) current.state = current.explicit ? 'malformed' : 'closed';
-        current = openStep(actor, true, messageIndex);
-        return;
-      }
-      if (!current) current = openStep(actor, false, messageIndex);
-
-      if (part.kind === 'step') {
-        current.state = !current.explicit && current.meaningful === 0 ? 'malformed' : 'closed';
-        current = undefined;
-        return;
-      }
-      current.meaningful += 1;
+      current ??= openStep(actor, messageIndex, closed);
       if (part.kind === 'text') {
         current.texts.push({ source: sourceValue(messageIndex, part.index, 'text', part.text), messageClosed: closed, synthetic: part.synthetic });
       } else if (part.kind === 'reasoning') {
@@ -373,16 +347,12 @@ function normalizeTrace(snapshot: SourceSnapshot): TraceIR {
       }
     });
 
-    // The message error ends the message, so it follows the recorded work on the message's last step, matching
-    // the index, which lists assistant_error after the message's parts. A message with no step gets its own.
+    // The message error ends the message, so it follows the recorded work on the message's step, matching the
+    // index, which lists assistant_error after the message's parts. A message with no parts gets its own step.
     if (message.error !== undefined && actor === 'assistant') {
-      const previous = steps.at(-1);
-      const last = current ?? (previous?.message === messageIndex ? previous : undefined) ?? (current = openStep(actor, false, messageIndex));
-      last.meaningful += 1;
-      last.errors.push({ kind: 'assistant', source: sourceValue(messageIndex, -1, 'assistant.error', message.error) });
+      current ??= openStep(actor, messageIndex, closed);
+      current.errors.push({ kind: 'assistant', source: sourceValue(messageIndex, -1, 'assistant.error', message.error) });
     }
-
-    if (current) current.state = !current.explicit && closed ? 'closed' : 'open';
   });
 
   return {
@@ -418,7 +388,7 @@ function indexEvents(snapshot: SourceSnapshot): EventIndex {
   type Draft = Omit<TraceEvent, 'seq' | 'identity' | 'guard' | 'chain'>;
   const drafts: Draft[] = [];
   let reasoningParts = 0;
-  let structuralParts = snapshot.structuralRecords ?? 0;
+  const structuralParts = snapshot.structuralRecords ?? 0;
 
   snapshot.messages.forEach((message, messageIndex) => {
     const actor: TraceEvent['actor'] = message.role === 'user' || message.role === 'assistant' ? message.role : 'unknown';
@@ -426,14 +396,9 @@ function indexEvents(snapshot: SourceSnapshot): EventIndex {
       actor,
       messageIndex,
       messageID: nativeID(message.id),
-      ...(message.summary ? { summary: true as const } : {}),
     };
 
     for (const part of message.parts) {
-      if (part.kind === 'step') {
-        structuralParts += 1;
-        continue;
-      }
       if (part.kind === 'reasoning') {
         reasoningParts += 1;
         continue;
@@ -451,7 +416,6 @@ function indexEvents(snapshot: SourceSnapshot): EventIndex {
           status: part.status,
           callID: part.callID,
           title: part.title,
-          ...(part.compacted ? { compacted: true as const } : {}),
           ...(part.child.id === undefined ? {} : { childSessionID: part.child.id }),
           ...(part.child.recorded.length === 0 ? {} : { childSessionRecord: part.child.recorded }),
           fields,
@@ -499,8 +463,6 @@ function indexEvents(snapshot: SourceSnapshot): EventIndex {
       title: draft.title,
       type: draft.type,
       synthetic: draft.synthetic,
-      summary: draft.summary,
-      compacted: draft.compacted,
       child_session: draft.childSessionRecord,
       fields: draft.fields,
     })));
@@ -519,7 +481,6 @@ function coverageLimitations(index: EventIndex, ir: TraceIR): string[] {
   const present = new Set<string>();
   if (ir.compactionCount > 0) present.add('compacted_source');
   for (const event of index.events) {
-    if (event.compacted) present.add('compacted_tool_output');
     if (event.kind === 'unsupported') present.add('unsupported_parts');
     if (event.identity !== 'native') present.add('positional_identity');
   }
@@ -688,8 +649,6 @@ function describeEvent(event: TraceEvent, target: RecordValue, abbreviated: stri
   show('title', event.title, TITLE_DISPLAY_BYTES);
   show('type', event.type, NAME_DISPLAY_BYTES);
   if (event.synthetic) target.synthetic = true;
-  if (event.summary) target.summary = true;
-  if (event.compacted) target.compacted = true;
 }
 
 function indexRow(index: EventIndex, event: TraceEvent): RecordValue {
@@ -899,7 +858,7 @@ function deriveLifecycle(ir: TraceIR, status: RuntimeStatus | undefined, placed:
   if (runtime === 'busy' || runtime === 'retry') return { state: 'active', terminal: false, reason: 'runtime_active', ...observed };
   if (observed.unresolved_tools) return uncertain('tool_pending_or_running');
   if (!ir.latestMessage || ir.latestMessage.role !== 'assistant') return uncertain('latest_message_not_assistant');
-  if (ir.latestMessage.summary) return uncertain('latest_message_summary_or_compaction');
+  if (ir.latestMessage.compaction) return uncertain('latest_message_summary_or_compaction');
   if (!ir.latestMessage.closed) return uncertain('latest_assistant_open');
   return { state: 'terminal', terminal: true, reason: 'idle_and_closed', ...observed };
 }
@@ -1361,13 +1320,13 @@ async function promptEphemeral(
   deadline: number,
 ): Promise<Prompted> {
   let sessionID: string | undefined;
-  let reply = normalizeReply({});
+  let reply = generatedReply({});
   let diagnostic: Diagnostic | undefined;
   const reasons: RecoveryFailureReason[] = [];
   let cleanupFailed = false;
-  let generationInterrupted = false;
   const attemptStarted = Date.now();
-  const cleanupReserveMs = 2 * CLEANUP_ATTEMPT_MS;
+  // Generation stops with its request signal, so the only cleanup to reserve time for is removing the session.
+  const cleanupReserveMs = CLEANUP_ATTEMPT_MS;
   if (attemptStarted + cleanupReserveMs >= deadline) {
     if (callerSignal.aborted) throw cancellationReason(callerSignal);
     return { reply, reasons: ['recovery_deadline_exceeded'] };
@@ -1380,45 +1339,34 @@ async function promptEphemeral(
   }
   const generationCap = attemptStarted + SUMMARIZER_ATTEMPT_MS;
   const generationDeadline = Math.min(deadline - cleanupReserveMs, generationCap);
-  const abortDeadline = deadline - CLEANUP_ATTEMPT_MS;
   const attemptTimeoutReason = deadline - cleanupReserveMs <= generationCap
     ? 'recovery_deadline_exceeded' as const
     : 'summarizer_timeout' as const;
   try {
-    const allocated = host.allocateSessionID?.();
-    if (allocated === forbiddenSessionID) return { reply, reasons: ['summarizer_id_collision'] };
-    if (allocated !== undefined) {
-      sessionID = allocated;
-      host.ephemeralSessionIDs.add(allocated);
-    }
+    const id = host.allocateSessionID();
+    if (id === forbiddenSessionID) return { reply, reasons: ['summarizer_id_collision'] };
+    sessionID = id;
+    host.ephemeralSessionIDs.add(id);
     const created = await boundedRequest(
-      (signal) => host.create(title, selection, signal, allocated),
+      (signal) => host.create(title, selection, signal, id),
       callerSignal,
       generationDeadline,
       attemptTimeoutReason,
     );
     if (created === forbiddenSessionID) return { reply, reasons: ['summarizer_id_collision'] };
-    if (allocated !== undefined && created !== allocated) {
+    if (created !== id) {
       // The host made a session the engine did not name. It is not removed, because its origin is unknown; its ID
       // stays in the unconfirmed set and the attempt reports ephemeral_cleanup_failed. Nothing removes it later.
       host.ephemeralSessionIDs.add(created);
       cleanupFailed = true;
       throw new Error('The host created a session other than the allocated one.');
     }
-    const id = created;
-    sessionID = id;
-    host.ephemeralSessionIDs.add(id);
-    try {
-      reply = await boundedRequest(
-        (signal) => host.generate(id, stage, selection, signal),
-        callerSignal,
-        generationDeadline,
-        attemptTimeoutReason,
-      );
-    } catch (error) {
-      generationInterrupted = error instanceof RecoveryTimeoutError || callerSignal.aborted;
-      throw error;
-    }
+    reply = await boundedRequest(
+      (signal) => host.generate(id, stage, selection, signal),
+      callerSignal,
+      generationDeadline,
+      attemptTimeoutReason,
+    );
     if (reply.failure) {
       reasons.push('summarizer_unavailable');
       diagnostic = replyDiagnostic(reply, reply.failure.code, { error: reply.failure.error });
@@ -1435,14 +1383,6 @@ async function promptEphemeral(
   } finally {
     if (sessionID) {
       const id = sessionID;
-      if (generationInterrupted && host.abort) {
-        const abort = host.abort.bind(host);
-        try {
-          if (!(await boundedCleanup((signal) => abort(id, signal), abortDeadline))) cleanupFailed = true;
-        } catch {
-          cleanupFailed = true;
-        }
-      }
       try {
         if (await boundedCleanup((signal) => host.remove(id, signal), deadline)) {
           host.ephemeralSessionIDs.delete(id);
@@ -2115,7 +2055,7 @@ function readLocatedValue(snapshot: SourceSnapshot, locator: ContentLocator): un
   return part.error;
 }
 
-/** Tool descriptions and arguments, shared by both hosts so the model sees one contract. */
+/** Tool descriptions and arguments, from one definition so the model sees one contract. */
 export const TRACE_TOOL_DEFINITIONS = {
   hive_task_trace: {
     description: 'Inspect any explicitly identified OpenCode session visible to the connected runtime when its result failed, blocked, timed out, was cancelled, is empty, or is unclear. Returns a read-only paged forensic v3 index of surviving non-reasoning events in source order, with lifecycle, assignment and final self-report context, bounded excerpts, event refs, and coverage; for the next page pass the entire coverage.next_cursor string unchanged as cursor, and read one event in detail with hive_task_trace_content, passing its events[n].ref as event. Native task call rows show child_session_id when the runtime confirms that child belongs to the traced session. Optional recovery observes a finished turn and returns an untrusted semantic projection with runtime-safe next actions; for an idle runtime whose records stay open it returns an inspect-only evidence snapshot.',
@@ -2178,11 +2118,11 @@ export function createTraceHandlers<Target extends TraceTarget>(source: TraceSou
   const reported = (taskID: string, target: Target): RecordValue => ({ id: taskID, relationship: target.relationship, ...target.report });
 
   // disclosedChildren already checks each distinct candidate once per read.
-  const childAuthorizer = (parentID: string, signal?: AbortSignal) => (childID: string): Promise<boolean> => source.isDirectChild(childID, parentID, signal);
+  const childAuthorizer = (parentID: string, signal: AbortSignal) => (childID: string): Promise<boolean> => source.isDirectChild(childID, parentID, signal);
 
   async function trace({ task_id, cursor, recovery = false }: TraceInput, caller: TraceCaller): Promise<string> {
     const signal = caller.abort;
-    if (signal?.aborted) throw cancellationReason(signal);
+    if (signal.aborted) throw cancellationReason(signal);
     let start: IndexCursor | undefined;
     if (cursor !== undefined) {
       if (recovery) return JSON.stringify({ ok: false, reason: 'invalid_selector' });
@@ -2199,7 +2139,6 @@ export function createTraceHandlers<Target extends TraceTarget>(source: TraceSou
     if (!recovery) {
       return renderIndexPage(task_id, reported(task_id, target), ir, lifecycle, indexEvents(snapshot), start, childAuthorizer(task_id, signal));
     }
-    if (!signal) throw new Error('Trace recovery needs the caller cancellation signal.');
     const scope = recoveryScope(lifecycle);
     const ineligibleReason = target.relationship === 'self'
       ? 'self_recovery_not_allowed'

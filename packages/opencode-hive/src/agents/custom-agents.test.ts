@@ -2,13 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import type { ResolvedCustomAgentConfig } from 'hive-core';
 import { FORAGER_BEE_PROMPT } from './forager';
 import { CODE_REVIEWER_PROMPT } from './code-reviewer';
-import { PLAN_REVIEWER_PROMPT, renderPlanReviewerPrompt } from './plan-reviewer';
+import { PLAN_REVIEWER_PROMPT } from './plan-reviewer';
 import { SIMPLICITY_REVIEWER_PROMPT } from './simplicity-reviewer';
 import { APPROACH_ADVISOR_PROMPT } from './approach-advisor';
 import { VULNERABILITY_REVIEWER_PROMPT } from './vulnerability-reviewer';
 import { SCOUT_BEE_PROMPT, renderScoutBeePrompt } from './scout';
 import { createHostProfile } from '../runtime/host-profile';
-import { renderAutoLoadSkillsAppendix, renderHiveSystemPrompt } from '../hooks/system-hook';
 import { buildCustomSubagents } from './custom-agents';
 import type { RuntimeSubagentConfig } from './custom-agents';
 import { CUSTOM_AGENT_RESERVED_NAMES } from 'hive-core';
@@ -19,64 +18,27 @@ function countOccurrences(content: string, needle: string): number {
 }
 
 describe('buildCustomSubagents', () => {
-  it('derives custom subagents from the prompt rendered for the selected host', () => {
-    const permission: RuntimeSubagentConfig['permission'] = { edit: 'deny' };
-    for (const host of [createHostProfile('opencode-v1'), createHostProfile('opencode-v2')]) {
-      const basePrompt = renderScoutBeePrompt(host) + '\n## host system\n';
-      const derived = buildCustomSubagents({
-        customAgents: { 'scout-docs': { baseAgent: 'scout-researcher', description: 'Docs research.', autoLoadSkills: [] } },
-        baseAgents: { 'scout-researcher': { mode: 'subagent', description: 'Base Scout', prompt: basePrompt, permission } },
-        autoLoadSkillAppendices: { 'scout-docs': '\n\n## Configured Auto-Load Skills\n' },
-      });
-      expect(derived['scout-docs']?.prompt).toBe(`${basePrompt}\n\n## Configured Auto-Load Skills\n`);
-      expect(derived['scout-docs']?.prompt).toContain(`\`${host.shell.tool}\` writes`);
-      expect(derived['scout-docs']?.permission).toBe(permission);
-    }
-  });
-
-  it('keeps a custom reviewer on the skill call of the host its base was rendered for', () => {
-    const permission: RuntimeSubagentConfig['permission'] = { edit: 'deny' };
-    for (const host of [createHostProfile('opencode-v1'), createHostProfile('opencode-v2')]) {
-      const basePrompt = renderPlanReviewerPrompt(host) + renderHiveSystemPrompt(host) + renderAutoLoadSkillsAppendix(host, ['verification']);
-      const derived = buildCustomSubagents({
-        customAgents: { 'plan-reviewer-docs': { baseAgent: 'plan-reviewer', description: 'Docs plans.', autoLoadSkills: ['context-engineering'] } },
-        baseAgents: { 'plan-reviewer': { mode: 'subagent', description: 'Base reviewer', prompt: basePrompt, permission } },
-        autoLoadSkillAppendices: { 'plan-reviewer-docs': renderAutoLoadSkillsAppendix(host, ['context-engineering']) },
-      });
-      const prompt = derived['plan-reviewer-docs']!.prompt!;
-      expect(prompt.startsWith(basePrompt)).toBe(true);
-      if (host.host === 'opencode-v1') {
-        expect(prompt).toContain('- `skill({ name: "context-engineering" })`');
-        expect(prompt).not.toContain('skill({ id');
-      } else {
-        expect(prompt).toContain('- `skill({ id })` for the catalog entry named "context-engineering"');
-        expect(prompt).not.toContain('skill({ name');
-      }
-    }
+  it('derives a custom subagent from its base prompt and permission rules unchanged', () => {
+    const permission: RuntimeSubagentConfig['permission'] = [{ action: 'edit', resource: '*', effect: 'deny' }];
+    const host = createHostProfile();
+    const basePrompt = renderScoutBeePrompt(host) + '\n## host system\n';
+    const derived = buildCustomSubagents({
+      customAgents: { 'scout-docs': { baseAgent: 'scout-researcher', description: 'Docs research.', autoLoadSkills: [] } },
+      baseAgents: { 'scout-researcher': { mode: 'subagent', description: 'Base Scout', prompt: basePrompt, permission } },
+    });
+    expect(derived['scout-docs']?.prompt).toBe(basePrompt);
+    expect(derived['scout-docs']?.prompt).toContain(`\`${host.shell.tool}\` writes`);
+    expect(derived['scout-docs']?.permission).toBe(permission);
   });
 
   it('builds derived subagents for scout, forager, and reviewer bases', () => {
-    const scoutPermission: RuntimeSubagentConfig['permission'] = {
-      'hive_*': 'deny',
-      hive_context_read: 'allow',
-      edit: 'deny',
-      task: 'deny',
-      delegate: 'deny',
-      skill: 'allow',
-      webfetch: 'allow',
-      bash: { '*': 'ask', 'git status*': 'allow' },
-    };
-    const foragerPermission: RuntimeSubagentConfig['permission'] = {
-      task: 'deny',
-      delegate: 'deny',
-      skill: 'allow',
-    };
-    const reviewerPermission: RuntimeSubagentConfig['permission'] = {
-      edit: 'deny',
-      task: 'deny',
-      delegate: 'deny',
-      skill: 'allow',
-    };
+    const rule = (action: string, effect: 'allow' | 'ask' | 'deny', resource = '*') => ({ action, resource, effect });
+    const scoutPermission: RuntimeSubagentConfig['permission'] = [
+      rule('hive_*', 'deny'), rule('hive_context_read', 'allow'), rule('edit', 'deny'), rule('subagent', 'deny'),
+      rule('skill', 'allow'), rule('webfetch', 'allow'), rule('shell', 'ask'), rule('shell', 'allow', 'git status*'),
+    ];
+    const foragerPermission: RuntimeSubagentConfig['permission'] = [rule('subagent', 'deny'), rule('skill', 'allow')];
+    const reviewerPermission: RuntimeSubagentConfig['permission'] = [rule('edit', 'deny'), rule('subagent', 'deny'), rule('skill', 'allow')];
 
     const baseAgents = {
       'scout-researcher': {
@@ -173,31 +135,19 @@ describe('buildCustomSubagents', () => {
       },
     };
 
-    const derived = buildCustomSubagents({
-      customAgents,
-      baseAgents,
-      autoLoadSkillAppendices: {
-        'scout-docs': '\n\n# scout-docs auto-load guidance',
-        'forager-ui': '\n\n# forager-ui auto-load guidance',
-        'reviewer-minimalist': '\n\n# reviewer-minimalist auto-load guidance',
-      },
-    });
+    const derived = buildCustomSubagents({ customAgents, baseAgents });
 
     expect(derived['scout-docs'].mode).toBe('subagent');
     expect(derived['scout-docs'].prompt).toContain(SCOUT_BEE_PROMPT);
     expect(derived['scout-docs'].prompt).toContain('Do not diagnose the cause of an observed failure');
     expect(derived['scout-docs'].prompt).not.toContain('Use for documentation-heavy research tasks.');
-    expect(derived['scout-docs'].prompt).toContain('# scout-docs auto-load guidance');
-    expect(derived['scout-docs'].permission).toEqual(baseAgents['scout-researcher'].permission);
-    expect(Object.keys(derived['scout-docs'].permission!)).toEqual(Object.keys(scoutPermission));
-    expect(derived['scout-docs'].permission!.bash).toEqual({ '*': 'ask', 'git status*': 'allow' });
+    expect(derived['scout-docs'].permission).toEqual(scoutPermission);
     expect(derived['scout-docs'].description).toBe('Use for documentation-heavy research tasks.');
     expect(derived['scout-docs'].model).toBe('custom/scout-model');
     expect(derived['scout-docs'].variant).toBe('medium');
 
     expect(derived['forager-ui'].mode).toBe('subagent');
     expect(derived['forager-ui'].prompt).toContain(FORAGER_BEE_PROMPT);
-    expect(derived['forager-ui'].prompt).toContain('# forager-ui auto-load guidance');
     expect(derived['forager-ui'].permission).toEqual(baseAgents['forager-worker'].permission);
     expect(derived['forager-ui'].description).toBe('Use for UI-heavy implementation tasks.');
     expect(derived['forager-ui'].model).toBe('custom/model');
@@ -213,7 +163,6 @@ describe('buildCustomSubagents', () => {
 
     expect(derived['reviewer-minimalist'].mode).toBe('subagent');
     expect(derived['reviewer-minimalist'].prompt).toContain(SIMPLICITY_REVIEWER_PROMPT);
-    expect(derived['reviewer-minimalist'].prompt).toContain('# reviewer-minimalist auto-load guidance');
     expect(derived['reviewer-minimalist'].permission).toEqual(baseAgents['simplicity-reviewer'].permission);
     expect(derived['reviewer-minimalist'].description).toBe('Use for adversarial deletion-biased cleanup passes.');
     // A custom agent without a resolved Hive model registers none and inherits the native model.
@@ -240,7 +189,7 @@ describe('buildCustomSubagents', () => {
       'forager-worker': {
         mode: 'subagent' as const,
         description: 'Base Forager',
-        permission: { task: 'deny', delegate: 'deny', skill: 'allow' },
+        permission: [{ action: 'subagent', resource: '*', effect: 'deny' }],
       },
       'plan-reviewer': {
         mode: 'subagent' as const,
@@ -276,9 +225,6 @@ describe('buildCustomSubagents', () => {
       baseRuntimePrompts: {
         'forager-worker': `${FORAGER_BEE_PROMPT}\n\n# Base forager skills`,
       },
-      autoLoadSkillAppendices: {
-        'forager-ui': '\n\n# forager-ui auto-load guidance',
-      },
       registerRuntimePrompt: (agentName: string, prompt: string) => {
         registeredRuntimePrompts[agentName] = prompt;
       },
@@ -289,7 +235,6 @@ describe('buildCustomSubagents', () => {
     expect(derived['forager-ui'].permission).toEqual(baseAgents['forager-worker'].permission);
     expect(registeredRuntimePrompts['forager-ui']).toContain(FORAGER_BEE_PROMPT);
     expect(registeredRuntimePrompts['forager-ui']).toContain('# Base forager skills');
-    expect(registeredRuntimePrompts['forager-ui']).toContain('# forager-ui auto-load guidance');
     expect(registeredRuntimePrompts['forager-ui']).not.toContain('Use for UI-heavy implementation tasks.');
     expect(countOccurrences(registeredRuntimePrompts['forager-ui'], ENGINEERING_JUDGMENT_PROMPT)).toBe(1);
   });

@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { renderReviewGroundingPrompt } from './review-grounding.js';
 import { REVIEW_INVESTIGATION_PROMPT } from './review-investigation.js';
@@ -153,4 +153,4 @@ No action.
 Do not include mandatory praise. Findings come first.`;
 }
 
-export const CODE_REVIEWER_PROMPT = renderCodeReviewerPrompt(OPENCODE_V1_PROFILE);
+export const CODE_REVIEWER_PROMPT = renderCodeReviewerPrompt(DEFAULT_HOST_PROFILE);

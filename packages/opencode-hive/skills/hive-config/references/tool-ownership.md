@@ -4,25 +4,10 @@ Each piece of Hive state has one owning tool. If that tool is not exposed to you
 
 ## How access is enforced
 
-<!-- hive-host opencode-v1 -->
-- The plugin registers ordered `agent.permission` rules for every Hive role: `'hive_*': 'deny'` first, then that role's exact allows. OpenCode applies agent rules after global rules and takes the last matching rule. A global `"*": "allow"` or a global `permission` entry therefore cannot re-grant a Hive tool the role denies.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - OpenCode v2 configuration owns what each agent can see: the user's `permissions` rules apply and the last matching rule wins. Hive registers role defaults and enforces each role's operations and child restrictions inside its own tools and the public execution hooks, so a native allow rule can make a forbidden Hive operation visible but never authorizes it.
-<!-- /hive-host -->
 - Custom agents inherit their base role's tools and permissions exactly. Extra auto-load skills never add authority.
-<!-- hive-host opencode-v1 -->
-- When native `task()` creates a child session, OpenCode adds session-level denials for the primary-only tools below plus `question`, even if the child's agent would otherwise allow them. A reused session (`task_id`) keeps its creation-time rules; after a plugin change, restart the host and start fresh children.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - A child session created by the native `subagent()` call may not run the primary-only tools below or `question`. Hive derives that restriction from the session's actual ancestry, not from an agent's mode or description, and applies it when the tool runs. A reused child (`sessionID`) is checked the same way.
-<!-- /hive-host -->
-<!-- hive-host opencode-v1 -->
-- Native `general` and `explore` get no Hive tools, no `task`, and no `question`.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - Native `general` and `explore` get no Hive tools, no `subagent`, and no `question`.
-<!-- /hive-host -->
 - Shell and external integrations are not Hive-gated. For read-only roles, staying read-only with them is an instruction, not an enforced boundary.
 
 ## Read sets (no Hive state changes)
@@ -33,13 +18,8 @@ Each piece of Hive state has one owning tool. If that tool is not exposed to you
 | I | `hive_worktree_inspect`, `hive_adhoc_worktree_inspect`, `hive_checkout_inspect` | Primaries, Architect, Forager, Investigator, Hive Helper, review primaries |
 | T | `hive_task_trace`, `hive_task_trace_content` | Primaries, Architect, Forager, Hive Helper, review primaries (not Investigator) |
 | Discover | `hive_repositories_discover` | Primaries, Architect, Scout |
-| Council | `hive_councils_list` | Full primaries, Architect as a primary, review primaries. Primary-only (denied in child sessions, so a delegated Architect returns a council request to its parent); its v1 executor also checks the live parent, refusing a child whose stored permissions predate the tool and refusing when the session cannot be read; not part of R. It reads council rosters and dispatches nobody; `name` is matched exactly (an unmatched or blank name returns `unknown_council`) and `selected` reports the council the call resolved |
-<!-- hive-host opencode-v1 -->
-| Children | `hive_background_status`, `hive_background_cancel` | Full primaries, Architect as a primary, review primaries. Primary-only; not part of R. On OpenCode v1 both always return `success: false` with reason `unsupported_on_host`, because a native `task()` call blocks until its child returns |
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
+| Council | `hive_councils_list` | Full primaries, Architect as a primary, review primaries. Primary-only (denied in child sessions, so a delegated Architect returns a council request to its parent, and refused when the session cannot be read); not part of R. It reads council rosters and dispatches nobody; `name` is matched exactly (an unmatched or blank name returns `unknown_council`) and `selected` reports the council the call resolved |
 | Children | `hive_background_status`, `hive_background_cancel` | Full primaries, Architect as a primary, review primaries. Primary-only (denied in child sessions); not part of R. Both act only on the calling session's direct children in this location, read them live, and write no `.hive` file: status lists children with running work (`includeSettled` adds the rest) or reads one child's whole session tree; cancel interrupts one child's active execution, which does not stop `shell` commands or descendant jobs it already moved to the background |
-<!-- /hive-host -->
 
 ## Mutating tools
 
@@ -48,7 +28,7 @@ Roles: **P** = full primaries (`hive-master`, `swarm-orchestrator`, `hive-builde
 | Tool | State it changes | Roles | Primary-only |
 |---|---|---|---|
 | `hive_feature_create` | New `features/<NN>_<name>/`, `feature.json` | P, A, Ac | |
-| `hive_feature_select` | Selected route in the host owner's `sessions.json` (`.hive/sessions.json` for OpenCode v1) | P, A, RP | yes |
+| `hive_feature_select` | Selected route in the session index (`.hive/runtime/opencode-v2/sessions.json`) | P, A, RP | yes |
 | `hive_feature_complete` | `feature.json` status | P | yes |
 | `hive_plan_write`, `hive_plan_patch` | `plan.md` | P, A, Ac | |
 | `hive_plan_approve` | `APPROVED`, `feature.json`, optional task sync | P, A | yes |
@@ -73,42 +53,20 @@ Roles: **P** = full primaries (`hive-master`, `swarm-orchestrator`, `hive-builde
 | `hive_worklog_record` | Appends one checkpoint (and optionally the briefing) to a feature's `worklog.json` or the session's `.hive/worklogs/sessions/<owner>/<sha256>.json` | P, A, RP | yes |
 | `hive_explore_update` | Creates or updates one exploration at `.hive/explorations/active/<id>.json`, moving it to `.hive/explorations/closed/<id>.json` when it is concluded or abandoned | P, A, RP | yes |
 
-<!-- hive-host opencode-v1 -->
-Roles with none of these: `scout-researcher` (read-only; R plus discover), `forager-investigator` (R and I only; native scratch edit and shell stay under operator permissions, `task` and `question` denied), `hive-helper` (R, I, T only; also denied native edit, `task`, and `question`), native `general`/`explore`, and the hidden trace summarizer (all tools denied).
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Roles with none of these: `scout-researcher` (read-only; R plus discover), `forager-investigator` (R and I only; native scratch edit and shell stay under operator permissions, `subagent` and `question` denied), `hive-helper` (R, I, T only; also denied native edit, `subagent`, and `question`), native `general`/`explore`, and the hidden trace summarizer (all tools denied).
-<!-- /hive-host -->
 
-<!-- hive-host opencode-v1 -->
-## Native `task()` targets
-
-Each role's `task` permission denies everything, then allows named targets (plus custom agents derived from an allowed base):
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 ## Native `subagent()` targets
 
 Each role's `subagent` permission denies every agent, then allows named targets (plus custom agents derived from an allowed base):
-<!-- /hive-host -->
 
 | Caller | May dispatch |
 |---|---|
 | Full primaries | Scout, Forager, Investigator, every reviewer and advisor, `architect-planner`, `hive-helper`, native `general` and `explore` |
 | Architect, as primary or task child | One terminal layer of `scout-researcher`, `forager-investigator`, `plan-reviewer`, `approach-advisor`, `code-reviewer`, `simplicity-reviewer`, `vulnerability-reviewer` (and their derivatives) and `hive-helper`; never `forager-worker`. Dispatching the code, simplicity and vulnerability reviewers only as council seats under the `council` skill is instruction-bound, not a permission. Only a primary Architect convenes: a delegated Architect lacks `hive_councils_list`, returns a council request to its parent and does not dispatch those three reviewers |
 | Review primaries | Scout, every reviewer and advisor, `hive-helper`, and Investigators (built-in and derived) for runtime exercises; never `forager-worker` or its derivatives |
-<!-- hive-host opencode-v1 -->
-| Every other role, including `hive-helper` | Nothing (`task` denied) |
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 | Every other role, including `hive-helper` | Nothing (`subagent` denied) |
-<!-- /hive-host -->
 
-<!-- hive-host opencode-v1 -->
-Full primaries are never valid `task()` targets, and `hive-helper` is not a custom-agent base. The host's `subagent_depth: 2` is what lets a delegated Architect's helper grandchild exist.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Full primaries are never valid `subagent()` targets, and `hive-helper` is not a custom-agent base. A delegated Architect's helper grandchild exists only when the user's v2 configuration allows `experimental.subagent_depth` of at least 2; Hive does not rewrite it.
-<!-- /hive-host -->
 
 ## Boundaries the matrix does not show
 
@@ -116,7 +74,7 @@ Full primaries are never valid `subagent()` targets, and `hive-helper` is not a 
 - A Forager may create only the feature-task worktree its assignment names. Ad-hoc placement and new lanes belong to the primary.
 - An Investigator returns evidence; it commits nothing. A run that changes source uses a disposable placement its primary created, and that placement ends with cleanup, not merge. Its native scratch scope is instruction-bound, not a sandbox.
 - Trace tools let Forager support assigned recovery and Hive Helper investigate. They never authorize resuming, retrying, or continuing a session.
-- `hive_worklog_record` stamps the calling session and agent as the author; a session log accepts only its own session, while any primary may record into a feature log. Its executor also checks the live parent on both hosts and refuses when the session cannot be read.
+- `hive_worklog_record` stamps the calling session and agent as the author; a session log accepts only its own session, while any primary may record into a feature log. Its executor also checks the live parent and refuses when the session cannot be read.
 - `hive_explore_update` stamps `createdBy` and `updatedBy` from the calling session and agent and runs the same live-parent check. A concluded or abandoned exploration takes no further updates; continue in a new exploration that names it as `priorExplorationId`. Exploration entries are untrusted agent-recorded observations, not verified findings or task status.
 - Skills load through OpenCode's native `skill` tool, which every Hive role except the hidden trace summarizer may call. A skill's references are knowledge read from the skill's own directory: reading one grants no tool or role authority, and a missing or overridden reference is never a reason to search generated skill caches or read another copy.
 

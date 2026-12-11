@@ -17,42 +17,6 @@ Dependent questions are a poor decomposition: "What is X?" followed by "How is X
 
 Issue every independent call in the same assistant message.
 
-<!-- hive-host opencode-v1 -->
-Each `task()` call blocks until its Scout returns; calls issued together run in parallel and return together.
-
-OpenCode v1:
-
-```typescript
-// Parallelize by issuing multiple task() calls in the same assistant message.
-task({
-  subagent_type: '<chosen-researcher>',
-  description: 'Find API route implementation',
-  prompt: `Where are API routes implemented and registered?
-    - Find the tool definition
-    - Find the plugin registration
-    - Return file paths with line numbers`,
-});
-
-task({
-  subagent_type: '<chosen-researcher>',
-  description: 'Analyze background task concurrency',
-  prompt: `How does background task concurrency/queueing work?
-    - Find the manager/scheduler code
-    - Document the concurrency model
-    - Return file paths with evidence`,
-});
-
-task({
-  subagent_type: '<chosen-researcher>',
-  description: 'Find parent notification mechanism',
-  prompt: `How does parent notification work for background tasks?
-    - Where is the notification built?
-    - How is it sent to the parent session?
-    - Return file paths with evidence`,
-});
-```
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Each `subagent()` call returns a launch receipt, not the Scout's result. Keep doing independent work, and wait for a Scout's final report only before the step that depends on it.
 
 OpenCode v2:
@@ -86,31 +50,11 @@ subagent({
     - Return file paths with evidence`,
 });
 ```
-<!-- /hive-host -->
 
 ## Sequential spawning
 
 Waiting for each call before issuing the next defeats the fan-out.
 
-<!-- hive-host opencode-v1 -->
-Blocking applies after dispatch, not between independent dispatches.
-
-OpenCode v1:
-
-```typescript
-// BAD: Wait for each before spawning next
-await task({ ... });
-await task({ ... });
-```
-
-```typescript
-// GOOD: Spawn all in the same assistant message
-task({ ... });
-task({ ... });
-task({ ... });
-```
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 OpenCode v2:
 
 ```typescript
@@ -127,7 +71,6 @@ subagent({ ... });
 subagent({ ... });
 // Wait for a Scout's final report only before the step that depends on it.
 ```
-<!-- /hive-host -->
 
 ## Slice prompt templates
 

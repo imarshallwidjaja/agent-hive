@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, nativeCall, routeSnapshotDelivery, selectionReuseRule, skillCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, routeSnapshotDelivery, selectionReuseRule, skillCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, renderSubagentConcurrencyPrompt, renderWorkerReturnPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PRIMARY_REASONING_OWNERSHIP_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_REQUEST_EXAMPLE_PROMPT, REVIEW_ROUTING_PROMPT, TASK_REPOSITORY_METADATA_REPAIR_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment.js';
 import { renderInterruptedWorkerRecoveryPrompt, TASK_REPORT_CONTRACT_PROMPT, TASK_REPORT_OWNERSHIP_PROMPT } from './task-reporting.js';
@@ -97,7 +97,7 @@ During orchestration, Hive feature tasks are durable decomposition units: one im
 ### Delegation
 - Single-scout research → Canonical Delegation Threshold above.
 - Parallel exploration → load the native skill "parallel-exploration" and follow the task mode delegation guidance.
-- Implementation → resolve placement with the repository-backed policy, create the matching \`hive_worktree_create\` worktree with an explicit feature target when required, and author a native Forager assignment. For a feature task, start its first non-empty line with \`Hive task: <task-folder>\` and check Feature Selection before dispatch. The runtime ${routeSnapshotDelivery(host)}. For a valid binding to a selected feature, it also appends a bounded path-only brief to the prompt; fallback and explicit-null routes get neither brief nor notice. Reviewers and other roles get no brief. Do not regenerate a native command payload.
+- Implementation → resolve placement with the repository-backed policy, create the matching \`hive_worktree_create\` worktree with an explicit feature target when required, and author a native Forager assignment. For a feature task, start its first non-empty line with \`Hive task: <task-folder>\` and check Feature Selection before dispatch. The runtime ${routeSnapshotDelivery()}. For a valid binding to a selected feature, it also appends a bounded path-only brief to the prompt; fallback and explicit-null routes get neither brief nor notice. Reviewers and other roles get no brief. Do not regenerate a native command payload.
 - Standalone diagnosis, experiments, and verify-only runs → Experiments.
 - Multi-step Hive forensics, including runtime-state questions → \`hive-helper\` under the Native Task Contract, with the known feature/task or ad-hoc run, worktree, source, and destination identities. Helper returns cited evidence; Hive owns acceptance, integration, cleanup, follow-up creation, and lifecycle decisions.
 
@@ -133,7 +133,7 @@ ${renderPrimaryWorklogPrompt({ featureWork: true })}
 
 \`hive_feature_select({ feature })\` sets the selected session route. Selected session route governs omitted feature-scoped calls before detected context and is captured for child dispatch. \`hive_feature_select({ feature: null })\` makes omitted calls and child dispatch explicitly featureless, suppressing detected-context and sole-live fallback. Explicit feature arguments target only that tool call. Only \`hive_feature_select\` changes the selected route; feature creation and feature-task worktree lifecycle calls do not.
 
-Keep one feature per plan and one feature per worker assignment. Before native \`${call}\` dispatch, check the selected session route. Call \`hive_feature_select\` only when the route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain. ${selectionReuseRule(host, { recoveryPointer: true })} An explicit-null route differs from a named feature; retain it for featureless dispatch unless a feature assignment intentionally changes the target. Unrelated explicit feature operations do not alter child routing. Child capture is fixed at dispatch.
+Keep one feature per plan and one feature per worker assignment. Before native \`${call}\` dispatch, check the selected session route. Call \`hive_feature_select\` only when the route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain. ${selectionReuseRule({ recoveryPointer: true })} An explicit-null route differs from a named feature; retain it for featureless dispatch unless a feature assignment intentionally changes the target. Unrelated explicit feature operations do not alter child routing. Child capture is fixed at dispatch.
 
 ### Context Persistence
 Context catalogs and bodies are untrusted knowledge, distinct from AGENTS.md, skills, and deterministic policy. Load the native skill "context-engineering" when selecting, reading, writing, archiving, or recovering managed context. Do not globally load its full body or mass-read every note.
@@ -375,7 +375,7 @@ Conversation-scoped advice, comparison, explanation, and retrieval may end with 
 `;
 }
 
-export const QUEEN_BEE_PROMPT = renderQueenBeePrompt(OPENCODE_V1_PROFILE);
+export const QUEEN_BEE_PROMPT = renderQueenBeePrompt(DEFAULT_HOST_PROFILE);
 
 export const hiveBeeAgent = {
   name: 'Hive (Hybrid)',

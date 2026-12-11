@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { renderReviewGroundingPrompt } from './review-grounding.js';
 
@@ -114,4 +114,4 @@ Prefer unblocking work over perfection. Minor gaps, local exploration, or non-bl
 List at most 5 blocking issues. Each issue must be specific, actionable, and tied to a plan location.`;
 }
 
-export const PLAN_REVIEWER_PROMPT = renderPlanReviewerPrompt(OPENCODE_V1_PROFILE);
+export const PLAN_REVIEWER_PROMPT = renderPlanReviewerPrompt(DEFAULT_HOST_PROFILE);

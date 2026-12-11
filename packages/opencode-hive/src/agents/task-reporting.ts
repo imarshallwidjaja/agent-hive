@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
 export const TASK_REPORT_CONTRACT_PROMPT = `## Task Report Contract
 
 A task report is the durable account of work on one managed feature task. \`hive_task_update({ report })\` stores the text unchanged as the next numbered \`reports/{N}.md\` and mirrors the latest successful write to \`report.md\`. Write it for an engineer or agent who never saw the session. Chat and control returns stay compact; the report carries the substance.
@@ -40,11 +40,9 @@ A bound implementation Forager publishes its own report and successor handoff fo
 export function renderInterruptedWorkerRecoveryPrompt(host: HostProfile): string {
   const call = nativeCall(host);
   const { continuationField } = host.nativeTask;
-  // v1 can lose a blocking call's result; on a host whose calls always run in the background, the launch receipt
-  // names the child, so what is missing is the terminal report.
-  const missingResult = host.backgroundSubagents
-    ? `On this host the \`${call}\` launch receipt names the child's \`${continuationField}\`. A missing terminal report, an interim \`state="running"\` report, or a launch call that failed after Hive bound the child does not establish termination; check the child's live settlement with \`hive_background_status({ ${continuationField} })\` and give Helper that \`${continuationField}\` for a \`hive_task_trace\` of the child. When a launch call ended before it returned the \`${continuationField}\`, find the direct child with \`hive_background_status({ includeSettled: true })\`, which also lists idle children, then check that child with \`hive_background_status({ ${continuationField} })\`; when more than one child fits, its identity stays unresolved.`
-    : `When a foreground \`${call}\` call has no returned result, give Helper any replay hint or known child ID, or ask it to look for a \`child_session_id\` on that call in a \`hive_task_trace\` of the parent session, which appears only when the stored call recorded the child; a missing child ID does not establish termination.`;
+  // Calls always run in the background and the launch receipt names the child, so what is missing is the terminal
+  // report.
+  const missingResult = `On this host the \`${call}\` launch receipt names the child's \`${continuationField}\`. A missing terminal report, an interim \`state="running"\` report, or a launch call that failed after Hive bound the child does not establish termination; check the child's live settlement with \`hive_background_status({ ${continuationField} })\` and give Helper that \`${continuationField}\` for a \`hive_task_trace\` of the child. When a launch call ended before it returned the \`${continuationField}\`, find the direct child with \`hive_background_status({ includeSettled: true })\`, which also lists idle children, then check that child with \`hive_background_status({ ${continuationField} })\`; when more than one child fits, its identity stays unresolved.`;
   return `## Interrupted Worker Recovery
 
 A native error, missing control return, provider failure, or host restart can end a worker run without a trustworthy terminal report. A failed run does not fail the task. When that happens:
@@ -56,4 +54,4 @@ A native error, missing control return, provider failure, or host restart can en
 5. Launch a fresh recovery worker in the same retained worktree. Its assignment states the stopped-writer evidence, the report paths to read, the candidate and dirty state with what is attributable to the prior worker, the authorized scope, required checks, destination checkpoint duty, the pin to return, and where its account goes: a bound feature-task implementation assignment publishes a task report, while ad-hoc, diagnosis-only, or other recovery without metadata authority returns the narrative in its terminal response. Authorize adoption only of edits proven to come from the prior worker; dirty files are not worker-owned merely because they sit in the task worktree. Preserve unrelated or ambiguous edits, ignored dependencies and build output, and external resources, and never reset or clean the whole tree. The successor independently checks, adopts, or completes only the authorized edits, verifies them, and labels reconstructed accounts. With source-pin authority it returns a pin it verified in this session: a new commit, or the existing candidate commit when that needed no edits. Continuing the old session with \`${continuationField}\` stays limited to what the Native Task Contract allows.`;
 }
 
-export const INTERRUPTED_WORKER_RECOVERY_PROMPT = renderInterruptedWorkerRecoveryPrompt(OPENCODE_V1_PROFILE);
+export const INTERRUPTED_WORKER_RECOVERY_PROMPT = renderInterruptedWorkerRecoveryPrompt(DEFAULT_HOST_PROFILE);

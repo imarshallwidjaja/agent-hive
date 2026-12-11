@@ -3,7 +3,7 @@
 //
 //   node run.mjs wiring     --candidate-ref <ref> <common>
 //   node run.mjs acceptance --candidate-manifest <path> --scenarios <id,id,...> (--rehearsal | --auth openai-access-only) <common>
-//   <common> = --hosts v1,v2 --timeout-seconds 600 --run-id <id> --output-root <abs dir>
+//   <common> = --hosts v2 --timeout-seconds 600 --run-id <id> --output-root <abs dir>
 //              [--docker-endpoint unix:///var/run/docker.sock]
 //   paid only: [--auth-file <abs path>] [--case-limit <n>] [--resume-from <run dir> --resume-decision <text> [--repurchase <host:item,...>]]
 //
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { CredentialError, assertLifetime, fingerprintAuthFile, hostAuthPath, readAccessOnly, sameFingerprint, secretScanner } from './credentials.mjs';
 import { GUARD_EXIT_CODE } from './guard.mjs';
-import { HOST_IDS, MANAGED_CONTROL_HOST, authRequest, managedControlPlan, requiredLifetimeMs, sameModelView, selectionExpectations } from './hosts.mjs';
+import { HOST_IDS, authRequest, managedControlPlan, requiredLifetimeMs, sameModelView, selectionExpectations } from './hosts.mjs';
 import {
   AGENT_USER, Docker, GUARD, GUARD_USER, HARNESS_REL, HarnessError, ISOLATION, Journal, Resources, assessContainerIsolation, build,
   containerCreateArgs, createRunDir, gitOut, resolveIdentities, runtimeFailures, runtimeIdentity, sha256File, sha256Text, verifyArtifact,
@@ -99,7 +99,7 @@ export function parseCli(argv) {
   if (phase === 'acceptance' && !values['candidate-manifest']) throw new HarnessError('manifest_required');
   if (rehearsal && values.auth !== undefined) throw new HarnessError('ambiguous_subject', 'rehearsal_with_auth');
   if (paid && values.auth !== 'openai-access-only') throw new HarnessError('auth_mode_required');
-  // An exported access-only snapshot (export-v2-auth.mjs) replaces the host v1 auth store as the only file read.
+  // An exported access-only snapshot (export-v2-auth.mjs) replaces the default auth file path as the only file read.
   const authFile = values['auth-file'];
   if (authFile !== undefined && !paid) throw new HarnessError('option_requires_paid_phase', 'auth-file');
   if (authFile !== undefined && !isAbsolute(authFile)) throw new HarnessError('auth_file_invalid');
@@ -282,13 +282,12 @@ export function rehearsalPathFailures(group, { run, record }) {
 
 /**
  * Whether every model request in an exported case used the frozen model, as the persisted messages, the host's
- * resolved request and (on v2) the outbound wire payload all show it. `aliases` lists legitimate wire names of the
- * frozen model from the scenario set; any other name is a different model.
+ * resolved request and the outbound wire payload all show it. `aliases` lists legitimate wire names of the frozen
+ * model from the scenario set; any other name is a different model.
  *
- * Every responding session needs observed requests. On v1 that is `chat.params`, whose resolved API identity must be
- * the frozen model or an alias. On v2 it is a `model.request` per model call, each with its own correlated HTTP or
- * WebSocket payload whose model is the frozen model or an alias; `context` records alone, a call without a payload and
- * a payload naming another model are all invalid evidence, whatever any other subject observed.
+ * Every responding session needs a `model.request` per model call, each with its own correlated HTTP or WebSocket
+ * payload whose model is the frozen model or an alias; `context` records alone, a call without a payload and a payload
+ * naming another model are all invalid evidence, whatever any other subject observed.
  */
 export function modelEvidenceFailures(record, host, model, aliases = []) {
   const failures = [];
@@ -299,18 +298,8 @@ export function modelEvidenceFailures(record, host, model, aliases = []) {
   for (const session of responding) {
     for (const m of session.models ?? []) {
       if (m.providerID !== 'openai' || m.modelID !== model.id) failures.push(`message_model_unexpected:${session.agent}`);
-      if (host === 'v2' && (m.variant ?? 'default') !== (model.variant ?? 'default')) failures.push(`message_variant_unexpected:${session.agent}`);
+      if ((m.variant ?? 'default') !== (model.variant ?? 'default')) failures.push(`message_variant_unexpected:${session.agent}`);
     }
-  }
-  if (host === 'v1') {
-    for (const r of requests.filter((x) => x.hook === 'chat.params')) {
-      if (r.providerID !== 'openai' || r.modelID !== model.id) failures.push(`request_model_unexpected:${r.agent}`);
-      if (r.apiModelID !== undefined && !accepted.has(r.apiModelID)) failures.push(`api_model_unexpected:${r.agent}`);
-    }
-    for (const session of responding) {
-      if (!requests.some((r) => r.hook === 'chat.params' && r.sessionID === session.id)) failures.push(`requests_unobserved:${session.agent}`);
-    }
-    return [...new Set(failures)];
   }
   const modelCalls = requests.filter((r) => r.hook === 'model.request');
   const payloads = requests.filter((r) => r.hook === 'http.request' || r.hook === 'experimental.ws.send');
@@ -336,9 +325,9 @@ export function modelEvidenceFailures(record, host, model, aliases = []) {
 export function effectiveSettings(record) {
   const out = {};
   for (const r of record.requests ?? []) {
-    const settings = r.payload?.settings ?? r.settings;
-    if (!r.agent || !settings || (r.hook !== 'chat.params' && r.hook !== 'http.request' && r.hook !== 'experimental.ws.send')) continue;
-    const key = JSON.stringify({ model: r.payload?.model ?? r.apiModelID ?? r.modelID, variant: r.variant ?? null, settings: Object.fromEntries(Object.entries(settings).sort()) });
+    const settings = r.payload?.settings;
+    if (!r.agent || !settings || (r.hook !== 'http.request' && r.hook !== 'experimental.ws.send')) continue;
+    const key = JSON.stringify({ model: r.payload.model ?? r.modelID, variant: r.variant ?? null, settings: Object.fromEntries(Object.entries(settings).sort()) });
     (out[r.agent] ??= new Set()).add(key);
   }
   return Object.fromEntries(Object.entries(out).sort().map(([agent, keys]) => [agent, [...keys].sort()]));
@@ -571,7 +560,7 @@ export async function wiringHost(ctx, host, retained = {}, retain = null) {
     await at('serve:valid', 'serve', { ...base, selection: 'valid' });
     wiring.modelSelection = (await at('model-selection:valid', 'model-selection', { host, probe: 'valid' }, { timeoutMs: 1_200_000 })).selection;
     // Same host, same configuration: the managed-model control needs the probe's Hive pairs and native model.
-    if (host === MANAGED_CONTROL_HOST) wiring.managedModelControl = (await at('managed-model-control', 'managed-model-control', { host }, { timeoutMs: 1_500_000 })).control;
+    wiring.managedModelControl = (await at('managed-model-control', 'managed-model-control', { host }, { timeoutMs: 1_500_000 })).control;
     await at('stop:valid', 'stop', {});
     const invalidServe = await at('serve:invalid', 'serve', { ...base, selection: 'invalid', allowNotReady: true });
     wiring.invalidModelSelection = { ready: invalidServe.ready === true, ...(await at('model-selection:invalid', 'model-selection', { host, probe: 'invalid' }, { timeoutMs: 300_000 })).selection };
@@ -627,7 +616,7 @@ export function wiringRetention({ options, manifest, outDir, results }) {
  */
 export function modelSelectionFailures(host, observed, invalid, model) {
   const failures = [];
-  for (const [agent, expected] of Object.entries(selectionExpectations(host, model))) {
+  for (const [agent, expected] of Object.entries(selectionExpectations(model))) {
     const seen = observed?.[agent];
     if (!seen?.observed) { failures.push(`model_selection_unobserved:${host}:${agent}`); continue; }
     if (seen.wireModel !== expected.model || seen.recordedModel !== expected.model) failures.push(`model_selection_mismatch:${host}:${agent}`);
@@ -682,7 +671,6 @@ function sameHistory(before, after) {
  * failures, never passes.
  */
 export function managedModelControlFailures(host, control, model) {
-  if (host !== MANAGED_CONTROL_HOST) return [];
   if (!control || !Array.isArray(control.errors)) return [`managed_model_control_unobserved:${host}`];
   const plan = managedControlPlan(model);
   const failures = [];
@@ -847,28 +835,23 @@ export function contextEditFailures(host, w) {
 }
 
 /**
- * The live child tools differ by host on purpose: v1 registers stubs that refuse with `unsupported_on_host`, because its
- * `task()` calls block, and v2 reads and interrupts the caller's background children. Each host must show exactly its
- * own parameter names, sorted as the fixture records them.
+ * The live child tools (src/v2/background.ts) read and interrupt the caller's background children. The host must show
+ * them directly with exactly these parameter names, sorted as the fixture records them.
  */
-const HOST_SPECIFIC_TOOL_PARAMS = {
-  hive_background_status: { v1: ['sessionID'], v2: ['adHocRunId', 'feature', 'includeSettled', 'sessionID', 'task'] },
-  hive_background_cancel: { v1: ['sessionID'], v2: ['reason', 'sessionID'] },
+const LIVE_CHILD_TOOL_PARAMS = {
+  hive_background_status: ['adHocRunId', 'feature', 'includeSettled', 'sessionID', 'task'],
+  hive_background_cancel: ['reason', 'sessionID'],
 };
 /**
- * A subject whose installed `plugin.json` still lists this tool predates the live child tools: its board tools shared one
- * schema across hosts. The era comes from the manifest, never from what a host exposed, so a tool a host dropped, moved
- * to Code Mode or added cannot change which rule applies.
+ * A subject whose installed `plugin.json` still lists this tool predates the live child tools, whose schemas it does not
+ * have. The era comes from the manifest, never from what the host exposed, so a tool the host dropped, moved to Code
+ * Mode or added cannot change which rule applies.
  */
 const BOARD_SUBJECT_TOOL = 'hive_background_reconcile';
 
-/**
- * Wiring requirements on each host's observation, plus cross-host parity of each tool's parameter names, whether a host
- * shows the tool directly or only in Code Mode; the live child tools are judged per host instead.
- */
+/** Wiring requirements on the host's observation, whether it shows a tool directly or only in Code Mode. */
 export function wiringFailures(results, model) {
   const failures = [];
-  const liveChildHosts = new Set();
   for (const [host, w] of Object.entries(results)) {
     for (const [role, present] of Object.entries(w.roles)) if (!present) failures.push(`role_missing:${host}:${role}`);
     for (const [command, present] of Object.entries(w.commands)) if (!present) failures.push(`command_missing:${host}:${command}`);
@@ -880,14 +863,13 @@ export function wiringFailures(results, model) {
       for (const t of tools.unexpected) failures.push(`tool_unexpected:${host}:${t}`);
       for (const t of tools.undescribed) failures.push(`tool_undescribed:${host}:${t}`);
       if (!tools.manifestTools.includes(BOARD_SUBJECT_TOOL)) {
-        liveChildHosts.add(host);
-        for (const [tool, byHost] of Object.entries(HOST_SPECIFIC_TOOL_PARAMS)) {
+        for (const [tool, expected] of Object.entries(LIVE_CHILD_TOOL_PARAMS)) {
           const observed = tools.paramNames?.[tool];
-          // Both hosts install the live child tools as direct tools; `paramNames` merges both surfaces, so a Code Mode
+          // The host installs the live child tools as direct tools; `paramNames` merges both surfaces, so a Code Mode
           // declaration would otherwise pass for the direct schema.
           if (w.codeModeHiveTools?.includes(tool)) failures.push(`tool_codemode_exposed:${host}:${tool}`);
           else if (!observed) failures.push(`tool_params_unobserved:${host}:${tool}`);
-          else if (JSON.stringify(observed) !== JSON.stringify(byHost[host])) failures.push(`tool_params_unexpected:${host}:${tool}`);
+          else if (JSON.stringify(observed) !== JSON.stringify(expected)) failures.push(`tool_params_unexpected:${host}:${tool}`);
         }
       }
     }
@@ -912,34 +894,20 @@ export function wiringFailures(results, model) {
     if (!w.override?.listed) failures.push(`override_not_listed:${host}`);
     if (!w.override?.resolvesToUserSkill) failures.push(`override_not_user_skill:${host}`);
     if (!w.override?.loadedUserBody) failures.push(`override_body_not_loaded:${host}`);
-    if (host === 'v2') {
-      // Catalog reads answer for the location their query selects, and the default Code Mode transport carries a Hive
-      // read whose answer names this project.
-      if (!w.location) failures.push(`location_unobserved:${host}`);
-      else for (const [read, selected] of Object.entries(w.location)) if (selected !== true) failures.push(`location_not_selected:${host}:${read}`);
-      const read = w.codeModeRead;
-      if (!read || read.transport !== 'execute' || !read.completed || !read.projectResolved) failures.push(`codemode_read_failed:${host}`);
-      // Members the catalog folds away count only through the host's own search, so a failed search is reported apart.
-      if (!w.codeModeSearch?.completed) failures.push(`codemode_search_failed:${host}`);
-    }
+    // Catalog reads answer for the location their query selects, and the default Code Mode transport carries a Hive
+    // read whose answer names this project.
+    if (!w.location) failures.push(`location_unobserved:${host}`);
+    else for (const [read, selected] of Object.entries(w.location)) if (selected !== true) failures.push(`location_not_selected:${host}:${read}`);
+    const read = w.codeModeRead;
+    if (!read || read.transport !== 'execute' || !read.completed || !read.projectResolved) failures.push(`codemode_read_failed:${host}`);
+    // Members the catalog folds away count only through the host's own search, so a failed search is reported apart.
+    if (!w.codeModeSearch?.completed) failures.push(`codemode_search_failed:${host}`);
     const nested = w.nestedCompletion;
     if (!nested || nested.result !== 0 || nested.timedOut || nested.asked) failures.push(`nested_completion_run_unsuccessful:${host}`);
     else if (!nested.helperRan || !nested.parentUsedTerminal || nested.parentUsedInterim) failures.push(`nested_completion_not_terminal:${host}`);
     failures.push(...modelSelectionFailures(host, w.modelSelection, w.invalidModelSelection, model));
     failures.push(...managedModelControlFailures(host, w.managedModelControl, model));
     failures.push(...contextEditFailures(host, w));
-  }
-  const [a, b] = Object.values(results);
-  if (a?.toolContract && b?.toolContract) {
-    // Both hosts install the same package, so their manifests must agree; the live child exemption needs both in that era.
-    const [ma, mb] = [a.toolContract.manifestTools, b.toolContract.manifestTools];
-    if (Array.isArray(ma) && Array.isArray(mb) && JSON.stringify(ma) !== JSON.stringify(mb)) failures.push('tool_manifest_differs');
-    const liveChildSubject = Object.keys(results).every((host) => liveChildHosts.has(host));
-    for (const [tool, params] of Object.entries(a.toolContract.paramNames)) {
-      if (liveChildSubject && Object.hasOwn(HOST_SPECIFIC_TOOL_PARAMS, tool)) continue;
-      const other = b.toolContract.paramNames[tool];
-      if (other && JSON.stringify(other) !== JSON.stringify(params)) failures.push(`tool_params_differ:${tool}`);
-    }
   }
   return failures;
 }

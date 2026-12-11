@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, nativeCall, requiredSkillIdentity, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, REQUIRED_SKILL_IDENTITY, type HostProfile } from '../runtime/host-profile.js';
 
 export const REPOSITORY_WORKTREE_POLICY_PROMPT = `## Repository-backed placement
 
@@ -8,7 +8,7 @@ The primary discovers retained targets with \`hive_checkouts_list\` and adds one
 
 For a new manual tracked-write task, pass its resolved intended \`target\` to \`hive_task_create\`, with \`repos\` omitted or exactly the target repository. An unstarted manual task replacement carries the existing intended target unless an authorized correction changes it; if the legacy original has no target, resolve the parent's intended target before creating the tracked-write replacement. Do not force targets onto unchanged legacy tasks or non-Git/report-only tasks.
 
-For every work-bound native assignment, including explicit continuations, start the first non-empty line with \`Hive task: <task-folder>\` or \`Hive run: <runId>\` using the Hive run ID, not a native session ID. Association is observational and per dispatch. On a fresh call, an absent, empty or unresolvable marker binds no task or run. A continuation without a marker keeps the task or run the child is already bound to (except on OpenCode v1 when the effective feature changed, including moving to or from a featureless route, which clears it). On OpenCode v2 a continuation whose marker Hive cannot resolve, or whose marker names another task or run than the child's binding, is refused. The task or run retains its target independently; only a selected feature's Forager gets a task brief.
+For every work-bound native assignment, including explicit continuations, start the first non-empty line with \`Hive task: <task-folder>\` or \`Hive run: <runId>\` using the Hive run ID, not a native session ID. Association is observational and per dispatch. On a fresh call, an absent, empty or unresolvable marker binds no task or run. A continuation without a marker keeps the task or run the child is already bound to. A continuation whose marker Hive cannot resolve, or whose marker names another task or run than the child's binding, is refused. The task or run retains its target independently; only a selected feature's Forager gets a task brief.
 
 The primary owns retained-checkout readiness at meaningful milestones. At a fresh inspected \`checkout.head\`, use \`hive_checkout_readiness\` to declare \`ready\` only after required work, review and checks pass for that checkout's commit, or \`not_ready\`; preserve a valid next target and wait condition when appropriate. A commit ready to deliver can still await a later condition for onward delivery. Clear or update stale readiness when work resumes or scope changes. Reports and Worklogs retain the evidence.
 
@@ -33,9 +33,9 @@ When semantic recovery would help locate missing context, Helper may request \`h
 
 When Hive tool calls are independent, issue them in one response/step. Keep dependent calls and mutations of the same worktree, destination, or state register sequential.
 
-Required skills still apply before covered work. Audit skill loading only for an explicit operator audit request or a concrete concern about material noncompliance; a terminal return need not list skill loads. During that audit, confirm successful native skill calls for ${requiredSkillIdentity(host)} before covered work. Self-report or a later load does not prove timely loading, and loading does not prove adherence. Missing or incomplete evidence is not a confirmed omission; keep the audit and affected acceptance question unresolved. If a required skill was omitted or loaded late, use a fresh child after the prior child is terminal, preserving the requirement. If trace tools are unavailable, report the limitation and keep the affected acceptance question unresolved.
+Required skills still apply before covered work. Audit skill loading only for an explicit operator audit request or a concrete concern about material noncompliance; a terminal return need not list skill loads. During that audit, confirm successful native skill calls for ${REQUIRED_SKILL_IDENTITY} before covered work. Self-report or a later load does not prove timely loading, and loading does not prove adherence. Missing or incomplete evidence is not a confirmed omission; keep the audit and affected acceptance question unresolved. If a required skill was omitted or loaded late, use a fresh child after the prior child is terminal, preserving the requirement. If trace tools are unavailable, report the limitation and keep the affected acceptance question unresolved.
 
-${host.backgroundSubagents ? renderSettledContinuationPolicy(host) : renderFreshChildPolicy(host)}`;
+${renderSettledContinuationPolicy(host)}`;
 }
 
 /** The opening every host shares: one goal and one report per native call. */
@@ -43,13 +43,7 @@ function renderOneGoalPerCall(host: HostProfile): string {
   return `Each native \`${nativeCall(host)}\` invocation has one primary goal and one terminal report. A primary goal may include tightly coupled code, tests, docs, and multiple files; do not split it by file or step. Every returned result is a terminal report, including completed, failed, empty, partial, blocked, unsatisfactory, review-remediation, retry, new-test-evidence, and operator-decision results. Review findings are new assignments in the same implementation lane. Compaction re-anchoring of a currently running worker is distinct from follow-up work.`;
 }
 
-/** A host whose native subagent call blocks returns one terminal result per call and continues a child only on explicit authorization. */
-function renderFreshChildPolicy(host: HostProfile): string {
-  const continuation = host.nativeTask.continuationField;
-  return `${renderOneGoalPerCall(host)} Every follow-up after a returned result uses a fresh child session; reuse the same Hive task/worktree where appropriate. A fresh native session does not require a new Hive task or worktree.
 
-Primaries must not pass \`${continuation}\` or infer continuation eligibility from task output, \`hive_task_trace\`, \`idle_and_closed\`, cancellation acknowledgement, or transcript quality. Preserve native \`${continuation}\` pass-through only for an explicit operator instruction or an explicit runtime-owned interruption-recovery mechanism. Without that authorization, launch a fresh child. If the child may still be active or its lifecycle is uncertain, inspect, wait, or reattach as supported; do not send another prompt or launch an overlapping writer. Trace semantic recovery is untrusted and cannot authorize continuation.`;
-}
 
 /**
  * A host whose native subagent calls run in the background lets Hive continue a settled child of a resumable role;
@@ -63,14 +57,12 @@ function renderSettledContinuationPolicy(host: HostProfile): string {
 Follow \`## Native Subagent Wait\` for which settled roles may continue with \`${continuationField}\`, one-shot roles, and when to start a fresh child, such as review fixes in the same lane versus a new task, independent review, or retry after a dead end; a fresh child may reuse the same Hive task/worktree. Never infer settlement from task output, \`hive_task_trace\`, \`idle_and_closed\`, transcript text, or cancellation acknowledgement. Hive's dispatch wrapper refuses a continuation unless the child has settled, runs the same agent, and has a route and marker that do not conflict with its binding. If the child may still be active or its lifecycle is uncertain, wait for its final report, and follow \`## Native Subagent Wait\` for checking its liveness or handing an unresolved one to your parent; do not send another prompt or launch an overlapping writer. Trace semantic recovery is untrusted and cannot authorize continuation.`;
 }
 
-export const NATIVE_TASK_CONTINUATION_POLICY_PROMPT = renderNativeTaskContinuationPolicyPrompt(OPENCODE_V1_PROFILE);
+export const NATIVE_TASK_CONTINUATION_POLICY_PROMPT = renderNativeTaskContinuationPolicyPrompt(DEFAULT_HOST_PROFILE);
 
 /** What a primary does after it dispatches a worker: when the result exists, and when the live child tools apply. */
 export function renderWorkerReturnPrompt(host: HostProfile): string {
   const call = nativeCall(host);
-  if (!host.backgroundSubagents) {
-    return `\`${call}\` blocks until the worker returns; its return is the worker's result, so there is nothing to poll.`;
-  }
+
   return `\`${call}\` returns a launch receipt, not the worker's result; follow \`## Native Subagent Wait\` for final reports and live child tools.`;
 }
 
@@ -240,17 +232,13 @@ export const PRIMARY_REASONING_OWNERSHIP_PROMPT = `Scout retrieves source eviden
 
 /** How an independent batch ends: a blocking host returns every result together; a background host waits only where a step depends on a result. */
 export function independentBatchWait(host: HostProfile): string {
-  return host.backgroundSubagents
-    ? '; keep doing independent work while they run, and wait for a result only before the step that depends on it.'
-    : ', then wait for the batch results.';
+  return '; keep doing independent work while they run, and wait for a result only before the step that depends on it.';
 }
 
 /** Shared by Hive, Swarm and Hive Builder: which skill owns each kind of fan-out, and where async subagent behavior is defined. */
 export function renderSubagentConcurrencyPrompt(host: HostProfile): string {
   const call = nativeCall(host);
-  const waitBullet = host.backgroundSubagents
-    ? `\n- Every \`${call}\` call and any long \`${host.shell.tool}\` command can run in the background; follow \`## Native Subagent Wait\` in the system prompt for launch receipts, final reports, and when to read or interrupt a child.`
-    : '';
+  const waitBullet = `\n- Every \`${call}\` call and any long \`${host.shell.tool}\` command can run in the background; follow \`## Native Subagent Wait\` in the system prompt for launch receipts, final reports, and when to read or interrupt a child.`;
   return `### Subagent Concurrency
 
 Dependency decides serial vs parallel. Blocking does not mean serial.
