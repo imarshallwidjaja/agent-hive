@@ -4,7 +4,8 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=fals
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ripgrep \
  && rm -rf /var/lib/apt/lists/*
 COPY runtime/ /opt/ic/
-RUN cd /opt/ic/v2 && npm ci --no-audit --no-fund && /opt/ic/v2/node_modules/.bin/opencode2 --version
+RUN chmod -R a+rX /opt/ic/v2 && cd /opt/ic/v2 && npm ci --no-audit --no-fund && /opt/ic/v2/node_modules/.bin/opencode2 --version
 ADD harness.tar /opt/ic/harness/
+RUN chmod -R a+rX /opt/ic
 USER 1000:1000
 WORKDIR /work

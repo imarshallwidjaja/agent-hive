@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   AGENT_USER,
   GUARD,
@@ -52,9 +52,14 @@ export async function buildImage(ctx, repoRoot, outDir, identities, stock) {
     const archive = spawnSync('git', ['archive', tree], { cwd: repoRoot, maxBuffer: 16000000 });
     if (archive.status !== 0) throw new Error('harness_archive_failed');
     writeFileSync(join(outDir, 'harness.tar'), archive.stdout);
-    mkdirSync(join(outDir, 'runtime/v2'), { recursive: true });
-    for (const name of ['package.json', 'package-lock.json'])
-      writeFileSync(join(outDir, 'runtime/v2', name), gitOut(['show', `${tree}/runtime/v2/${name}`], repoRoot));
+    mkdirSync(join(outDir, 'runtime/v2'), { recursive: true, mode: 0o755 });
+    chmodSync(join(outDir, 'runtime'), 0o755);
+    chmodSync(join(outDir, 'runtime/v2'), 0o755);
+    for (const name of ['package.json', 'package-lock.json']) {
+      const target = join(outDir, 'runtime/v2', name);
+      writeFileSync(target, gitOut(['show', `${tree}/runtime/v2/${name}`], repoRoot), { mode: 0o644 });
+      chmodSync(target, 0o644);
+    }
     writeFileSync(join(outDir, 'Dockerfile'), readFileSync(join(directory, 'Dockerfile.stock')));
     const iid = join(outDir, 'runtime.iid');
     requireSuccess(
