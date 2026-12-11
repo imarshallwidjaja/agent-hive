@@ -171,7 +171,7 @@ Between questions the agent researches, checks the factual claims in your answer
 
 Run `/grill` under the primary you want to question you, such as `architect-planner`, `hive-master`, `swarm-orchestrator`, or `hive-builder`; a delegated child cannot ask questions. `/grill` and its confirmation do not automatically create a plan, implement, or start follow-on work; a bare confirmation is understanding only, and later action requires a separate operator request, unless you asked upfront for the next stage (for example, "then create a plan after alignment"), which then runs once within the agent's normal planning and approval limits. A named destination authorizes writing only the confirmed alignment brief there. `/interview` has been removed; `/grill` covers ideas too. The [Operator Guide](../../docs/OPERATOR-GUIDE.md#choose-a-workflow) describes the dialogue in full.
 
-Use `/implement [steering]` when a conversation has scoped work and you want it implemented as ad-hoc work. The command switches neither agent nor model, so the chat stays in place and the selected agent keeps its model, and it points that agent at the `starting-ad-hoc-implementation` skill. Select `hive-builder` first to have it run the work; an agent that cannot implement ad-hoc work, such as `architect-planner` or a plan-first primary, names that limit and stops, and choosing another agent is yours. Text after `/implement` supplies further context and steering, so you can add requests in plain language, such as `/implement keep the public API unchanged and skip the docs for now`; with nothing after it, the conversation alone scopes the work. OpenCode passes the text directly to the renderer. Invoking the command authorizes implementing the agreed scope and your added instructions through the ad-hoc lifecycle. Loading the skill, earlier discussion, or a confirmation at the end of `/grill` does not. The agent rebuilds the latest agreed scope and its destination from the chat, reuses design decisions already settled there, investigates what it needs, and asks only about decisions that are yours, one at a time. A consequential choice it is unsure of goes to an advisor who tries to break it before work starts; it skips that step only when an established pattern already settles the choice with evidence. The work completes in the immediate target the agent's placement rules resolve, not the root checkout by default, and a destination you name beyond that is a separate onward step that runs without asking again when you asked to land the work there. It then runs independent outcomes in parallel where they cannot collide, triages review findings before fixing, sizes complexity and verification checks to the change, and stops once the evidence and required gates hold. When the scope is not ready it says what is unready, why it matters, and what to do next. It does not create a feature, plan, or task by itself, and work under an approved plan still starts with `/start-execution`. Running `/implement` again accounts for work already running or retained instead of starting a second writer on it.
+Use `/implement [steering]` when a conversation has scoped work and you want it implemented as ad-hoc work. The command switches neither agent nor model, so the chat stays in place and the selected agent keeps its model, and it points that agent at the `starting-ad-hoc-implementation` skill. Select `hive-builder` or unified `hive-master` first to have it run the work without creating a feature or changing agents; an agent that cannot implement ad-hoc work, such as `architect-planner`, names that limit and stops, and choosing another agent is yours. Text after `/implement` supplies further context and steering, so you can add requests in plain language, such as `/implement keep the public API unchanged and skip the docs for now`; with nothing after it, the conversation alone scopes the work. OpenCode passes the text directly to the renderer. Invoking the command authorizes implementing the agreed scope and your added instructions through the ad-hoc lifecycle. Loading the skill, earlier discussion, or a confirmation at the end of `/grill` does not. The agent rebuilds the latest agreed scope and its destination from the chat, reuses design decisions already settled there, investigates what it needs, and asks only about decisions that are yours, one at a time. A consequential choice it is unsure of goes to an advisor who tries to break it before work starts; it skips that step only when an established pattern already settles the choice with evidence. The work completes in the immediate target the agent's placement rules resolve, not the root checkout by default, and a destination you name beyond that is a separate onward step that runs without asking again when you asked to land the work there. It then runs independent outcomes in parallel where they cannot collide, triages review findings before fixing, sizes complexity and verification checks to the change, and stops once the evidence and required gates hold. When the scope is not ready it says what is unready, why it matters, and what to do next. It does not create a feature, plan, or task by itself, and work under an approved plan still starts with `/start-execution`. Running `/implement` again accounts for work already running or retained instead of starting a second writer on it.
 
 `/sharpen`, `/hill-climb`, `/investigate`, `/walkthrough`, `/merge-to-main` and `/handoff` also bind nothing and take plain-language text after the command, the same way `/implement` does.
 
@@ -295,7 +295,7 @@ When the destination already contains the task source, `hive_worktree_merge` rep
 
 ### Ad-hoc Worktree
 
-Use ad-hoc orchestration when you need delegation, verification, and a managed worktree without a feature, plan, or task record. Dedicated mode uses `hive-builder`; unified mode can use `hive-master`. The operator loop is in the [Operator Guide](../../docs/OPERATOR-GUIDE.md#ad-hoc-work).
+For a small self-contained change, the primary can edit, verify, and commit in a temporary ad-hoc worktree. Independent outcomes, specialist questions, and complex multi-module changes can use workers. Dedicated mode uses `hive-builder`; unified mode can use `hive-master`. The operator loop is in the [Operator Guide](../../docs/OPERATOR-GUIDE.md#ad-hoc-work).
 
 | Tool | Description |
 |------|-------------|
@@ -305,7 +305,7 @@ Use ad-hoc orchestration when you need delegation, verification, and a managed w
 | `hive_adhoc_worktree_cleanup` | Remove the integrated workspace; `discard: true` explicitly retires unintegrated work |
 | `hive_worktree_recover` | List or acknowledge an interrupted task or ad-hoc worktree operation after its processes stopped; it never replays the operation |
 
-The ad-hoc orchestrator resolves repository ownership with `hive_repositories_status` unless scope is already explicit, then calls `hive_adhoc_worktree_create` with the owned `repoIds` and a meaningful kebab-case `runId` before an ordinary native Forager call. These runs do not create feature/task records and do not appear in `hive_status`. The response supplies the `runId`, placement, and initial inspection. Record its destination identity before dispatch; later inspection checkpoints remain required. The primary integrates with `hive_adhoc_worktree_merge` using the unchanged inspected identity, the returned source pin, and a declared `historyIntent`, with same-call cleanup when retention is not needed. Ad-hoc worktrees are temporary workspace metadata only. See [Hive Tools](docs/HIVE-TOOLS.md) for the full contracts.
+The ad-hoc orchestrator resolves repository ownership with `hive_repositories_status` unless scope is already explicit, then calls `hive_adhoc_worktree_create` with the owned `repoIds` and a meaningful kebab-case `runId` before editing or delegating. Create or register a retained checkout only for a requested durable work branch or multi-branch workflow. These runs do not create feature/task records and do not appear in `hive_status`. The response supplies the `runId`, placement, and initial inspection. Record its destination identity before dispatch; later inspection checkpoints remain required. The primary integrates with `hive_adhoc_worktree_merge` using the unchanged inspected identity, the returned source pin, and a declared `historyIntent`, with same-call cleanup when retention is not needed. Ad-hoc worktrees are temporary workspace metadata only. See [Hive Tools](docs/HIVE-TOOLS.md) for the full contracts.
 
 Feature escalation is advisory. If the operator rejects it, continue ad-hoc only when material scope, contracts, and risks are otherwise resolved. Ask any remaining concrete blocking question before creating workers.
 
@@ -645,7 +645,7 @@ Generated/managed shape (for inspection) at `<project>/.hive/repositories.json`:
 | `systematic-debugging` | Root-cause investigation before fixes |
 | `test-driven-development` | Strict red-green-refactor when TDD is the selected testing strategy |
 | `test-quality` | Outcome/oracle and duplicate-coverage lens for reviewers, a recorded break for workers that add or change behavior tests, report-only suite audits, and an explicit prune mode for weak or redundant tests |
-| `unslop` | Shared philosophy and router for writing, messaging, and visual work; every Hive role is asked to load it, and it selects depth skills and carries the delegation contract |
+| `unslop` | Shared philosophy and router for writing, messaging, and visual work; use it for human-facing artifacts, and it selects depth skills and carries the delegation contract |
 | `verification` | Select checks from the candidate repository's own guidance, size proof to what a change touches and reaches, read their results, and require applicable command/tool evidence before completion or verification claims |
 | `why` | Investigate explicitly requested historical rationale with calibrated source evidence |
 | `writing-for-agents` | Reference for authoring documents agents consume: skills, subagent prompts, instructions, and pointer architecture |
@@ -666,7 +666,7 @@ Skills are loaded through OpenCode's native `skill` tool, not through a Hive plu
 
 **User file skills** should be configured through OpenCode's native `.opencode`, `.claude`, `.agents`, `skills.paths`, or `skills.urls` discovery. They can be loaded manually with the native `skill` tool or advertised to an agent by adding the skill's frontmatter `name` to `autoLoadSkills`. Native/user skills take precedence over Hive bundled skills with the same name.
 
-The writing and visual family is maintained in oc-arkive. `unslop` is the shared philosophy and router, and every Hive role is asked to load it (see [Default auto-load skills](#per-agent-skills) below). It selects the depth skills by case: `writing-for-humans` owns drafting and the finish pass, `stop-slop` owns staging/cadence/structure repair, `humanizer` owns the rewrite workflow for existing prose (rewrite, interview, and notes modes, a focused audit of an agent's own or supplied draft, a fact audit, and an optional `check.py` sweep) plus vocabulary/register/attribution/formatting repair, and `stop-design-slop` carries the visual foundation. Depth skills load only on their triggers. `pr-writing` retains its artifact and publication contract, and `writing-for-agents` retains instruction-authoring ownership.
+The writing and visual family is maintained in oc-arkive. `unslop` is the shared philosophy and router, for human-facing artifacts (see [Default auto-load skills](#per-agent-skills) below). It selects the depth skills by case: `writing-for-humans` owns drafting and the finish pass, `stop-slop` owns staging/cadence/structure repair, `humanizer` owns the rewrite workflow for existing prose (rewrite, interview, and notes modes, a focused audit of an agent's own or supplied draft, a fact audit, and an optional `check.py` sweep) plus vocabulary/register/attribution/formatting repair, and `stop-design-slop` carries the visual foundation. Depth skills load only on their triggers. `pr-writing` retains its artifact and publication contract, and `writing-for-agents` retains instruction-authoring ownership.
 
 `writing-policy` no longer ships and has no alias: `unslop` replaced it. A personal copy at `~/.agents/skills/writing-policy/` is outside the package, is not migrated or removed, and nothing in oc-arkive loads it now; references to `writing-policy` in your own instructions, constraints, or agent configuration find only that personal copy, if you keep one. A personal `stop-design-slop` skill (for example `~/.agents/skills/stop-design-slop/`) is a same-name native skill, so it takes precedence over the bundled `stop-design-slop` until you remove it. Moving to the bundled foundation is a separate step that the operator takes by hand; oc-arkive migrates nothing automatically.
 
@@ -699,27 +699,9 @@ See [Skill ownership](docs/SKILL-OWNERSHIP.md) for the responsibility map and so
 - These are **independent**: a skill can be advertised for native loading even if it is not in the agent's legacy `skills` list
 - User `autoLoadSkills` are **merged** with defaults. Global `disableSkills` suppresses only Hive-bundled skill materialization and bundled auto-load guidance; a native/user skill with the same name can still be advertised.
 
-**Default auto-load skills by agent:**
+Only `hive-helper` has a default auto-load: `hive-config`. Its fixed list ignores operator additions, and `disableSkills` can suppress the bundled copy. All other roles start with no automatic skill loads unless configured. They select workflow and verification skills when the task calls for them.
 
-| Agent | autoLoadSkills default |
-|-------|------------------------|
-| `hive-master` | `parallel-exploration` |
-| `forager-worker` | `verification` |
-| `forager-investigator` | `verification` |
-| `hive-builder` | `verification`, `parallel-exploration` |
-| `hive-helper` | `hive-config` (fixed; operator `autoLoadSkills` is ignored, `disableSkills` removes it) |
-| `scout-researcher` | (none) |
-| `architect-planner` | `parallel-exploration` |
-| `swarm-orchestrator` | `parallel-exploration` |
-| `plan-reviewer` | (none) |
-| `code-reviewer` | (none) |
-| `simplicity-reviewer` | (none) |
-| `approach-advisor` | (none) |
-| `vulnerability-reviewer` | (none) |
-| `dash-reviewer` | (none) |
-| `vulnerability-review-primary` | (none) |
-
-Every role in this table and every custom agent are also asked to load `unslop` first. It is added when guidance is composed rather than listed in `autoLoadSkills`, so it does not appear in the table, listing it adds nothing, and a custom agent does not repeat it. `disableSkills: ["unslop"]` removes the bundled skill from materialization and guidance without a warning per role; a native or user skill named `unslop` takes precedence, as for any name. The guidance asks the agent to load the skill before covered work and does not preload or enforce it; the skill's own routing then decides which depth skills a case needs.
+Primaries receive a conditional `unslop` pointer when the skill is available. Use it when authoring a human-facing artifact. Internal handoffs and routine code review do not trigger a writing skill load. Custom agents can request it explicitly through `autoLoadSkills`; native same-name overrides and `disableSkills` work as for other skills.
 
 ### Per-Agent Model Variants
 
@@ -841,7 +823,7 @@ Inheritance rules when a custom agent field is omitted:
 |-------|----------------------|
 | `model` | Inherits the resolved base agent's Hive model (including `agents` settings and the base's project override). With none, the custom agent uses the native OpenCode model |
 | `variant` | Inherits the resolved base agent's Hive variant, unless the custom agent sets a different `model`; a variant needs a Hive model from the custom agent or its base. See [Agent models](#agent-models) |
-| `autoLoadSkills` | Merges with base agent auto-load defaults/overrides and de-duplicates (including the universal `unslop`). `disableSkills` only suppresses Hive bundled guidance/materialization, not native/user skills with the same name. |
+| `autoLoadSkills` | Merges with base agent auto-load defaults/overrides and de-duplicates. `disableSkills` only suppresses Hive bundled guidance/materialization, not native/user skills with the same name. |
 
 ID guardrails:
 

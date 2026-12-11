@@ -61,7 +61,7 @@ describe("ConfigService defaults", () => {
       expect(agentConfig, agentName).not.toHaveProperty('temperature');
     }
     expect(config.agents?.['hive-helper']).toEqual({ autoLoadSkills: ['hive-config'] });
-    expect(config.agents?.['forager-investigator']).toEqual({ autoLoadSkills: ['verification'] });
+    expect(config.agents?.['forager-investigator']).toEqual({ autoLoadSkills: [] });
     expect(config.customAgents).toEqual({});
     expect(config.taskTraceSummarizer).toBeUndefined();
   });
@@ -113,7 +113,7 @@ describe("ConfigService defaults", () => {
           description: 'UI work',
           model: 'github-copilot/gpt-5.2-codex',
           variant: 'high',
-          autoLoadSkills: ['verification', 'extra', 'ui'],
+          autoLoadSkills: ['extra', 'ui'],
         });
         const removalWarnings = warn.mock.calls.map((call) => call.join(' ')).filter((line) => line.includes('temperature'));
         expect(removalWarnings).toHaveLength(1);
@@ -518,17 +518,17 @@ describe("ConfigService defaults", () => {
 
     expect(service.getAgentConfig("hive-master")).toEqual({
       model: "github-copilot/claude-opus-4.5",
-      autoLoadSkills: ["parallel-exploration"],
+      autoLoadSkills: [],
     });
     expect(service.getAgentConfig("forager-worker")).toEqual({
       model: "github-copilot/gpt-5.2-codex",
       variant: "high",
-      autoLoadSkills: ["verification"],
+      autoLoadSkills: [],
     });
     expect(service.getAgentConfig("scout-researcher")).toEqual({ autoLoadSkills: [] });
   });
 
-  it("merges autoLoadSkills defaults and overrides", () => {
+  it("deduplicates operator autoLoadSkills and appends custom-agent additions after the base role's", () => {
     const service = new ConfigService();
     const configPath = service.getPath();
 
@@ -539,7 +539,14 @@ describe("ConfigService defaults", () => {
         {
           agents: {
             "forager-worker": {
-              autoLoadSkills: ["test-driven-development", "custom-skill", "verification"],
+              autoLoadSkills: ["test-driven-development", "verification", "test-driven-development"],
+            },
+          },
+          customAgents: {
+            "forager-ui": {
+              baseAgent: "forager-worker",
+              description: "UI work",
+              autoLoadSkills: ["verification", "ui-skill"],
             },
           },
         },
@@ -548,11 +555,14 @@ describe("ConfigService defaults", () => {
       ),
     );
 
-    const config = service.getAgentConfig("forager-worker");
-    expect(config.autoLoadSkills).toEqual([
-      "verification",
+    expect(service.getAgentConfig("forager-worker").autoLoadSkills).toEqual([
       "test-driven-development",
-      "custom-skill",
+      "verification",
+    ]);
+    expect(service.getCustomAgentConfigs()["forager-ui"]?.autoLoadSkills).toEqual([
+      "test-driven-development",
+      "verification",
+      "ui-skill",
     ]);
   });
 
@@ -593,13 +603,13 @@ describe("ConfigService defaults", () => {
     );
 
     const config = service.getAgentConfig("hive-master");
-    expect(config.autoLoadSkills).toEqual(["parallel-exploration", "custom-skill"]);
+    expect(config.autoLoadSkills).toEqual(["custom-skill"]);
   });
 
   it("getAgentConfig('hive-builder') returns only its default skills, leaving the model to the host", () => {
     const config = new ConfigService().getAgentConfig("hive-builder");
 
-    expect(config).toEqual({ autoLoadSkills: ["verification", "parallel-exploration"] });
+    expect(config).toEqual({ autoLoadSkills: [] });
   });
 
   it("hive-builder merges safe default autoLoadSkills with user overrides", () => {
@@ -624,7 +634,7 @@ describe("ConfigService defaults", () => {
 
     const config = service.getAgentConfig("hive-builder");
     // Non-planner agents get their defaults merged with user overrides
-    expect(config.autoLoadSkills).toEqual(["verification", "parallel-exploration", "custom-skill"]);
+    expect(config.autoLoadSkills).toEqual(["custom-skill"]);
   });
 
   it("preserves named reviewer overlays and warns why managed custom-agent identities are skipped", () => {
@@ -1457,7 +1467,7 @@ describe('ConfigService write validation and persistence', () => {
     expect(service.getAgentConfig('forager-investigator')).toMatchObject({
       model: 'user/investigator',
       variant: 'high',
-      autoLoadSkills: ['verification'],
+      autoLoadSkills: [],
     });
     expect(service.getRoutingAgentDescription('forager-investigator')).toBe('Runs local experiments.');
     expect(service.getCustomAgentConfigs()['investigator-browser']).toEqual({
@@ -1465,7 +1475,7 @@ describe('ConfigService write validation and persistence', () => {
       description: 'Browser reproduction experiments',
       model: 'user/investigator',
       variant: 'high',
-      autoLoadSkills: ['verification', 'ui-mockups'],
+      autoLoadSkills: ['ui-mockups'],
     });
   });
 
@@ -1516,7 +1526,7 @@ describe('ConfigService write validation and persistence', () => {
       },
     };
     expect(JSON.parse(fs.readFileSync(configPath, 'utf-8'))).toEqual(expectedStored);
-    expect(updated.agents?.['hive-master']).toEqual({ model: 'user/hive-model', autoLoadSkills: ['parallel-exploration'] });
+    expect(updated.agents?.['hive-master']).toEqual({ model: 'user/hive-model', autoLoadSkills: [] });
     expect(updated.agents?.['scout-researcher']).toEqual({ autoLoadSkills: [] });
     expect(updated.customAgents).not.toHaveProperty('scout-example-template');
     expect(updated.customAgents).not.toHaveProperty('forager-example-template');
@@ -1723,7 +1733,7 @@ describe('ConfigService write validation and persistence', () => {
         },
       });
 
-      expect(service.getAgentConfig('forager-worker')).toMatchObject({ model: 'project/forager', autoLoadSkills: ['verification', 'extra'] });
+      expect(service.getAgentConfig('forager-worker')).toMatchObject({ model: 'project/forager', autoLoadSkills: ['extra'] });
       expect(service.getAgentConfig('forager-worker')).not.toHaveProperty('variant');
       expect(service.getAgentConfig('hive-builder')).toMatchObject({
         model: 'global/builder',
@@ -1836,7 +1846,7 @@ describe('ConfigService write validation and persistence', () => {
       expect(fs.existsSync(service.getPath())).toBe(false);
       expect(service.getAgentConfig('hive-builder')).toEqual({
         model: 'project/builder',
-        autoLoadSkills: ['verification', 'parallel-exploration'],
+        autoLoadSkills: [],
       });
       expect(service.getAgentConfig('forager-worker')).toMatchObject({
         model: 'project/forager',

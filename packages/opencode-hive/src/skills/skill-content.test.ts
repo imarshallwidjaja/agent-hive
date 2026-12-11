@@ -1547,7 +1547,7 @@ describe('skill content', () => {
     expect(template).toContain('implementation files remain read-only');
     expect(template).toContain('Hive planning state may be written');
     expect(template).toContain('record the required refresh in the planning handoff');
-    expect(template).toContain('retries a failed sync under Approval and Task Sync in its prompt');
+    expect(template).toContain('retries a failed sync under [Assessment and sync](references/approval-and-sync.md)');
     expect(template).toContain('picks the retry call by whether the failed call selected `refreshTasks`');
     expect(template).not.toContain('orchestrator performs `hive_tasks_sync({ refreshPending: true })`');
     expect(template).not.toContain('run `hive_tasks_sync({ refreshPending: true })` after review or approval');
@@ -1654,7 +1654,8 @@ describe('skill content', () => {
     expect(template).toContain('## Protect State While Experimenting');
     expect(template).toContain('do not clear user or Hive-managed files, break locks, or discard retained evidence to test the hypothesis');
     expect(template).toContain('it never resets or extends the role\'s retained attempt budget');
-    expect(template).toContain('A Forager keeps its three iterations and three failed approaches, and every failed attempt counts toward them');
+    expect(template).toContain("Every failed attempt counts toward an assignment's attempt limit. When attempts stop making progress or that limit is reached");
+    expect(template).toContain('a Forager stops editing, preserves retained state, and reports blocked');
     expect(template).toContain('follow the role\'s own safe recovery and reporting');
     expect(template).toContain('A diagnosis-only assignment stays report-only throughout');
     // Report-only withholds fixes and changes to the original source under diagnosis; scratch and runtime reproduction the mission names, including the candidate's existing bytes in a disposable placement, is separate.
@@ -1950,7 +1951,8 @@ describe('skill content', () => {
       'An agent whose role cannot implement ad-hoc work stays in its role',
       'Its own instructions and the tools it actually has decide that, not its name',
       'Architect plans only',
-      'A primary whose instructions require a plan before implementation, such as unified Hive, keeps that rule',
+      'Unified Hive runs a scoped `/implement` as ad-hoc work without creating a feature or changing agents',
+      'A primary whose instructions require a plan before implementation keeps that rule',
       'A role whose instructions limit it to reading or review has no implementation authority',
       'A native or custom primary whose instructions and available tools authorize ad-hoc implementation continues into the lifecycle below',
       'it writes no plan as a stand-in and does not widen its own tool access',
@@ -2145,7 +2147,7 @@ describe('skill content', () => {
     expect(skill!.template).toContain('explicitly admitted native general exception');
     expect(skill!.template).toContain('Helper is read-only investigation, not an execution lane');
     expect(skill!.template).toContain('For delegated implementation delivery, use Forager-derived workers');
-    expect(skill!.template).toContain("Standalone investigation, verify-only checks, and experiments go to an Investigator under the primary's Experiments method");
+    expect(skill!.template).toContain("Standalone investigation, verify-only checks, and experiments go to an Investigator under the experiment procedure in `verification`");
     expect(skill!.template).toContain('Other mutation-capable or unknown delivery targets are denied');
     expect(skill!.template).not.toContain('unknown task targets are denied');
     expect(skill!.template).toContain('Architect retains its bounded planning lane');
@@ -2386,12 +2388,12 @@ describe('skill content', () => {
     expect(adhoc).toContain("reviews required by the active primary's Review Routing");
   });
 
-  it('defers task report ownership and interruption recovery to the primary prompt', () => {
+  it('routes task report ownership and interruption recovery to their procedures', () => {
     const executing = BUILTIN_SKILLS.find((entry) => entry.name === 'executing-plans')!.template;
     const context = BUILTIN_SKILLS.find((entry) => entry.name === 'context-engineering')!.template;
-    expect(executing).toContain("read the report it published and record status and a compact summary under the primary prompt's Task Report Ownership rules");
-    expect(executing).toContain("Record a pending task `in_progress` immediately before its launch, and handle a failed or unconfirmed launch, under the primary prompt's Task Report Ownership rules");
-    expect(executing).toContain("follow the primary prompt's Interrupted Worker Recovery rules; a failed run does not fail the task");
+    expect(executing).toContain("read the report it published and record status and a compact summary under [Task reporting](references/task-reporting.md)");
+    expect(executing).toContain("Record a pending task `in_progress` immediately before its launch, and handle a failed or unconfirmed launch, under [Task reporting](references/task-reporting.md)");
+    expect(executing).toContain("read the interrupted-worker procedure in `hive-config`; a failed run does not fail the task");
     expect(executing).not.toContain('record its summary and terminal report');
     expect(context).toContain('Task reports and `handoff.md` are task records, not managed context. Do not copy report history into context.');
   });
@@ -2617,6 +2619,15 @@ describe('skill content', () => {
   });
 
   describe('disclosed references of the workflow and context skills', () => {
+    it('resolves inline reference paths relative to the skill that names them', () => {
+      const root = resolvePackagedSkillsDir();
+      for (const skill of BUILTIN_SKILLS) {
+        for (const [pointer] of skill.template.matchAll(/references\/[A-Za-z0-9._-]+\.md/g)) {
+          expect(existsSync(path.join(root, skill.name, pointer)), `${skill.name}/${pointer}`).toBe(true);
+        }
+      }
+    });
+
     const REFERENCES: Record<string, string> = {
       'dispatching-parallel-agents': 'launch-examples.md',
       'parallel-exploration': 'research-examples.md',
@@ -2638,7 +2649,9 @@ describe('skill content', () => {
           expect(text, skill).not.toMatch(/\/home\/|\.config\/opencode|agent-hive\/generated|\]\(\.\.\/|\]\(\//);
         }
         expect(existsSync(path.join(dir, 'references', file)), `${skill}/${file}`).toBe(true);
-        expect(readdirSync(path.join(dir, 'references')), skill).toEqual([file]);
+        for (const shipped of readdirSync(path.join(dir, 'references'))) {
+          expect(template, `${skill}/${shipped}`).toContain(`](references/${shipped})`);
+        }
       }
     });
 
@@ -3641,7 +3654,7 @@ describe('native syntax in packaged skills', () => {
 
   it('routes standalone experiments to Investigators as disposable evidence across the workflow skills', () => {
     const template = (name: string) => BUILTIN_SKILLS.find((entry) => entry.name === name)!.template;
-    expect(template('writing-plans')).toContain("An investigation that settles a planning question follows the primary prompt's Experiments method, and its evidence informs the plan without becoming implementation task work");
+    expect(template('writing-plans')).toContain("An investigation that settles a planning question follows the experiment procedure in `verification`, and its evidence informs the plan without becoming implementation task work");
     expect(template('writing-plans')).not.toContain('any placement it uses is disposable');
     expect(template('orchestrating-ad-hoc-work')).toContain('a source-based judgment needs no placement, and a run that changes source gets its own disposable placement. It produces evidence, not commits, so it closes by cleanup and never enters the integration order');
     expect(template('parallel-exploration')).toContain('A question that needs running code goes to an Investigator under the primary\'s Experiments method, not to Scout.');

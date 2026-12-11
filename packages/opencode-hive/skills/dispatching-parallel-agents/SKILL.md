@@ -7,6 +7,8 @@ description: "Agent Hive workflow skill for coordinating independent Hive subage
 
 ## Overview
 
+For a complex worker or reviewer handoff or review remediation, read [Assignment and review contracts](references/assignment-contracts.md).
+
 When you have multiple unrelated failures (different test files, different subsystems, different bugs), investigating them sequentially wastes time. Each investigation is independent and can happen in parallel.
 
 **Core principle:**

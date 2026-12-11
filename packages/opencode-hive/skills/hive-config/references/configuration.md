@@ -78,9 +78,7 @@ The last two are the hidden review primaries that `/dash-review`, `/test-audit` 
 | `description` | Only on `scout-researcher`, `forager-worker`, `forager-investigator`, `plan-reviewer`, `code-reviewer`, `simplicity-reviewer`, `approach-advisor`, `vulnerability-reviewer`: overrides the routing description primaries see. Blank inherits the default |
 | `skills` | Legacy; accepted, no effect |
 
-Defaults (shipped): `hive-master`, `architect-planner`, `swarm-orchestrator` auto-load `parallel-exploration`; `forager-worker` and `forager-investigator` load `verification`; `hive-builder` loads `verification` and `parallel-exploration`; `hive-helper` loads `hive-config`; others load none. Every role, including `dash-reviewer`, `vulnerability-review-primary`, and every custom agent, is also asked to load the bundled `unslop` skill ahead of these names. That default is added when guidance is composed, so it is not in `agents.<name>.autoLoadSkills` and listing it there adds nothing. Add `unslop` to `disableSkills` to remove it everywhere; a native or user skill named `unslop` still takes precedence.
-
-`hive-helper` is special: its operator `autoLoadSkills` is ignored and it always gets exactly its defaults, plus the universal `unslop`. To stop it loading `hive-config`, add `hive-config` to `disableSkills` (which disables the bundled skill for every agent).
+Defaults (shipped): only `hive-helper` auto-loads `hive-config`. The helper ignores operator additions; `disableSkills` can suppress its bundle. Other agents use workflow skills on trigger and honor configured `autoLoadSkills`. Primaries get a conditional `unslop` pointer for human-facing writing. Native same-name skills still take precedence.
 
 No role has a shipped model. A stored `model` is kept as written, including one equal to a model older releases generated; to switch a role to native inheritance, delete its `model` and `variant` together.
 

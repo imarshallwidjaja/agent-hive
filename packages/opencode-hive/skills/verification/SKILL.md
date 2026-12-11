@@ -5,6 +5,8 @@ description: Use when selecting checks that are not already settled, interpretin
 
 # Verification
 
+Before commissioning or running an experiment, read [Experiment placement, evidence and cleanup](references/experiments.md). Routine tests do not need this playbook.
+
 ## Purpose
 
 Verification is the shared evidence protocol for choosing checks, reading their results, and making completion claims. It is not plan review, code review, or approach advice.

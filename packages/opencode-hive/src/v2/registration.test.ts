@@ -11,7 +11,7 @@ import { HIVE_COMMANDS } from '../commands/registry.js';
 import { CODEMODE_READ_TOOLS } from '../runtime/host-profile.js';
 import { createHiveOperations } from '../runtime/hive-tools.js';
 import { createHiveServices } from '../runtime/hive-services.js';
-import { CUSTOM_AGENT_BASES, type ResolvedCustomAgentConfig } from 'hive-core';
+import { BUILT_IN_AGENT_NAMES, CUSTOM_AGENT_BASES, type ResolvedCustomAgentConfig } from 'hive-core';
 import { COUNCIL_SEAT_BASES, PRIMARY_ONLY_TOOLS, authorizeHiveCall, authorizeNativeCall, createRolePolicy, isToolUnconditionallyDenied, resolveCallerAuthority } from '../runtime/role-policy.js';
 import { HIVE_TOOL_NAMES } from '../utils/plugin-manifest.js';
 import { createHiveAuthority, toModelRef } from './registration.js';
@@ -324,7 +324,7 @@ describe('v2 tool registration', () => {
     }
     const merge = tools.get('hive_worktree_merge').input['~standard'].jsonSchema.input({ target: 'draft-2020-12' }) as any;
     expect(merge.properties.expectedTarget.description).toBe((operations.hive_worktree_merge!.args.expectedTarget as any).description);
-    expect(merge.properties.expectedTarget.description).toContain('Exactly one of expectedTarget and expectedTargets');
+    expect(merge.properties.expectedTarget.description).toContain('Exactly one target selector');
     expect(merge.required).toEqual(['task', 'historyIntent']);
     expect(merge.properties.historyIntent.enum).toEqual(['preserve-source', 'rewrite-private']);
   });
@@ -1120,9 +1120,9 @@ describe('v2 native precedence and canonical instructions', () => {
         expect(unmanaged.system).toEqual([{ type: 'text', text: 'BUILD' }]);
       }
       // A child session without `execute` gets the clarification rule and the Code Mode notice on turn-prefixed
-      // requests; generate gets only the role instructions and skill guidance (here the universal skill alone).
+      // requests; generate gets only the role instructions and any configured skill guidance.
       const generate = await host.request({ kind: 'generate', sessionID: 'child', agent: 'scout-researcher', system: ['USER SCOUT PROMPT'], tools: ['read'] });
-      expect(generate).toEqual(['USER SCOUT PROMPT', registered, expect.stringContaining('skill({ id: "unslop" })')]);
+      expect(generate).toEqual(['USER SCOUT PROMPT', registered]);
       const ordinary = await host.request({ sessionID: 'child', agent: 'scout-researcher', system: ['USER SCOUT PROMPT'], tools: ['read'] });
       expect(ordinary).toContain(SUBAGENT_CLARIFICATION_PROMPT.trim());
       expect(warn.mock.calls.filter(([message]) => String(message).includes('removed setting temperature'))).toHaveLength(1);
@@ -1174,9 +1174,10 @@ describe('v2 native precedence and canonical instructions', () => {
           const compaction = await host.request({ ...request, kind: 'compaction', system: ['HOST PROMPT'] });
           const generate = await host.request({ ...request, kind: 'generate', system: ['HOST PROMPT'] });
           expect(compaction, label).toEqual(turn);
-          expect(generate, label).toEqual(turn.slice(0, 3));
+          const prefixParts = request.agent === 'scout-researcher' ? 2 : 3;
+          expect(generate, label).toEqual(turn.slice(0, prefixParts));
           // Each case adds what only a turn carries: the clarification rule for a child, the notice without execute.
-          const extras = turn.slice(3);
+          const extras = turn.slice(prefixParts);
           expect(extras.includes(SUBAGENT_CLARIFICATION_PROMPT.trim()), label).toBe(request.sessionID === 'child');
           expect(extras.some((text) => text.includes('## Hive Read Transport Setup')), label).toBe(readTransport === 'codemode' && !request.tools.includes('execute'));
         }
@@ -1312,10 +1313,10 @@ describe('v2 rendered role prompts and auto-load guidance', () => {
   it('gives each role its default auto-load skills on top of configured ones, as load calls rather than skill bodies', async () => {
     const host = await activate({}, { agentMode: 'unified', agents: { 'forager-worker': { autoLoadSkills: ['brainstorming', 'test-driven-development'] } } });
     const expected: Record<string, { loads: string[]; omits: string[] }> = {
-      'hive-master': { loads: ['parallel-exploration'], omits: [] },
-      'hive-builder': { loads: ['verification', 'parallel-exploration'], omits: ['dispatching-parallel-agents', 'orchestrating-ad-hoc-work'] },
+      'hive-master': { loads: [], omits: ['parallel-exploration'] },
+      'hive-builder': { loads: [], omits: ['verification', 'parallel-exploration', 'dispatching-parallel-agents', 'orchestrating-ad-hoc-work'] },
       'scout-researcher': { loads: [], omits: ['parallel-exploration'] },
-      'forager-worker': { loads: ['verification', 'brainstorming', 'test-driven-development'], omits: ['parallel-exploration'] },
+      'forager-worker': { loads: ['brainstorming', 'test-driven-development'], omits: ['verification', 'parallel-exploration'] },
       'hive-helper': { loads: ['hive-config'], omits: [] },
     };
     for (const [agent, { loads, omits }] of Object.entries(expected)) {
@@ -1340,7 +1341,7 @@ describe('v2 rendered role prompts and auto-load guidance', () => {
     const dedicated = await activate({}, { agentMode: 'dedicated' });
     for (const agent of ['architect-planner', 'swarm-orchestrator']) {
       const prompt = await render(dedicated, agent);
-      expect(autoLoad(prompt), agent).toContain(skillCall('parallel-exploration'));
+      expect(autoLoad(prompt), agent).not.toContain(skillCall('parallel-exploration'));
       expect(prompt, agent).not.toContain(body('parallel-exploration'));
     }
   });
@@ -1364,13 +1365,13 @@ describe('v2 rendered role prompts and auto-load guidance', () => {
     const ui = await render(host, 'forager-ui');
     for (const skill of ['brainstorming', 'parallel-exploration', 'native-file-skill']) expect(count(ui, skillCall(skill)), skill).toBe(1);
     expect(count(ui, skillCall('test-driven-development'))).toBe(0);
-    // The universal skill comes from the base role once, whether or not a custom agent lists it again.
+    // The custom agent explicitly requests the writing skill.
     expect(count(ui, skillCall('unslop'))).toBe(1);
     expect(ui).not.toContain('# Native File Skill');
     for (const skill of ['brainstorming', 'parallel-exploration']) expect(ui).not.toContain(body(skill));
     const docs = await render(host, 'scout-docs');
     expect(autoLoad(docs)).not.toContain(skillCall('parallel-exploration'));
-    expect(count(docs, skillCall('unslop'))).toBe(1);
+    expect(count(docs, skillCall('unslop'))).toBe(0);
     expect(count(await render(host, 'reviewer-security'), skillCall('unslop'))).toBe(1);
   });
 
@@ -1405,10 +1406,10 @@ describe('v2 rendered role prompts and auto-load guidance', () => {
     }
   });
 
-  it('drops disabled bundled skills from guidance and the catalog, reporting all but the universal skill', async () => {
+  it('drops disabled bundled skills from guidance and the catalog, warning only for configured auto-loads', async () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const host = await activate({}, { agentMode: 'unified', disableSkills: ['parallel-exploration', 'hive-config', 'unslop'] });
+      const host = await activate({}, { agentMode: 'unified', agents: { 'hive-master': { autoLoadSkills: ['parallel-exploration'] } }, disableSkills: ['parallel-exploration', 'hive-config', 'unslop'] });
       for (const skill of ['parallel-exploration', 'hive-config', 'unslop']) expect(host.skills().has(skill), skill).toBe(false);
       const primary = autoLoad(await render(host, 'hive-master'));
       expect(primary).not.toContain(skillCall('parallel-exploration'));
@@ -1417,19 +1418,19 @@ describe('v2 rendered role prompts and auto-load guidance', () => {
       expect(autoLoad(await render(host, 'scout-researcher'))).toBe('');
       const messages = warn.mock.calls.map(([message]) => String(message));
       expect(messages.some((message) => message.includes('Auto-load skill "parallel-exploration"'))).toBe(true);
-      // Disabling the universal skill is the operator's choice: it leaves every role's guidance and says nothing about it.
+      // Disabled conditional guidance needs no warning.
       expect(messages.some((message) => message.includes('"unslop"'))).toBe(false);
     } finally {
       warn.mockRestore();
     }
   });
 
-  it('applies configured auto-loads to the hidden review primaries after the universal skill', async () => {
+  it('applies configured auto-loads to the hidden review primaries independently of writing guidance', async () => {
     const host = await activate({}, { agents: { 'dash-reviewer': { autoLoadSkills: ['verification'] }, 'vulnerability-review-primary': { autoLoadSkills: ['hive-config'] } } });
     for (const [agent, skill] of [['dash-reviewer', 'verification'], ['vulnerability-review-primary', 'hive-config']] as const) {
       const guidance = autoLoad(await render(host, agent));
-      expect(count(guidance, skillCall('unslop')), agent).toBe(1);
-      expect(guidance.indexOf(skillCall('unslop')), agent).toBeLessThan(guidance.indexOf(skillCall(skill)));
+      expect(guidance, agent).not.toContain(skillCall('unslop'));
+      expect(guidance, agent).toContain(skillCall(skill));
     }
   });
 
@@ -1751,32 +1752,19 @@ describe('v2 skills, commands and models', () => {
     expect(host.skills().get('team-debugging').content).toBe('USER DEBUGGING');
   });
 
-  it('asks every role and custom agent for unslop at request time, through the id of the skill with that name', async () => {
-    const roles = [
-      'hive-master', 'architect-planner', 'swarm-orchestrator', 'hive-builder', 'scout-researcher', 'forager-worker',
-      'forager-investigator', 'hive-helper', 'plan-reviewer', 'code-reviewer', 'simplicity-reviewer', 'approach-advisor', 'vulnerability-reviewer',
-      'dash-reviewer', 'vulnerability-review-primary',
-    ];
-    const host = await activate({}, { customAgents: { 'audit-reviewer': { baseAgent: 'code-reviewer', description: 'd', autoLoadSkills: ['unslop'] } } });
-    const autoLoad = async (agent: string) => {
-      const parts = await host.request({ sessionID: 'child', agent, system: ['x'], tools: ['read'] });
-      return (parts.find((text) => text.includes('## Configured Auto-Load Skills')) ?? '').split('## Configured Auto-Load Skills')[1] ?? '';
-    };
-    for (const agent of [...roles, 'audit-reviewer']) {
-      const guidance = await autoLoad(agent);
-      expect(guidance.split('skill({ id: "unslop" })').length - 1, agent).toBe(1);
-    }
-    // A user catalog entry named unslop under another id wins by name, for primaries, private review primaries, and custom agents alike.
+  it('routes writing by output on primaries and preserves explicit worker auto-loads', async () => {
+    const host = await activate({}, { customAgents: { 'docs-worker': { baseAgent: 'forager-worker', description: 'Docs', autoLoadSkills: ['unslop'] } } });
     host.addUserSkill({ id: 'team-unslop', name: 'unslop', description: 'user', path: '/user/unslop/SKILL.md', content: 'USER UNSLOP' });
-    for (const agent of ['hive-master', 'dash-reviewer', 'vulnerability-review-primary', 'audit-reviewer']) {
-      const guidance = await autoLoad(agent);
-      expect(guidance, agent).toContain('skill({ id: "team-unslop" })');
-      expect(guidance, agent).not.toContain('skill({ id: "unslop" })');
+    for (const agent of [...BUILT_IN_AGENT_NAMES, 'docs-worker']) {
+      const role = host.agents().registry.get(agent)!;
+      const prompt = (await host.request({ sessionID: 'child', agent, system: ['x'], tools: ['read'] })).join('\n');
+      const [roleBody, autoLoad = ''] = prompt.split('## Configured Auto-Load Skills');
+      expect(roleBody.includes('When authoring a human-facing plan, document, or PR, use `skill({ id: "team-unslop" })`'), agent).toBe(role.mode !== 'subagent');
+      expect(autoLoad.includes('skill({ id: "team-unslop" })'), agent).toBe(agent === 'docs-worker');
     }
-    expect(host.skills().get('team-unslop').content).toBe('USER UNSLOP');
   });
 
-  it('never takes the catalog id unslop for the implicit universal skill, while an operator-configured id stays exact', async () => {
+  it('never takes the catalog id unslop for the writing pointer, while an operator-configured id stays exact', async () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {});
     try {
       for (const bundledDisabled of [false, true]) {
@@ -1803,9 +1791,9 @@ describe('v2 skills, commands and models', () => {
         // The operator named the id explicitly, so that exact catalog entry still loads, once.
         const explicit = await autoLoad('audit-reviewer');
         expect(explicit.split('skill({ id: "unslop" })').length - 1, label).toBe(1);
-        // A disabled universal skill is the operator's choice and stays quiet; a missing one is reported.
+        // A missing optional writing pointer is not a missing configured auto-load.
         const reported = warn.mock.calls.some(([message]) => String(message).includes('Auto-load skill "unslop"'));
-        expect(reported, label).toBe(!bundledDisabled);
+        expect(reported, label).toBe(false);
       }
     } finally {
       warn.mockRestore();

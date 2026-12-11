@@ -17,15 +17,8 @@ import { renderVulnerabilityReviewPrimaryPrompt } from '../agents/vulnerability-
 import { buildCustomSubagents, type RuntimeSubagentConfig } from '../agents/custom-agents.js';
 import type { HiveCommandContext } from '../commands/types.js';
 import { renderAutoLoadSkillsAppendix, renderHiveSystemPrompt } from '../hooks/system-hook.js';
-import { renderBackgroundReportFact, renderSkillNameLookup, type HostProfile, type NativeSkillIdentity } from './host-profile.js';
+import { renderBackgroundReportFact, renderSkillNameLookup, skillCall, type HostProfile, type NativeSkillIdentity } from './host-profile.js';
 import { ARCHITECT_PLANNING_BASES, ROUTING_BASES, agentPermission, createRolePolicy, type BuiltInRole } from './role-policy.js';
-
-/**
- * The one skill every Hive role is asked to load, ahead of its configured names. It is added where guidance is
- * composed, not to the shipped agent defaults, so private review primaries and every custom agent share it and
- * `agents.<name>.autoLoadSkills` keeps meaning "extra names".
- */
-export const UNIVERSAL_AUTO_LOAD_SKILL = 'unslop';
 
 /** One registered Hive agent as described before translating to the host's configuration shape. */
 export type HiveAgentEntry = Omit<RuntimeSubagentConfig, 'mode'> & {
@@ -75,19 +68,12 @@ export type SkillLookups = {
 
 type Warn = (message: string) => void;
 
-/**
- * `implicit` names are requirements Hive adds itself, so they resolve by exact skill name only. A name the operator
- * configured may also be an exact catalog id, because the operator chose that entry.
- */
-function buildAutoLoadSkillsPromptAppendix(host: HostProfile, agentName: string, configured: readonly string[], skills: SkillLookups, warn: Warn, implicit: readonly string[] = []): string {
+function buildAutoLoadSkillsPromptAppendix(host: HostProfile, agentName: string, configured: readonly string[], skills: SkillLookups, warn: Warn): string {
   const skipped = new Set(skills.skipped.map((entry) => entry.name));
-  const names = [...new Set([...implicit, ...configured])].flatMap((skillId) => {
+  const names = configured.flatMap((skillId) => {
     const ambiguous = skills.ambiguousNames?.get(skillId);
-    const byId = configured.includes(skillId) ? skills.nativeSkillsById?.get(skillId) : undefined;
-    const skill = skills.nativeSkillsByName.get(skillId) ?? byId;
+    const skill = skills.nativeSkillsByName.get(skillId) ?? skills.nativeSkillsById?.get(skillId);
     if (!ambiguous && skill) return [skill];
-    // An operator who disables the universal skill has chosen; repeating that for every role would only be noise.
-    if (!ambiguous && skillId === UNIVERSAL_AUTO_LOAD_SKILL && skipped.has(skillId)) return [];
     const reason = ambiguous ? `multiple user skills share this name (ids: ${ambiguous.join(', ')}); specify an exact catalog id`
       : skipped.has(skillId)
         ? 'it is disabled in Hive config'
@@ -137,8 +123,12 @@ export function buildRoleCatalog(host: HostProfile, configService: ConfigService
     const base = (custom[agent]?.baseAgent ?? agent) as BuiltInRole;
     if (!Object.hasOwn(policy, base)) return '';
     const configured = [...new Set([...(configService.getAgentConfig(base).autoLoadSkills ?? []), ...(custom[agent]?.autoLoadSkills ?? [])])];
+    const writing = lookups.nativeSkillsByName.get('unslop');
+    const humanFacing = agents[agent]?.mode !== 'subagent' && writing && !lookups.ambiguousNames?.has('unslop')
+      && !configured.includes(writing.name) && !(writing.id && configured.includes(writing.id));
     return renderSkillNameLookup(host, lookups.nativeSkillsByName, lookups.ambiguousNames)
-      + buildAutoLoadSkillsPromptAppendix(host, agent, configured, lookups, warn, [UNIVERSAL_AUTO_LOAD_SKILL]);
+      + (humanFacing ? `\n\nWhen authoring a human-facing plan, document, or PR, use ${skillCall(host, writing.name, { id: writing.id })}.` : '')
+      + buildAutoLoadSkillsPromptAppendix(host, agent, configured, lookups, warn);
   };
   const agentMode = configService.get().agentMode ?? 'dedicated';
   const sources: Record<BuiltInRole, { body: string; routing?: string }> = {

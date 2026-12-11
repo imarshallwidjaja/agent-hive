@@ -6,7 +6,7 @@ import { buildPluginManifest } from '../utils/plugin-manifest.js';
 import { hiveCommandRenderers } from './renderers.js';
 import { buildHiveCommandMap } from './runtime.js';
 import { DEFAULT_HOST_PROFILE, createHostProfile, skillCall } from '../runtime/host-profile.js';
-import { PLAN_ASSESSMENT_REQUIREMENT } from '../agents/process-judgment.js';
+import { IMPLEMENTATION_REVIEW_FLOOR, PLAN_ASSESSMENT_REQUIREMENT } from '../agents/process-judgment.js';
 import { COUNCIL_READ_ONLY_CONTRACT } from '../runtime/councils.js';
 import type { HiveCommandContext } from './types.js';
 
@@ -162,11 +162,7 @@ describe('HIVE_COMMANDS', () => {
         'publish a returned narrative as a report only when no history copy of it exists',
         'write the returned handoff only when it did not publish, and never compose a handoff for the worker',
         // Paired review, configured companions and review-fix closure.
-        'source changes get paired code and simplicity review',
-        // The owner's narrow mechanical-change exception (REVIEW_ROUTING_PROMPT) is carried, not a stricter pairing rule.
-        'small mechanical edits such as renames, formatting, or one-line fixes get one correctness review, as do bounded docs or tests, unless the diff spans broader workflow behavior; when unsure, pair',
-        'configured companion reviewers join when their descriptions fit the risk',
-        'explicit operator-required reviews are honored',
+        IMPLEMENTATION_REVIEW_FLOOR,
         'give accepted material findings to a follow-up worker in the same task lane',
         'a missing or interrupted required review stays open',
         // Uncertain writer termination stops before any overlapping writer; continuation follows the host's contract.
@@ -355,10 +351,8 @@ describe('HIVE_COMMANDS', () => {
         expect(output).not.toMatch(/\btask\(|subagent\(|subagent_type/);
         // A readiness-only or wording-only amendment of an assessed plan must not reopen the lens it cannot affect.
         for (const phrase of [
-          'assess again only the lens the change affects (both when both are affected) and check minor wording yourself',
-          'the changed delta and a concrete reason it cannot affect that lens',
-          'stays attributed to its own earlier `contentHash`, and an older assessment is not presented as current',
-          'neither coverage of the current `contentHash` nor kept earlier coverage',
+          'Reassess changed lenses', 'retain earlier coverage only with its original hash',
+          'a reason the delta cannot affect it', 'A missing lens is an open obligation',
         ]) expect(output, phrase).toContain(phrase);
       }
       // The plan command settles decisions before assessment; the approve command checks the read hash and does not treat invocation as a waiver.
@@ -370,7 +364,7 @@ describe('HIVE_COMMANDS', () => {
       expect(approve).toContain('Approve without them only when the operator explicitly directs approval without review');
       // A native primary that cannot dispatch a lens stops with the unmet obligation, as it does for approval, sync, or readback failures.
       expect(approve).toContain('or if a required assessment is missing and cannot be dispatched');
-      expect(approve).toContain("report the unmet obligation instead of reading the plan yourself in the specialist's place");
+      expect(approve).toContain("dispatch it if authorized or report it");
       expect(approve.indexOf('contentHash from that hive_plan_read')).toBeLessThan(approve.indexOf(PLAN_ASSESSMENT_REQUIREMENT));
     }
   });

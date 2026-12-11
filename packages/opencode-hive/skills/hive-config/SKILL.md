@@ -27,6 +27,8 @@ Read only the file your question needs:
 | Question | Read |
 |---|---|
 | Where is a feature, task, report, handoff, context file, worktree, branch, or manifest? What does an integrity error mean? | [references/runtime-layout.md](references/runtime-layout.md) |
+| How do I bind a retained target, reconcile drift or integrate a composite workspace? | [references/worktree-placement.md](references/worktree-placement.md) |
+| A worker did not return a reliable result. What must I establish before recovery? | [references/interrupted-workers.md](references/interrupted-workers.md) |
 | Which tool changes this state, and which roles may call it? | [references/tool-ownership.md](references/tool-ownership.md) |
 | How do I reconstruct what a task or session did, read-only? | [references/session-forensics.md](references/session-forensics.md) |
 | How do I edit `agent_hive.json`, the project override, custom agents, models, variants, or auto-load skills? | [references/configuration.md](references/configuration.md) |
