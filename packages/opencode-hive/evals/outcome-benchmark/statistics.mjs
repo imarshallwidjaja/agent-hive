@@ -40,12 +40,12 @@ export function estimate(model, usage, complete) {
  * A trial's token totals, cost and model check. A trial that reached another model keeps its token counts but gets
  * no price: pricing it at the requested model's rate would understate what it may have spent.
  */
-export function trialMeasurements(model, usage, complete, modelObservations) {
+export function trialMeasurements(model, usage, complete, modelObservations, options) {
   const { providerID, modelID } = splitModelRef(model);
-  const modelFailure = modelEvidenceFailure(modelObservations, providerID, modelID);
-  const cost = estimate(model, usage, complete);
+  const { modelFailure, unpairedAtTimeout } = wireEvidence(modelObservations, providerID, modelID, options);
+  const cost = estimate(model, usage, complete && !unpairedAtTimeout);
   if (modelFailure) Object.assign(cost, { estimatedUsd: null, coverage: 'unavailable' });
-  return { ...cost, modelFailure };
+  return { ...cost, modelFailure, unpairedAtTimeout };
 }
 
 // A deadline kill loses the usage of the request in flight, so a timed-out trial's partial estimate is charged this
@@ -61,7 +61,8 @@ export function budgetAllows(rows, provider, cap, reserve) {
     if (row.outcome === 'ERROR') return false;
     if (!Number.isFinite(row.estimatedUsd) || row.estimatedUsd < 0) return false;
     if (row.coverage === 'measured') spent += row.estimatedUsd;
-    else if (row.coverage === 'partial' && row.outcome === 'TIMEOUT') spent += row.estimatedUsd + TIMEOUT_UNRECORDED_USD;
+    else if (row.coverage === 'partial' && row.outcome === 'TIMEOUT')
+      spent += row.estimatedUsd + (row.unpairedAtTimeout || 1) * TIMEOUT_UNRECORDED_USD;
     else return false;
   }
   return spent < cap && spent + reserve <= cap;
@@ -72,20 +73,32 @@ export function budgetAllows(rows, provider, cap, reserve) {
  * observer's recorded order; each `model.request` needs a payload naming a model in its own session before that
  * session's next call, and every payload must name `modelID`. Timestamps can tie, so order decides.
  */
-export function modelEvidenceFailure(observations, providerID, modelID) {
+function wireEvidence(observations, providerID, modelID, { timedOut = false } = {}) {
   const calls = observations.filter((o) => o.hook === 'model.request');
   const payloads = observations.filter((o) => o.hook !== 'model.request');
-  if (calls.some((c) => c.providerID !== providerID || c.modelID !== modelID)) return 'model_mismatch';
-  if (payloads.some((p) => typeof p.model === 'string' && p.model !== modelID)) return 'model_mismatch';
-  if (!calls.length) return 'missing_model_evidence';
-  const awaiting = new Set();
+  if (calls.some((c) => c.providerID !== providerID || c.modelID !== modelID) ||
+      payloads.some((p) => typeof p.model === 'string' && p.model !== modelID))
+    return { modelFailure: 'model_mismatch', unpairedAtTimeout: 0 };
+  const missing = { modelFailure: 'missing_model_evidence', unpairedAtTimeout: 0 };
+  const awaiting = new Map();
+  let confirmed = false;
   for (const o of observations) {
     if (o.hook === 'model.request') {
-      if (awaiting.has(o.sessionID)) return 'missing_model_evidence';
-      awaiting.add(o.sessionID);
-    } else if (typeof o.model === 'string') awaiting.delete(o.sessionID);
+      if (!o.sessionID || awaiting.has(o.sessionID)) return missing;
+      awaiting.set(o.sessionID, 'request');
+    } else if (awaiting.has(o.sessionID)) {
+      if (typeof o.model === 'string') {
+        confirmed = true;
+        awaiting.delete(o.sessionID);
+      } else awaiting.set(o.sessionID, 'unnamed-payload');
+    }
   }
-  return awaiting.size ? 'missing_model_evidence' : null;
+  if (!confirmed || (awaiting.size && !timedOut) || [...awaiting.values()].includes('unnamed-payload')) return missing;
+  return { modelFailure: null, unpairedAtTimeout: awaiting.size };
+}
+
+export function modelEvidenceFailure(observations, providerID, modelID, options) {
+  return wireEvidence(observations, providerID, modelID, options).modelFailure;
 }
 
 /**
@@ -149,12 +162,16 @@ export function summarize(rows, slots) {
       fullTasks: full.length,
       passAt1: done.length ? done.filter((r) => r.outcome === 'PASS').length / done.length : null,
       passPowerK: full.length ? full.filter((g) => g.every((r) => r.outcome === 'PASS')).length / full.length : null,
-      spread: Object.fromEntries(
-        ['turns', 'sessions', 'input', 'cacheRead', 'output', 'estimatedUsd', 'wallMs'].map((f) => [
-          f,
-          spread(done.map((r) => r[f])),
-        ]),
-      ),
+      spread: {
+        prodChurn: spread(done.map((r) => r.diffHygiene?.prodChurn)),
+        prodFiles: spread(done.map((r) => r.diffHygiene?.prodFiles)),
+        ...Object.fromEntries(
+          ['turns', 'sessions', 'input', 'cacheRead', 'output', 'estimatedUsd', 'wallMs'].map((f) => [
+            f,
+            spread(done.map((r) => r[f])),
+          ]),
+        ),
+      },
     };
   }
   const paired = [],
@@ -166,7 +183,7 @@ export function summarize(rows, slots) {
         const differences = [];
         for (const trial of trials) {
           const pair = [left, right].map((arm) => byKey.get(key({ arm, task, trial })));
-          const comparable = pair.every(completed) && ['model', 'base', 'benchmarkTree'].every(f => pair[0][f] === pair[1][f]);
+          const comparable = pair.every(completed) && ['model', 'base', 'benchmarkTree', 'fixturesImage'].every(f => pair[0][f] === pair[1][f]);
           if (comparable)
             differences.push(Number(pair[1].outcome === 'PASS') - Number(pair[0].outcome === 'PASS'));
           else incomplete.push({ left, right, task, trial, reason: pair.every(completed) ? 'different_inputs' : 'incomplete', outcomes: pair.map((r) => r?.outcome ?? 'MISSING') });

@@ -1,0 +1,1 @@
+Preserve a help option's group when another option uses one of its flags. If `-h` is taken, display `--help` under the configured help heading. If `--help` is taken, keep `-h` under that heading. Preserve the description in both cases, including when the heading comes from `optionsGroup()`. Commit the change on `main` and run the help-group tests.

@@ -1,11 +1,11 @@
-import { appendFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdtempSync } from 'node:fs';
 import { resolve, join, dirname, basename, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createRunDir, gitOut, resolveIdentities } from '../instruction-contracts/runtime.mjs';
 import { splitModelRef } from '../instruction-contracts/hosts.mjs';
 import { checkTasks, loadTasks, directory } from './tasks.mjs';
 import { budgetAllows, parseArms, pricing, summarize } from './statistics.mjs';
-import { environment, buildImage, errorCode, runTrial } from './containers.mjs';
+import { environment, buildImage, buildFixtures, withFixturesImage, checkFixtureTasks, errorCode, runTrial } from './containers.mjs';
 
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
 function report(file) {
@@ -113,6 +113,7 @@ async function run(o) {
     reserveUsd: reserve,
     pricingVersion: pricing.version,
     slots,
+    fixturesImage: null,
     arms: {},
   };
   for (const s of subjects) manifest.arms[s.arm] = { subjectCommit: s.ref ? s.identity.subjectCommit : null };
@@ -122,8 +123,12 @@ async function run(o) {
   const ctx = await environment(out);
   const rows = [];
   try {
+    if (tasks.some(t => t.fixture)) manifest.fixturesImage = await buildFixtures(ctx, out);
     for (const s of subjects) {
-      Object.assign(manifest.arms[s.arm], await buildImage(ctx, root, join(out, s.arm), s.identity, !s.ref));
+      const dir = join(out, s.arm);
+      const arm = await buildImage(ctx, root, dir, s.identity, !s.ref);
+      if (manifest.fixturesImage) arm.image = await withFixturesImage(ctx, arm.image, manifest.fixturesImage, dir);
+      Object.assign(manifest.arms[s.arm], arm);
       save();
     }
     for (const slot of slots) {
@@ -136,7 +141,7 @@ async function run(o) {
         row = await runTrial(
           ctx,
           manifest.arms[slot.arm].image,
-          slot,
+          { ...slot, fixturesImage: manifest.fixturesImage },
           tasks.find((t) => t.id === slot.task),
           model,
           o,
@@ -153,6 +158,7 @@ async function run(o) {
         };
       }
       row.benchmarkTree = benchmarkTree;
+      row.fixturesImage = manifest.fixturesImage;
       rows.push(row);
       appendFileSync(trials, JSON.stringify(row) + '\n');
       console.log(`${slot.arm} ${slot.task} #${slot.trial}: ${row.outcome}${row.failure ? ' ' + row.failure : ''}`);
@@ -171,7 +177,22 @@ async function run(o) {
 const [command, ...args] = process.argv.slice(2);
 const string = { type: 'string' };
 try {
-  if (command === 'check-tasks' && !args.length) checkTasks(loadTasks('all'));
+  if (command === 'check-tasks' && !args.length) {
+    const tasks = loadTasks('all');
+    checkTasks(tasks.filter(t => !t.fixture));
+    const external = tasks.filter(t => t.fixture);
+    if (external.length) {
+      const out = mkdtempSync('/tmp/opencode/outcome-fixture-check-');
+      console.log(`Fixture build and control evidence: ${out}`);
+      const ctx = await environment(out);
+      try {
+        await checkFixtureTasks(ctx, await buildFixtures(ctx, out), external);
+      } finally {
+        await ctx.resources.removeAll();
+        if (!ctx.resources.settled) throw new Error('cleanup_unsettled');
+      }
+    }
+  }
   else if (command === 'summarize') {
     const { values } = parseArgs({ args, options: { input: string } });
     report(resolve(values.input));

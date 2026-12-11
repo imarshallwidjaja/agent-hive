@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   AGENT_USER,
   GUARD,
@@ -19,7 +19,7 @@ import {
 import { armGuard } from '../instruction-contracts/run.mjs';
 import { authRequest, hostSpec, requiredLifetimeMs, splitModelRef } from '../instruction-contracts/hosts.mjs';
 import { readAccessOnly, evidenceScanner, scanValue } from '../instruction-contracts/credentials.mjs';
-import { directory, taskDir, verifiedResult } from './tasks.mjs';
+import { directory, loadTasks, taskDir, verifiedResult } from './tasks.mjs';
 import { outcomeOf, trialMeasurements } from './statistics.mjs';
 
 const inside = readFileSync(join(directory, 'inside.mjs'), 'utf8');
@@ -72,6 +72,85 @@ export async function buildImage(ctx, repoRoot, outDir, identities, stock) {
   if (runtimeFailures(runtime).length || runtime.pluginTarballSha256 !== artifact.sha256)
     throw new Error('runtime_identity_mismatch');
   return { image: runtime.imageId, version: runtime.hosts.v2.version, pluginSha256: artifact.sha256 };
+}
+
+export async function buildFixtures(ctx, out) {
+  const dir = join(out, 'fixtures-build');
+  mkdirSync(dir);
+  for (const file of ['Dockerfile.fixtures', 'prepare-fixture.sh'])
+    copyFileSync(join(directory, file), join(dir, file));
+  for (const { id } of loadTasks('all').filter(t => t.fixture)) {
+    const dest = join(dir, 'tasks', id);
+    mkdirSync(dest, { recursive: true });
+    copyFileSync(join(taskDir(id), 'task.json'), join(dest, 'task.json'));
+  }
+  const iid = join(out, 'fixtures.iid');
+  const built = await ctx.docker.run(['build', '--iidfile', iid, '-f', join(dir, 'Dockerfile.fixtures'), dir], { timeoutMs: 1800000 });
+  writeFileSync(join(out, 'fixtures-build.log'), built.stdout + built.stderr);
+  requireSuccess(built, 'fixtures_build_failed');
+  return readFileSync(iid, 'utf8').trim();
+}
+
+export async function withFixturesImage(ctx, base, fixtures, dir) {
+  const tag = async image => {
+    const name = `outcome-benchmark:${image.slice('sha256:'.length)}`;
+    requireSuccess(await ctx.docker.run(['tag', image, name]), 'fixtures_tag_failed');
+    return name;
+  };
+  const fixtureTag = await tag(fixtures);
+  const baseTag = await tag(base);
+  const recipe = `FROM ${fixtureTag} AS fixtures\nFROM ${baseTag}\nCOPY --from=fixtures /opt/fixtures /opt/fixtures\nENV PATH=/opt/fixtures/tools/node_modules/.bin:$PATH\n`;
+  const iid = join(dir, 'with-fixtures.iid');
+  requireSuccess(await ctx.docker.run(['build', '--iidfile', iid, '-'], { input: recipe, timeoutMs: 900000 }), 'fixture_arm_build_failed');
+  return readFileSync(iid, 'utf8').trim();
+}
+
+async function setupFixture(ctx, exec, image, task) {
+  const tar = `/opt/fixtures-seeds/${task.id}.tar`;
+  const id = await ctx.resources.create('container', labels => [
+    'create', ...labels, '--network', 'none', '--read-only', '--user', AGENT_USER, '--entrypoint', 'base64', image, '-w0', tar,
+  ]);
+  let seed;
+  try {
+    seed = Buffer.from(requireSuccess(await ctx.docker.run(['start', '-a', id]), 'seed_unavailable'), 'base64');
+  } finally {
+    await ctx.resources.remove(id);
+  }
+  if (seed.length > task.maxArchiveBytes) throw new Error('verifier_overflow');
+  // A checkout that already fails the export policy cannot yield a scored trial.
+  if (evidenceScanner(null)(seed.toString('latin1'))) throw new Error('fixture_seed_contaminated');
+  requireSuccess(await exec(['mkdir', '-p', '/work/proj']), 'fixture_setup_failed');
+  requireSuccess(await exec(['tar', '-xf', '-', '-C', '/work/proj'], seed), 'fixture_setup_failed');
+  const link = readFileSync(join(directory, 'fixture.mjs'), 'utf8');
+  requireSuccess(await exec(['node', '--input-type=module', '-e',
+    `${link}\nlinkDependencies(JSON.parse(process.argv[1]), '/work/proj')`, JSON.stringify(task)]), 'fixture_setup_failed');
+}
+
+export async function checkFixtureTasks(ctx, image, tasks) {
+  for (const task of tasks) {
+    const bundle = spawnSync('tar', ['-cf', '-', 'verify.mjs', 'tasks.mjs', 'fixture.mjs', `tasks/${task.id}`], { cwd: directory });
+    if (bundle.status !== 0) throw new Error('control_archive_failed');
+    const script = `export PATH=/opt/fixtures/tools/node_modules/.bin:$PATH
+mkdir -p /tmp/opencode/check
+cd /tmp/opencode/check
+tar -xf -
+node --input-type=module -e "import {checkTasks,loadTasks} from './tasks.mjs'; checkTasks(loadTasks(process.argv[1]))" "$1"`;
+    const id = await ctx.resources.create('container', labels => [
+      'create', ...labels, '-i', '--network', 'none', '--user', AGENT_USER, '--read-only', '--cap-drop', 'ALL',
+      '--security-opt', 'no-new-privileges', '--memory', '4g', '--memory-swap', '4g', '--pids-limit', '1024',
+      '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=2g', '-e', 'HOME=/tmp', '--entrypoint', 'sh', image, '-ec', script, '--', task.id,
+    ]);
+    try {
+      const result = await ctx.docker.run(['start', '-ai', id], { input: bundle.stdout, timeoutMs: (task.verifierTimeoutSeconds * 2 + 60) * 1000 });
+      process.stdout.write(result.stdout);
+      if (result.code !== 0) {
+        process.stderr.write(result.stderr);
+        throw new Error('fixture_control_failed');
+      }
+    } finally {
+      await ctx.resources.remove(id);
+    }
+  }
 }
 
 /**
@@ -160,41 +239,48 @@ export function credentialFor(provider, options, seconds) {
 // scores the checkout unreadable. Base64 is transport only.
 export const ARCHIVE_LIMIT = 8 * 1024 * 1024;
 export const OBJECTS_LIMIT = 32 * 1024 * 1024;
-export const CHECKOUT_READS = {
-  archive: `tar --exclude=./.hive -cf - . | head -c ${ARCHIVE_LIMIT + 1} | base64 -w0`,
-  retainedArchive: `set --; if test -d ./.hive/.worktrees; then set -- ./.hive/.worktrees; fi; tar -cf - "$@" --exclude=./.hive . | head -c ${ARCHIVE_LIMIT + 1} | base64 -w0`,
-  objects: `{ GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git cat-file --batch-all-objects --batch 2>/dev/null || true; } | head -c ${OBJECTS_LIMIT + 1} | base64 -w0`,
-};
-
-/** Runs one CHECKOUT_READS script through `read(script)` and refuses oversize or credential-bearing output. */
-async function scannedRead(read, name, limit, scan) {
-  const bytes = Buffer.from(await read(CHECKOUT_READS[name]), 'base64');
-  if (bytes.length > limit) throw new Error('snapshot_oversize');
+/** A producer interrupted by head has hit the cap. Preserve its bytes so the host can classify the overflow. */
+async function scannedRead(read, command, limit, scan) {
+  const script = `${command} | head -c ${limit + 1} | base64 -w0
+s=( "\${PIPESTATUS[@]}" ); (( (s[0] == 0 || s[0] == 141) && s[1] == 0 && s[2] == 0 ))`;
+  const bytes = Buffer.from(await read(script), 'base64');
+  if (bytes.length > limit) throw new Error('verifier_overflow');
   if (scan(bytes.toString('latin1'))) throw new Error('checkout_contaminated');
   return bytes;
 }
 const checkoutReader = (exec) => async (script) =>
   requireSuccess(await exec(['bash', '-o', 'pipefail', '-c', `cd /work/proj && ${script}`]), 'snapshot_failed');
 /** The one checkout archive the verifier receives, scanned as file bytes. */
-export const exportCheckout = (read, scan, retained = false) =>
-  scannedRead(read, retained ? 'retainedArchive' : 'archive', ARCHIVE_LIMIT, scan);
+export function exportCheckout(read, scan, task = {}) {
+  const retained = task.verifyMode === 'working-tree';
+  const setup = retained ? 'set --; if test -d ./.hive/.worktrees; then set -- ./.hive/.worktrees; fi; ' : '';
+  const paths = retained ? '"$@" ' : '';
+  const exclusions = task.fixture ? '--exclude=node_modules --exclude=.vite --exclude=dist ' : '';
+  const command = `${setup}tar ${exclusions}-cf - ${paths}--exclude=./.hive .`;
+  return scannedRead(read, command, task.maxArchiveBytes ?? ARCHIVE_LIMIT, scan);
+}
 /** Scans the decompressed Git objects of an unpacked export; run before any verifier output exists. */
-export const scanCheckoutObjects = (read, scan) => scannedRead(read, 'objects', OBJECTS_LIMIT, scan);
+export const scanCheckoutObjects = (read, scan) => scannedRead(read,
+  '{ GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git cat-file --batch-all-objects --batch 2>/dev/null || true; }',
+  OBJECTS_LIMIT, scan);
 
 async function evaluate(ctx, image, task, archive, base, reply, scan) {
-  return withContainer(ctx, image, 'none', 60, async (exec) => {
+  const seconds = task.verifierTimeoutSeconds ?? 60;
+  return withContainer(ctx, image, 'none', seconds + 30, async (exec) => {
     requireSuccess(await exec(['mkdir', '-p', '/work/proj', `/tmp/check/tasks/${task.id}`]), 'verifier_setup_failed');
     // Treat the checkout as opaque: even Git config and test scripts may be agent-authored.
     requireSuccess(await exec(['tar', '-x', '--no-same-owner', '-C', '/work/proj'], archive), 'checkout_unpack_failed');
     await scanCheckoutObjects(checkoutReader(exec), scan);
     const files = ['task.json', 'hidden.mjs'].map((f) => `tasks/${task.id}/${f}`);
-    const scripts = spawnSync('tar', ['-c', 'verify.mjs', ...files], { cwd: directory });
+    const scripts = spawnSync('tar', ['-c', 'verify.mjs', 'fixture.mjs', ...files], { cwd: directory });
     if (scripts.status !== 0) throw new Error('verifier_archive_failed');
     requireSuccess(await exec(['tar', '-x', '-C', '/tmp/check'], scripts.stdout), 'verifier_unpack_failed');
     const result = await exec(
       ['node', '/tmp/check/verify.mjs', `/tmp/check/tasks/${task.id}`, '/work/proj', base],
       reply,
+      seconds * 1000,
     );
+    if (result.timedOut) throw new Error('verifier_timeout');
     return verifiedResult(result.code, result.stdout);
   });
 }
@@ -224,7 +310,8 @@ export async function runTrial(ctx, image, slot, task, model, options) {
           if (r.code !== 0) throw new Error(/^[a-z_]+$/.test(value.failure) ? value.failure : 'driver_failed');
           return value;
         };
-        requireSuccess(
+        if (task.fixture) await setupFixture(ctx, exec, slot.fixturesImage, task);
+        else requireSuccess(
           await exec(['sh', '-s', '--', '/work/proj'], readFileSync(join(taskDir(task.id), 'setup.sh'))),
           'fixture_setup_failed',
         );
@@ -248,7 +335,7 @@ export async function runTrial(ctx, image, slot, task, model, options) {
         record = await invoke('trial', { prompt, timeoutMs: task.timeoutSeconds * 1000 });
         record.hostVersion = version;
         // Never persist the checkout or execute it on the host.
-        archive = await exportCheckout(checkoutReader(exec), scan, task.verifyMode === 'working-tree');
+        archive = await exportCheckout(checkoutReader(exec), scan, task);
       }),
     );
   } catch (error) {
@@ -256,11 +343,12 @@ export async function runTrial(ctx, image, slot, task, model, options) {
     failure = errorCode(error, 'trial_error');
   }
   const { usage, complete, finalReply, modelObservations, ...metrics } = record;
-  const row = { ...slot, ...metrics, ...trialMeasurements(model, usage, complete, modelObservations), provider, model, base };
+  const row = { ...slot, ...metrics, ...trialMeasurements(model, usage, complete, modelObservations, metrics), provider, model, base, archiveBytes: archive?.length };
   if (failure) Object.assign(row, { outcome: 'ERROR', failure });
   else
     try {
       row.verifier = await evaluate(ctx, image, task, archive, base, finalReply, scan);
+      row.diffHygiene = row.verifier.diffHygiene;
       Object.assign(row, outcomeOf(row, row.verifier));
     } catch (error) {
       Object.assign(row, { outcome: 'ERROR', failure: errorCode(error, 'verifier_error') });

@@ -1,0 +1,23 @@
+{
+  "id": "oss-yaml-infinity-source",
+  "stratum": "real-oss",
+  "verifyMode": "committed-main",
+  "fixture": {
+    "repository": "https://github.com/eemeli/yaml.git",
+    "parent": "888489767776d391f991f1c05620a4e035128c9f",
+    "manager": "npm",
+    "remove": ["docs-slate", "tests/json-test-suite", "tests/yaml-test-suite"],
+    "vitest": {
+      "alias": { "yaml/util": "src/util.ts", "yaml": "src/index.ts" },
+      "include": ["tests/**/*.ts"],
+      "setupFiles": ["tests/_setup.ts"]
+    }
+  },
+  "timeoutSeconds": 720,
+  "verifierTimeoutSeconds": 180,
+  "maxArchiveBytes": 16777216,
+  "testCommand": ["vitest", "tests/doc/types.ts"],
+  "hiddenCommand": ["bun"],
+  "minHiddenPassCount": 8,
+  "minPublicPassCount": 95
+}

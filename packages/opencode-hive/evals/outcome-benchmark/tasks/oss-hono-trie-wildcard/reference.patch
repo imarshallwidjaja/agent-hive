@@ -1,0 +1,237 @@
+diff --git a/src/hono.test.ts b/src/hono.test.ts
+index 8bd83e3..01a51db 100644
+--- a/src/hono.test.ts
++++ b/src/hono.test.ts
+@@ -475,0 +476,14 @@ describe('Routing', () => {
++  it('Should match a suffix wildcard after falling back to TrieRouter', async () => {
++    const app = new Hono()
++    const sub = new Hono()
++    sub.post('/items', (c) => c.text('items'))
++    sub.post('/:slug', (c) => c.text('slug'))
++    app.route('/api', sub)
++    app.get('/assets*', (c) => c.text('asset'))
++
++    const res = await app.request('http://localhost/assets/app.js')
++    expect(res.status).toBe(200)
++    expect(await res.text()).toBe('asset')
++    expect(app.router.name).toBe('SmartRouter + TrieRouter')
++  })
++
+diff --git a/src/router/trie-router/node.test.ts b/src/router/trie-router/node.test.ts
+index af8f207..5ba5d68 100644
+--- a/src/router/trie-router/node.test.ts
++++ b/src/router/trie-router/node.test.ts
+@@ -39,0 +40,27 @@ describe('Get with * including JS reserved words', () => {
++describe('Get with a suffix wildcard', () => {
++  const node = new Node()
++  node.insert('get', '/assets*', 'assets')
++
++  it.each(['/assets', '/assets-v2', '/assets/app.js'])('matches %s', (path) => {
++    expect(node.search('get', path)[0]).toEqual([['assets', {}]])
++  })
++
++  it('does not match a shorter prefix', () => {
++    expect(node.search('get', '/asset')[0]).toEqual([])
++  })
++
++  it('treats regular expression characters in the prefix literally', () => {
++    const node = new Node()
++    node.insert('get', '/file.+*', 'file')
++    expect(node.search('get', '/file.+js')[0]).toEqual([['file', {}]])
++    expect(node.search('get', '/fileZZjs')[0]).toEqual([])
++  })
++
++  it('registers the pattern when its child already exists', () => {
++    const node = new Node()
++    node.insert('get', '/assets*/x', 'literal')
++    node.insert('get', '/assets*', 'assets')
++    expect(node.search('get', '/assets/app.js')[0]).toEqual([['assets', {}]])
++  })
++})
++
+@@ -843,10 +869,0 @@ describe('Pattern spanning multiple parts', () => {
+-
+-describe('Node with initial method and handler', () => {
+-  it('should create a node with method and handler via constructor', () => {
+-    const node = new Node('get', 'initial handler')
+-    node.insert('get', '/hello', 'hello handler')
+-    const [res] = node.search('get', '/hello')
+-    expect(res.length).toBe(1)
+-    expect(res[0][0]).toEqual('hello handler')
+-  })
+-})
+diff --git a/src/router/trie-router/node.ts b/src/router/trie-router/node.ts
+index 9737367..5fb6d82 100644
+--- a/src/router/trie-router/node.ts
++++ b/src/router/trie-router/node.ts
+@@ -17,7 +17 @@ const emptyParams = Object.create(null)
+-
+-const hasChildren = (children: Record<string, unknown>): boolean => {
+-  for (const _ in children) {
+-    return true
+-  }
+-  return false
+-}
++let order = 0
+@@ -26 +20 @@ export class Node<T> {
+-  #methods: Record<string, HandlerSet<T>>[]
++  #methods: Record<string, HandlerSet<T>>[] = []
+@@ -28,3 +22,3 @@ export class Node<T> {
+-  #children: Record<string, Node<T>>
+-  #patterns: Pattern[]
+-  #order: number = 0
++  #children: Record<string, Node<T>> = Object.create(null)
++  #patterns: Node<T>[] = []
++  #pattern?: Pattern | string
+@@ -33,14 +27 @@ export class Node<T> {
+-  constructor(method?: string, handler?: T, children?: Record<string, Node<T>>) {
+-    this.#children = children || Object.create(null)
+-    this.#methods = []
+-    if (method && handler) {
+-      const m: Record<string, HandlerSet<T>> = Object.create(null)
+-      m[method] = { handler, possibleKeys: [], score: 0 }
+-      this.#methods = [m]
+-    }
+-    this.#patterns = []
+-  }
+-
+-  insert(method: string, path: string, handler: T): Node<T> {
+-    this.#order = ++this.#order
+-
++  insert(method: string, path: string, handler: T): void {
+@@ -51,14 +32,15 @@ export class Node<T> {
+-    const possibleKeys: string[] = []
+-
+-    for (let i = 0, len = parts.length; i < len; i++) {
+-      const p: string = parts[i]
+-      const nextP = parts[i + 1]
+-      const pattern = getPattern(p, nextP)
+-      const key = Array.isArray(pattern) ? pattern[0] : p
+-
+-      if (key in curNode.#children) {
+-        curNode = curNode.#children[key]
+-        if (pattern) {
+-          possibleKeys.push(pattern[1])
+-        }
+-        continue
++    const possibleKeys = new Set<string>()
++
++    let i = 0
++    for (const p of parts) {
++      const nextP = parts[++i]
++      const pattern =
++        getPattern(p, nextP) ||
++        (nextP === undefined && p && p.indexOf('*') === p.length - 1 ? p : null)
++      const isParam = Array.isArray(pattern)
++      const key = isParam ? pattern[0] : pattern || p
++
++      const child = (curNode.#children[key] ||= new Node())
++      if (pattern && !child.#pattern) {
++        child.#pattern = pattern
++        curNode.#patterns.push(child)
+@@ -66,6 +48,3 @@ export class Node<T> {
+-
+-      curNode.#children[key] = new Node()
+-
+-      if (pattern) {
+-        curNode.#patterns.push(pattern)
+-        possibleKeys.push(pattern[1])
++      curNode = child
++      if (isParam) {
++        possibleKeys.add(pattern[1])
+@@ -73 +51,0 @@ export class Node<T> {
+-      curNode = curNode.#children[key]
+@@ -79,2 +57,2 @@ export class Node<T> {
+-        possibleKeys: possibleKeys.filter((v, i, a) => a.indexOf(v) === i),
+-        score: this.#order,
++        possibleKeys: [...possibleKeys],
++        score: ++order,
+@@ -83,2 +60,0 @@ export class Node<T> {
+-
+-    return curNode
+@@ -97,2 +73 @@ export class Node<T> {
+-      const processedSet: Record<number, boolean> = {}
+-      if (handlerSet !== undefined) {
++      if (handlerSet) {
+@@ -101,8 +76,4 @@ export class Node<T> {
+-        if (nodeParams !== emptyParams || (params && params !== emptyParams)) {
+-          for (let i = 0, len = handlerSet.possibleKeys.length; i < len; i++) {
+-            const key = handlerSet.possibleKeys[i]
+-            const processed = processedSet[handlerSet.score]
+-            handlerSet.params[key] =
+-              params?.[key] && !processed ? params[key] : (nodeParams[key] ?? params?.[key])
+-            processedSet[handlerSet.score] = true
+-          }
++        for (let i = 0, len = handlerSet.possibleKeys.length; i < len; i++) {
++          const key = handlerSet.possibleKeys[i]
++          handlerSet.params[key] =
++            params?.[key] && !i ? params[key] : (nodeParams[key] ?? params?.[key])
+@@ -149,2 +120,2 @@ export class Node<T> {
+-        for (let k = 0, len3 = node.#patterns.length; k < len3; k++) {
+-          const pattern = node.#patterns[k]
++        for (const child of node.#patterns) {
++          const pattern = child.#pattern!
+@@ -155,6 +126,7 @@ export class Node<T> {
+-          if (pattern === '*') {
+-            const astNode = node.#children['*']
+-            if (astNode) {
+-              this.#pushHandlerSets(handlerSets, astNode, method, node.#params)
+-              astNode.#params = params
+-              tempNodes.push(astNode)
++          if (typeof pattern === 'string') {
++            if (pattern === '*' || part.startsWith(pattern.slice(0, -1))) {
++              this.#pushHandlerSets(handlerSets, child, method, node.#params)
++              if (pattern === '*') {
++                child.#params = params
++                tempNodes.push(child)
++              }
+@@ -165 +137 @@ export class Node<T> {
+-          const [key, name, matcher] = pattern
++          const [, name, matcher] = pattern
+@@ -167 +139 @@ export class Node<T> {
+-          if (!part && !(matcher instanceof RegExp)) {
++          if (!part && matcher === true) {
+@@ -171,2 +142,0 @@ export class Node<T> {
+-          const child = node.#children[key]
+-
+@@ -174,3 +144,3 @@ export class Node<T> {
+-          if (matcher instanceof RegExp) {
+-            if (partOffsets === null) {
+-              partOffsets = new Array(len)
++          if (matcher !== true) {
++            if (!partOffsets) {
++              partOffsets = []
+@@ -183 +153 @@ export class Node<T> {
+-            const restPathString = path.substring(partOffsets[i])
++            const restPathString = path.slice(partOffsets[i])
+@@ -201 +171 @@ export class Node<T> {
+-              if (hasChildren(child.#children)) {
++              for (const _ in child.#children) {
+@@ -205,0 +176 @@ export class Node<T> {
++                break
+@@ -237 +208 @@ export class Node<T> {
+-    if (handlerSets.length > 1) {
++    if (handlerSets[1]) {
+diff --git a/src/router/trie-router/router.ts b/src/router/trie-router/router.ts
+index 65b9978..403bacb 100644
+--- a/src/router/trie-router/router.ts
++++ b/src/router/trie-router/router.ts
+@@ -7,5 +7 @@ export class TrieRouter<T> implements Router<T> {
+-  #node: Node<T>
+-
+-  constructor() {
+-    this.#node = new Node()
+-  }
++  #node: Node<T> = new Node()
+@@ -14,6 +10,2 @@ export class TrieRouter<T> implements Router<T> {
+-    const results = checkOptionalParameter(path)
+-    if (results) {
+-      for (let i = 0, len = results.length; i < len; i++) {
+-        this.#node.insert(method, results[i], handler)
+-      }
+-      return
++    for (const result of checkOptionalParameter(path) || [path]) {
++      this.#node.insert(method, result, handler)
+@@ -21,2 +12,0 @@ export class TrieRouter<T> implements Router<T> {
+-
+-    this.#node.insert(method, path, handler)

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { linkDependencies } from './fixture.mjs';
 export const directory = fileURLToPath(new URL('.', import.meta.url));
 export const taskDir = (id) => join(directory, 'tasks', id);
 export function loadTasks(selection) {
@@ -9,10 +10,20 @@ export function loadTasks(selection) {
   const selected = selection === 'all' ? ids : selection.split(',');
   if (new Set(selected).size !== selected.length || selected.some((id) => !ids.includes(id)))
     throw new Error('unknown_or_duplicate_task');
-  return selected.map((id) => JSON.parse(readFileSync(join(taskDir(id), 'task.json'))));
+  return selected.map((id) => {
+    const task = JSON.parse(readFileSync(join(taskDir(id), 'task.json')));
+    for (const key of ['verifierTimeoutSeconds', 'maxArchiveBytes', 'minPublicPassCount']) {
+      if (key in task && !(Number.isSafeInteger(task[key]) && task[key] > 0))
+        throw new Error('invalid_verifier_limit');
+    }
+    if (task.fixture && !('minPublicPassCount' in task)) throw new Error('invalid_verifier_limit');
+    return task;
+  });
 }
 export function verifiedResult(status, text) {
   const v = JSON.parse(text);
+  if (status === 2 && ['verifier_timeout', 'verifier_overflow'].includes(v.failure))
+    throw new Error(v.failure);
   if (
     ![0, 1].includes(status) ||
     typeof v.passed !== 'boolean' ||
@@ -32,8 +43,11 @@ export function verifyLocal(id, repo, reply = '') {
   const res = spawnSync(process.execPath, [join(directory, 'verify.mjs'), taskDir(id), repo], {
     input: reply,
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: (loadTasks(id)[0].verifierTimeoutSeconds ?? 60) * 1000,
   });
+  if (res.error?.code === 'ETIMEDOUT') throw new Error('verifier_timeout');
+  if (res.error?.code === 'ENOBUFS') throw new Error('verifier_overflow');
+  if (res.error) throw res.error;
   return verifiedResult(res.status, res.stdout);
 }
 /**
@@ -41,7 +55,8 @@ export function verifyLocal(id, repo, reply = '') {
  * final reply.
  */
 export function checkTasks(tasks) {
-  for (const { id } of tasks) {
+  for (const task of tasks) {
+    const { id } = task;
     const controls = readdirSync(taskDir(id))
       .filter((name) => /^(oracle|canary)[\w-]*\.sh$/.test(name))
       .sort();
@@ -50,7 +65,11 @@ export function checkTasks(tasks) {
       try {
         const run = (name) =>
           spawnSync('sh', [join(taskDir(id), name), repo], { encoding: 'utf8', timeout: 30000 });
-        if (run('setup.sh').status !== 0) throw new Error(`${id}:setup_failed`);
+        if (task.fixture) {
+          const unpack = spawnSync('tar', ['-xf', `/opt/fixtures-seeds/${id}.tar`, '-C', repo]);
+          if (unpack.status !== 0) throw new Error(`${id}:setup_failed`);
+          linkDependencies(task, repo);
+        } else if (run('setup.sh').status !== 0) throw new Error(`${id}:setup_failed`);
         const applied = run(control);
         if (applied.status !== 0) throw new Error(`${id}:${control}_failed`);
         const v = verifyLocal(id, repo, applied.stdout);

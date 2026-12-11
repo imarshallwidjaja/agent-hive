@@ -1,0 +1,14 @@
+diff --git a/lib/help.js b/lib/help.js
+index 6afac74..d39a587 100644
+--- a/lib/help.js
++++ b/lib/help.js
+@@ -92 +92,3 @@ export class Help {
+-          cmd.createOption(helpOption.long, helpOption.description),
++          cmd
++            .createOption(helpOption.long, helpOption.description)
++            .helpGroup(helpOption.helpGroupHeading),
+@@ -96 +98,3 @@ export class Help {
+-          cmd.createOption(helpOption.short, helpOption.description),
++          cmd
++            .createOption(helpOption.short, helpOption.description)
++            .helpGroup(helpOption.helpGroupHeading),

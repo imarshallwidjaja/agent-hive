@@ -71,7 +71,7 @@ async function catalog() {
 async function trial() {
   await catalog();
   const mockScript = [
-    { op: 'read', path: '/work/proj/AGENTS.md' },
+    { op: 'read', path: '/work/proj/package.json' },
     { op: 'text', text: 'Rehearsal finished.' },
   ];
   const instruction = provider === 'mock' ? `${prompt}\n${scriptDirective(mockScript)}` : prompt;

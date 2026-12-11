@@ -1,0 +1,17 @@
+{
+  "id": "oss-commander-help-group",
+  "stratum": "real-oss",
+  "verifyMode": "committed-main",
+  "fixture": {
+    "repository": "https://github.com/tj/commander.js.git",
+    "parent": "3b4365777fe3df372c67226054b1021279b629cb",
+    "manager": "npm"
+  },
+  "timeoutSeconds": 720,
+  "verifierTimeoutSeconds": 180,
+  "maxArchiveBytes": 16777216,
+  "testCommand": ["node", "--test", "--test-concurrency=2", "tests/helpGroup.test.js"],
+  "hiddenCommand": ["node"],
+  "minHiddenPassCount": 2,
+  "minPublicPassCount": 27
+}
