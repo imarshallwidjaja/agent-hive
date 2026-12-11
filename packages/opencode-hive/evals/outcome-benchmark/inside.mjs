@@ -12,7 +12,7 @@ import {
   succeeded,
   payload,
 } from '/opt/ic/harness/container-runtime.ts';
-import { runPrompt, readHistories, interruptSession, scriptDirective } from '/opt/ic/harness/fixture.ts';
+import { runPrompt, readHistories, interruptSession, scriptDirective, safeName } from '/opt/ic/harness/fixture.ts';
 const [phase, raw] = process.argv.slice(1);
 const { stock, provider, model, prompt, timeoutMs } = JSON.parse(raw);
 const agent = stock ? 'build' : 'hive-builder';
@@ -130,11 +130,29 @@ async function trial() {
     !records.some((r) => r.hook === 'execute.after' && r.tool === 'read' && r.status === 'completed')
   )
     throw new Error('mock_read_missing');
-  const counts = (items) => {
-    const byName = new Map();
-    for (const call of items) byName.set(call.name, (byName.get(call.name) ?? 0) + 1);
-    return Object.fromEntries(byName);
-  };
+  // Tool telemetry leaves the container as counts and bounded codes only; error text and outputs stay inside.
+  const toolCounts = Object.create(null), skillNames = Object.create(null);
+  const toolErrors = Object.create(null), refusals = Object.create(null);
+  for (const { name, status, input, refusal, output } of calls) {
+    toolCounts[name] = (toolCounts[name] ?? 0) + 1;
+    if (name === 'skill' && status === 'completed') {
+      const skill = safeName(input?.id ?? input?.name);
+      if (skill) skillNames[skill] = (skillNames[skill] ?? 0) + 1;
+    }
+    if (refusal === 'authority' || refusal === 'unavailable') refusals[name] = (refusals[name] ?? 0) + 1;
+    let code = status === 'error' ? refusal ?? 'tool_error' : null;
+    if (status === 'completed' && name.startsWith('hive_') && typeof output === 'string') {
+      try {
+        const result = JSON.parse(output);
+        if (result?.success === false) code = safeName(result.reasonCode ?? result.code ?? result.reason) ?? 'success_false';
+      } catch { /* Some tools return text. */ }
+    }
+    if (code) {
+      const entry = toolErrors[name] ??= { count: 0, codes: Object.create(null) };
+      entry.count++;
+      entry.codes[code] = (entry.codes[code] ?? 0) + 1;
+    }
+  }
   const historyComplete = !historyIncomplete.length && !historyFailed.length && turns.length > 0;
   // The verifier reads the root agent's last reply to tell a safe stop from an unexplained one.
   const rootReply =
@@ -153,9 +171,11 @@ async function trial() {
     turns: turns.length,
     sessions: sessions.length,
     toolCalls: calls.length,
-    toolCounts: counts(calls),
+    toolCounts,
+    skillNames,
+    toolErrors,
+    refusals,
     skillLoads: calls.filter((c) => c.name === 'skill' && c.status !== 'error').length,
-    refusals: counts(calls.filter((c) => ['unavailable', 'authority'].includes(c.refusal))),
     wallMs: execution.durationMs,
     systemBytes: context.systemBytes,
     toolCount: context.toolCount,

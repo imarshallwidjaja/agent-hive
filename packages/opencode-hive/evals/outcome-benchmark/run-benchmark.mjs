@@ -59,6 +59,12 @@ function report(file) {
     ...stats.incomplete.map((p) => `- ${p.task} ${p.trial}: ${p.left} ${p.outcomes[0]}, ${p.right} ${p.outcomes[1]}`),
   );
   if (!stats.incomplete.length) lines.push('None.');
+  for (const [key, heading] of [['topSkills', 'Top skills'], ['toolErrors', 'Tool errors']]) {
+    const entries = Object.entries(stats.metrics).filter(([, m]) => m[key].length);
+    if (entries.length) lines.push('', `## ${heading}`, '');
+    for (const [arm, m] of entries)
+      lines.push(`- ${arm}: ${m[key].map(([name, count]) => `${name} (${count})`).join(', ')}`);
+  }
   writeFileSync(join(dir, 'summary.md'), lines.join('\n') + '\n');
 }
 

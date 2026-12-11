@@ -1,0 +1,8 @@
+{
+  "id": "hard-security-archive-import",
+  "stratum": "hard",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 480,
+  "description": "Publish validated static bundles atomically within a destination root.",
+  "requireAddedTests": true
+}

@@ -3,6 +3,15 @@ import { splitModelRef } from '../instruction-contracts/hosts.mjs';
 export const pricing = JSON.parse(readFileSync(new URL('pricing.json', import.meta.url)));
 const fields = ['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning'];
 
+function topCounts(rows, field) {
+  const counts = new Map();
+  for (const row of rows) {
+    for (const [name, value] of Object.entries(row[field] ?? {}))
+      counts.set(name, (counts.get(name) ?? 0) + (field === 'toolErrors' ? value.count : value));
+  }
+  return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).slice(0, 5);
+}
+
 export function estimate(model, usage, complete) {
   const rate = pricing.models[model];
   const totals = Object.fromEntries(fields.map((key) => [key, null]));
@@ -117,12 +126,15 @@ export function summarize(rows, slots) {
   const completed = (r) => ['PASS', 'FAIL', 'TIMEOUT'].includes(r?.outcome);
   const metrics = {};
   for (const arm of arms) {
-    const done = rows.filter((r) => r.arm === arm && completed(r));
+    const armRows = rows.filter(r => r.arm === arm);
+    const done = armRows.filter(completed);
     const groups = tasks.map((task) =>
       slots.filter((r) => r.arm === arm && r.task === task).map((r) => byKey.get(key(r))),
     );
     const full = groups.filter((g) => g.length && g.every(completed));
     metrics[arm] = {
+      topSkills: topCounts(armRows, 'skillNames'),
+      toolErrors: topCounts(armRows, 'toolErrors'),
       completed: done.length,
       timeouts: done.filter((r) => r.outcome === 'TIMEOUT').length,
       fullTasks: full.length,

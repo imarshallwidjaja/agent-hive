@@ -162,6 +162,7 @@ export const ARCHIVE_LIMIT = 8 * 1024 * 1024;
 export const OBJECTS_LIMIT = 32 * 1024 * 1024;
 export const CHECKOUT_READS = {
   archive: `tar --exclude=./.hive -cf - . | head -c ${ARCHIVE_LIMIT + 1} | base64 -w0`,
+  retainedArchive: `set --; if test -d ./.hive/.worktrees; then set -- ./.hive/.worktrees; fi; tar -cf - "$@" --exclude=./.hive . | head -c ${ARCHIVE_LIMIT + 1} | base64 -w0`,
   objects: `{ GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git cat-file --batch-all-objects --batch 2>/dev/null || true; } | head -c ${OBJECTS_LIMIT + 1} | base64 -w0`,
 };
 
@@ -175,7 +176,8 @@ async function scannedRead(read, name, limit, scan) {
 const checkoutReader = (exec) => async (script) =>
   requireSuccess(await exec(['bash', '-o', 'pipefail', '-c', `cd /work/proj && ${script}`]), 'snapshot_failed');
 /** The one checkout archive the verifier receives, scanned as file bytes. */
-export const exportCheckout = (read, scan) => scannedRead(read, 'archive', ARCHIVE_LIMIT, scan);
+export const exportCheckout = (read, scan, retained = false) =>
+  scannedRead(read, retained ? 'retainedArchive' : 'archive', ARCHIVE_LIMIT, scan);
 /** Scans the decompressed Git objects of an unpacked export; run before any verifier output exists. */
 export const scanCheckoutObjects = (read, scan) => scannedRead(read, 'objects', OBJECTS_LIMIT, scan);
 
@@ -246,7 +248,7 @@ export async function runTrial(ctx, image, slot, task, model, options) {
         record = await invoke('trial', { prompt, timeoutMs: task.timeoutSeconds * 1000 });
         record.hostVersion = version;
         // Never persist the checkout or execute it on the host.
-        archive = await exportCheckout(checkoutReader(exec), scan);
+        archive = await exportCheckout(checkoutReader(exec), scan, task.verifyMode === 'working-tree');
       }),
     );
   } catch (error) {
