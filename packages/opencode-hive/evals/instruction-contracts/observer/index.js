@@ -55,6 +55,12 @@ export function payloadFacts(text) {
     const value = primitive(source[from]);
     if (value !== undefined) settings[to] = value;
   }
+  if (Number.isSafeInteger(source.max_tokens)) settings.max_tokens = source.max_tokens;
+  if (['adaptive', 'enabled', 'disabled'].includes(source.thinking?.type)) {
+    settings.thinking = { type: source.thinking.type };
+    if (Number.isSafeInteger(source.thinking.budget_tokens)) settings.thinking.budget_tokens = source.thinking.budget_tokens;
+  }
+  if (typeof source.output_config?.effort === 'string') settings.output_config = { effort: source.output_config.effort };
   return { model: source.model, settings };
 }
 
@@ -76,6 +82,11 @@ export function requestParity(input) {
   const out = { systemCount: null, systemSha256: null, toolCount: null, toolKeysSha256: null, toolDefsSha256: null, firstMessageHasCheckpoint: null };
   try {
     if (Array.isArray(input?.system)) {
+      const texts = input.system.map((part) => part?.text);
+      if (texts.every((text) => typeof text === 'string')) {
+        out.systemBytes = texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+        if (texts.length) out.baseSystemSha256 = createHash('sha256').update(texts[0]).digest('hex');
+      }
       out.systemCount = input.system.length;
       out.systemSha256 = sha256(input.system.map((part) => (typeof part?.text === 'string' ? part.text : null)));
     }
@@ -83,7 +94,9 @@ export function requestParity(input) {
       const entries = Object.entries(input.tools);
       out.toolCount = entries.length;
       out.toolKeysSha256 = sha256(entries.map(([name]) => name));
-      out.toolDefsSha256 = sha256(entries.map(([name, def]) => [name, def?.description ?? null, def?.input ?? null]));
+      const definitions = entries.map(([name, def]) => [name, def?.description ?? null, def?.input ?? null]);
+      out.toolDefsSha256 = sha256(definitions);
+      out.toolSchemaBytes = Buffer.byteLength(JSON.stringify(definitions));
     }
     if (Array.isArray(input?.messages)) out.firstMessageHasCheckpoint = messageText(input.messages[0]).trimStart().startsWith(CHECKPOINT);
   } catch {
@@ -99,6 +112,13 @@ export default {
       host: 'v2', sessionID: input.sessionID, agent: input.agent, kind: input.kind ?? null,
       providerID: input.model?.providerID, modelID: input.model?.id, variant: input.model?.variant ?? null,
     });
+    if (process.env.OUTCOME_TOOL_OBSERVATIONS === '1') {
+      const { refusalKind } = await import('../fixture.ts');
+      await context.tool.hook('execute.after', ({ tool, sessionID, codemode, status, error }) => {
+        record({ hook: 'execute.after', tool, sessionID, codemode, status,
+          refusal: status === 'error' ? refusalKind(error?.message, tool) : null });
+      });
+    }
     await context.session.hook('model.request', (input) => record({ ...base(input), hook: 'model.request' }));
     await context.session.hook('context', (input) => record({ ...base(input), hook: 'context', settings: pickSettings(input.options), ...requestParity(input) }));
     await context.session.hook('compaction', (input) => record({ ...base(input), hook: 'compaction', settings: pickSettings(input.options), ...requestParity(input) }));

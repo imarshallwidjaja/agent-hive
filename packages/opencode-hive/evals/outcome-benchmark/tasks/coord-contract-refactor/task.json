@@ -1,0 +1,8 @@
+{
+  "id": "coord-contract-refactor",
+  "stratum": "coordination",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 360,
+  "description": "Replace readConfig with loadSettings returning {ok:true,value} for valid JSON with a nonblank queue string and {ok:false,error:'invalid settings'} for every invalid input.",
+  "requireAddedTests": true
+}

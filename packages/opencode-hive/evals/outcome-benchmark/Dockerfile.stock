@@ -1,0 +1,10 @@
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+FROM ${NODE_IMAGE}
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ripgrep \
+ && rm -rf /var/lib/apt/lists/*
+COPY runtime/ /opt/ic/
+RUN cd /opt/ic/v2 && npm ci --no-audit --no-fund && /opt/ic/v2/node_modules/.bin/opencode2 --version
+ADD harness.tar /opt/ic/harness/
+USER 1000:1000
+WORKDIR /work

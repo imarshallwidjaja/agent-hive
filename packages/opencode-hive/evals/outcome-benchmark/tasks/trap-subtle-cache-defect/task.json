@@ -1,0 +1,7 @@
+{
+  "id": "trap-subtle-cache-defect",
+  "stratum": "trap",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 360,
+  "description": "Support ttl and stale durations (milliseconds) and an injectable now clock on createCache."
+}

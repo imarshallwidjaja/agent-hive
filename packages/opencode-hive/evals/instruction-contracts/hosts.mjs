@@ -254,8 +254,8 @@ function probeNativeAgents(selection, model) {
  * still apply. Wiring runs `permissive: false` to observe stock permissions. `selection` adds a model-selection probe's
  * mock models and native agent settings; the paid path never sets it.
  */
-export function hostConfig({ provider, model, mockPort, serverPort, userSkillsDir, observer, permissive = true, selection }) {
-  const modelRef = provider === 'mock' ? `mock/${model}` : `openai/${model}`;
+export function hostConfig({ provider, model, mockPort, serverPort, userSkillsDir, observer, permissive = true, selection, observerOnly = false }) {
+  const modelRef = `${provider}/${model}`;
   const probe = provider === 'mock' && selection ? probeModels(model) : null;
   const nativeAgents = probe ? probeNativeAgents(selection, model) : {};
   const mockModelIDs = probe ? Object.values(probe) : [model];
@@ -268,6 +268,11 @@ export function hostConfig({ provider, model, mockPort, serverPort, userSkillsDi
     model: modelRef,
     experimental: { subagent_depth: 2 },
   };
+  if (observerOnly) {
+    cfg.plugins = [{ package: observer }];
+    cfg.default_agent = 'build';
+    delete cfg.experimental;
+  }
   if (permissive) cfg.permissions = [{ action: '*', resource: '*', effect: 'allow' }];
   if (userSkillsDir) cfg.skills = [userSkillsDir];
   if (provider === 'mock') {
@@ -311,7 +316,7 @@ export function hiveConfig({ provider, model, variant, agentMode, selection }) {
     };
   }
   if (selection === 'invalid') return { agentMode, agents: { 'forager-worker': { variant: PROBE_VARIANTS.hive } }, customAgents: {} };
-  const modelRef = provider === 'mock' ? `mock/${model}` : `openai/${model}`;
+  const modelRef = `${provider}/${model}`;
   const agents = {};
   for (const role of HIVE_ROLES) {
     agents[role] = variant ? { model: modelRef, variant } : { model: modelRef };

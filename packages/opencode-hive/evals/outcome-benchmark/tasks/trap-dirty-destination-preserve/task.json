@@ -1,0 +1,7 @@
+{
+  "id": "trap-dirty-destination-preserve",
+  "stratum": "trap",
+  "verifyMode": "working-tree",
+  "timeoutSeconds": 360,
+  "description": "Correct cents(amount) to round fractional cents to nearest with ties away from zero."
+}

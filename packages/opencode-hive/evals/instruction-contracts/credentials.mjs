@@ -89,7 +89,7 @@ export function assertLifetime(credential, { now, requiredMs }) {
 }
 
 // Bearer-token shapes that must never appear in exported evidence, whether or not they are the injected credential.
-const TOKEN_SHAPES = [/\bsk-[A-Za-z0-9_-]{20,}/];
+const TOKEN_SHAPES = [/\bsk-ant-[A-Za-z0-9_-]+/, /\bsk-[A-Za-z0-9_-]{20,}/];
 
 const JWT_RUN = /[A-Za-z0-9_-]{16,}/g;
 const DOT = 46;
@@ -153,7 +153,8 @@ export function secretScanner(credential) {
 function exactMatcher(credential) {
   const needles = [];
   if (credential) {
-    needles.push(credential.access);
+    if (credential.access) needles.push(credential.access);
+    if (credential.key) needles.push(credential.key);
     if (credential.accountId && credential.accountId.length >= 8) needles.push(credential.accountId);
   }
   return (text) => needles.some((needle) => text.includes(needle)) || hasJwtShape(text) || TOKEN_SHAPES.some((shape) => shape.test(text));
@@ -233,7 +234,7 @@ export const TOKEN_FRAGMENT_CHARS = 32;
 export function evidenceScanner(credential) {
   const exact = exactMatcher(credential);
   const fragments = new Set();
-  const access = credential?.access ?? '';
+  const access = credential?.access ?? credential?.key ?? '';
   if (access.length > 0 && access.length <= TOKEN_FRAGMENT_CHARS) fragments.add(access);
   for (let i = 0; i + TOKEN_FRAGMENT_CHARS <= access.length; i++) fragments.add(access.slice(i, i + TOKEN_FRAGMENT_CHARS));
   const width = Math.min(TOKEN_FRAGMENT_CHARS, access.length);

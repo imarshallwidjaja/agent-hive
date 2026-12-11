@@ -1,0 +1,197 @@
+import { appendFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { resolve, join, dirname, basename, relative } from 'node:path';
+import { parseArgs } from 'node:util';
+import { createRunDir, gitOut, resolveIdentities } from '../instruction-contracts/runtime.mjs';
+import { splitModelRef } from '../instruction-contracts/hosts.mjs';
+import { checkTasks, loadTasks, directory } from './tasks.mjs';
+import { budgetAllows, parseArms, pricing, summarize } from './statistics.mjs';
+import { environment, buildImage, errorCode, runTrial } from './containers.mjs';
+
+const json = (value) => JSON.stringify(value, null, 2) + '\n';
+function report(file) {
+  const dir = dirname(file);
+  const rows = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((s) => JSON.parse(s));
+  const manifestFile = join(dir, 'manifest.json');
+  if (!existsSync(manifestFile)) throw new Error('manifest_missing');
+  const manifest = JSON.parse(readFileSync(manifestFile));
+  const stats = summarize(rows, manifest.slots);
+  writeFileSync(join(dir, 'summary.json'), json(stats));
+  const lines = [
+    '# Outcome benchmark',
+    '',
+    `${manifest.mock ? 'Loopback rehearsal' : 'Model trials'}: ${rows.length} trial records.`,
+    '',
+    '| Arm | Completed | Timed out | pass@1 | All k passed | Complete tasks |',
+    '|---|---:|---:|---:|---:|---:|',
+  ];
+  for (const [arm, m] of Object.entries(stats.metrics))
+    lines.push(
+      `| ${arm} | ${m.completed} | ${m.timeouts} | ${m.passAt1 ?? '-'} | ${m.passPowerK ?? '-'} | ${m.fullTasks} |`,
+    );
+  lines.push(
+    '',
+    '## Trial measurements',
+    '',
+    '| Arm | Metric | n | Median | Min | Max |',
+    '|---|---|---:|---:|---:|---:|',
+  );
+  for (const [arm, m] of Object.entries(stats.metrics))
+    for (const [metric, value] of Object.entries(m.spread)) {
+      lines.push(
+        `| ${arm} | ${metric} | ${value?.n ?? 0} | ${value?.median ?? '-'} | ${value?.min ?? '-'} | ${value?.max ?? '-'} |`,
+      );
+    }
+  lines.push(
+    '',
+    '## Paired pass-rate differences',
+    '',
+    '| Task | Right minus left | Pairs | Delta |',
+    '|---|---|---:|---:|',
+  );
+  for (const p of stats.paired) lines.push(`| ${p.task} | ${p.right} minus ${p.left} | ${p.n} | ${p.delta ?? '-'} |`);
+  lines.push(
+    '',
+    '## Incomplete pairs',
+    '',
+    ...stats.incomplete.map((p) => `- ${p.task} ${p.trial}: ${p.left} ${p.outcomes[0]}, ${p.right} ${p.outcomes[1]}`),
+  );
+  if (!stats.incomplete.length) lines.push('None.');
+  writeFileSync(join(dir, 'summary.md'), lines.join('\n') + '\n');
+}
+
+async function run(o) {
+  if (!o.arms || !o['output-dir']) throw new Error('arms_and_output_dir_required');
+  const arms = parseArms(o.arms);
+  const tasks = loadTasks(o.tasks);
+  const k = Number(o.trials);
+  if (!Number.isSafeInteger(k) || k < 1) throw new Error('invalid_trial_count');
+  // The one model every trial, price and row uses.
+  const model = o.mock ? 'mock/benchmark' : o.model;
+  const provider = splitModelRef(model).providerID;
+  if (!o.mock && !Object.hasOwn(pricing.models, model)) throw new Error('model_rate_unavailable');
+  const caps = Object.fromEntries(['openai', 'anthropic'].map((p) => [p, Number(o[`max-${p}-usd`])]));
+  const reserve = Number(o['reserve-usd'] ?? (o.mock ? 0 : 5));
+  if ([...Object.values(caps), reserve].some((n) => !Number.isFinite(n) || n < 0)) throw new Error('invalid_budget');
+  if (o['anthropic-op-ref'] && o['anthropic-key-env']) throw new Error('choose_one_key_source');
+  const root = gitOut(['rev-parse', '--show-toplevel'], directory).trim();
+  const path = relative(root, directory);
+  if (gitOut(['status', '--porcelain', '--untracked-files=all', '--', path], root).trim())
+    throw new Error('benchmark_uncommitted');
+  const benchmarkTree = gitOut(['rev-parse', `HEAD:${path}`], root).trim();
+  const subjects = arms.map((a) => ({
+    ...a,
+    identity: resolveIdentities({ repoRoot: root, subjectRef: a.ref ?? 'HEAD' }),
+  }));
+  const slots = [];
+  for (let trial = 1; trial <= k; trial++)
+    for (const [i, t] of tasks.entries()) {
+      for (let n = 0; n < arms.length; n++) {
+        const arm = arms[(n + i + trial - 1) % arms.length].arm;
+        slots.push({ arm, task: t.id, trial });
+      }
+    }
+  if (!o.interleave) slots.sort((a, b) => a.arm.localeCompare(b.arm));
+  const dest = resolve(o['output-dir']);
+  const out = createRunDir(dirname(dest), basename(dest));
+  const trials = join(out, 'trials.jsonl');
+  const manifest = {
+    benchmarkTree,
+    sharedTree: subjects[0].identity.harnessTree,
+    harnessCommit: subjects[0].identity.harnessCommit,
+    model,
+    mock: o.mock,
+    caps,
+    reserveUsd: reserve,
+    pricingVersion: pricing.version,
+    slots,
+    arms: {},
+  };
+  for (const s of subjects) manifest.arms[s.arm] = { subjectCommit: s.ref ? s.identity.subjectCommit : null };
+  const save = () => writeFileSync(join(out, 'manifest.json'), json(manifest));
+  save();
+  writeFileSync(trials, '', { flag: 'wx' });
+  const ctx = await environment(out);
+  const rows = [];
+  try {
+    for (const s of subjects) {
+      Object.assign(manifest.arms[s.arm], await buildImage(ctx, root, join(out, s.arm), s.identity, !s.ref));
+      save();
+    }
+    for (const slot of slots) {
+      if (!o.mock && !budgetAllows(rows, provider, caps[provider], reserve)) {
+        manifest.stopped = 'provider_budget_or_incomplete_cost';
+        break;
+      }
+      let row;
+      try {
+        row = await runTrial(
+          ctx,
+          manifest.arms[slot.arm].image,
+          slot,
+          tasks.find((t) => t.id === slot.task),
+          model,
+          o,
+        );
+      } catch (error) {
+        row = {
+          ...slot,
+          provider,
+          model,
+          outcome: 'ERROR',
+          failure: errorCode(error, 'trial_error'),
+          coverage: 'unavailable',
+          estimatedUsd: null,
+        };
+      }
+      row.benchmarkTree = benchmarkTree;
+      rows.push(row);
+      appendFileSync(trials, JSON.stringify(row) + '\n');
+      console.log(`${slot.arm} ${slot.task} #${slot.trial}: ${row.outcome}${row.failure ? ' ' + row.failure : ''}`);
+      if (!ctx.resources.settled) throw new Error('cleanup_unsettled');
+    }
+  } finally {
+    await ctx.resources.removeAll();
+    manifest.cleanup = { settled: ctx.resources.settled, ...ctx.resources.counts };
+    save();
+    report(trials);
+    if (!ctx.resources.settled) throw new Error('cleanup_unsettled');
+  }
+  if (rows.some((r) => r.outcome === 'ERROR') || manifest.stopped) process.exitCode = 1;
+}
+
+const [command, ...args] = process.argv.slice(2);
+const string = { type: 'string' };
+try {
+  if (command === 'check-tasks' && !args.length) checkTasks(loadTasks('all'));
+  else if (command === 'summarize') {
+    const { values } = parseArgs({ args, options: { input: string } });
+    report(resolve(values.input));
+  } else if (command === 'run') {
+    const { values } = parseArgs({
+      args,
+      allowNegative: true,
+      options: {
+        arms: string,
+        tasks: { ...string, default: 'all' },
+        trials: { ...string, default: '2' },
+        model: { ...string, default: 'openai/gpt-6.2-sol' },
+        'max-openai-usd': { ...string, default: '40' },
+        'max-anthropic-usd': { ...string, default: '40' },
+        'reserve-usd': string,
+        interleave: { type: 'boolean', default: true },
+        mock: { type: 'boolean', default: false },
+        'output-dir': string,
+        'anthropic-key-env': string,
+        'anthropic-op-ref': string,
+      },
+    });
+    await run(values);
+  } else throw new Error('expected_check-tasks_run_or_summarize');
+} catch (error) {
+  const message = error.code ?? error.message;
+  console.error(/^[\w-]+$/.test(message) ? message : 'benchmark_failed');
+  process.exitCode = 1;
+}

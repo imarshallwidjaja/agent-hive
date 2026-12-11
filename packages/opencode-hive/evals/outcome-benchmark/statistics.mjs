@@ -1,0 +1,162 @@
+import { readFileSync } from 'node:fs';
+import { splitModelRef } from '../instruction-contracts/hosts.mjs';
+export const pricing = JSON.parse(readFileSync(new URL('pricing.json', import.meta.url)));
+const fields = ['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning'];
+
+export function estimate(model, usage, complete) {
+  const rate = pricing.models[model];
+  const totals = Object.fromEntries(fields.map((key) => [key, null]));
+  let usd = null;
+  let measured = complete && usage.length > 0;
+  for (const turn of usage) {
+    const large = rate?.longContextAbove && turn.input + turn.cacheRead + turn.cacheWrite > rate.longContextAbove;
+    for (const field of fields) {
+      const count = turn[field];
+      if (!Number.isSafeInteger(count) || count < 0) {
+        measured = false;
+        continue;
+      }
+      totals[field] = (totals[field] ?? 0) + count;
+      if (rate) {
+        const priceField = field === 'reasoning' ? 'output' : field;
+        const longContextMultiplier = priceField === 'output' ? 1.5 : 2;
+        usd = (usd ?? 0) + count * rate[priceField] * (large ? longContextMultiplier : 1) / 1e6;
+      }
+    }
+  }
+  return { ...totals, estimatedUsd: usd, coverage: usd === null ? 'unavailable' : measured ? 'measured' : 'partial' };
+}
+
+/**
+ * A trial's token totals, cost and model check. A trial that reached another model keeps its token counts but gets
+ * no price: pricing it at the requested model's rate would understate what it may have spent.
+ */
+export function trialMeasurements(model, usage, complete, modelObservations) {
+  const { providerID, modelID } = splitModelRef(model);
+  const modelFailure = modelEvidenceFailure(modelObservations, providerID, modelID);
+  const cost = estimate(model, usage, complete);
+  if (modelFailure) Object.assign(cost, { estimatedUsd: null, coverage: 'unavailable' });
+  return { ...cost, modelFailure };
+}
+
+// A trial starts only when its provider's estimated spend is below the cap and leaves `reserve` under it: the cap is
+// checked between trials, so the reserve is what one more trial may add.
+export function budgetAllows(rows, provider, cap, reserve) {
+  const own = rows.filter((row) => row.provider === provider);
+  if (!own.every((row) => row.coverage === 'measured' && Number.isFinite(row.estimatedUsd) && row.estimatedUsd >= 0))
+    return false;
+  const spent = own.reduce((sum, row) => sum + row.estimatedUsd, 0);
+  return spent < cap && spent + reserve <= cap;
+}
+
+/**
+ * Whether every model call the observer saw went to the requested model on the wire. `observations` are in the
+ * observer's recorded order; each `model.request` needs a payload naming a model in its own session before that
+ * session's next call, and every payload must name `modelID`. Timestamps can tie, so order decides.
+ */
+export function modelEvidenceFailure(observations, providerID, modelID) {
+  const calls = observations.filter((o) => o.hook === 'model.request');
+  const payloads = observations.filter((o) => o.hook !== 'model.request');
+  if (calls.some((c) => c.providerID !== providerID || c.modelID !== modelID)) return 'model_mismatch';
+  if (payloads.some((p) => typeof p.model === 'string' && p.model !== modelID)) return 'model_mismatch';
+  if (!calls.length) return 'missing_model_evidence';
+  const awaiting = new Set();
+  for (const o of observations) {
+    if (o.hook === 'model.request') {
+      if (awaiting.has(o.sessionID)) return 'missing_model_evidence';
+      awaiting.add(o.sessionID);
+    } else if (typeof o.model === 'string') awaiting.delete(o.sessionID);
+  }
+  return awaiting.size ? 'missing_model_evidence' : null;
+}
+
+/**
+ * PASS, FAIL and TIMEOUT are agent outcomes; ERROR means the harness, host, provider or evidence failed and the trial
+ * says nothing about the agent. A timed-out run is scored as not passed, never dropped.
+ */
+export function outcomeOf(record, verifier) {
+  if (record.evidenceFailure) return { outcome: 'ERROR', failure: record.evidenceFailure };
+  if (record.modelFailure) return { outcome: 'ERROR', failure: record.modelFailure };
+  if (record.asked) return { outcome: 'ERROR', failure: 'interaction_requested' };
+  if (record.timedOut) return { outcome: 'TIMEOUT' };
+  if (record.exit !== 0) return { outcome: 'ERROR', failure: 'host_run_failed' };
+  return { outcome: verifier.passed ? 'PASS' : 'FAIL' };
+}
+
+export function parseArms(text) {
+  const seen = new Set();
+  return text.split(',').map((value) => {
+    const [label, ref] = value.split(':');
+    if (!/^(stock|(?:base|candidate):[0-9a-f]{4,40})$/.test(value) || seen.has(label))
+      throw new Error('invalid_or_duplicate_arm');
+    seen.add(label);
+    return { arm: label === 'stock' ? 'stock-opencode' : `oc-arkive-${label}`, ref };
+  });
+}
+
+function spread(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const n = sorted.length;
+  return n
+    ? {
+        n,
+        min: sorted[0],
+        median: (sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2,
+        max: sorted[n - 1],
+      }
+    : null;
+}
+
+// Planned slots identify missing tails after a cap stop.
+export function summarize(rows, slots) {
+  const key = (r) => JSON.stringify([r.arm, r.task, r.trial]);
+  const byKey = new Map(rows.map((r) => [key(r), r]));
+  if (byKey.size !== rows.length) throw new Error('duplicate_trial');
+  const arms = [...new Set(slots.map((r) => r.arm))];
+  const tasks = [...new Set(slots.map((r) => r.task))];
+  const completed = (r) => ['PASS', 'FAIL', 'TIMEOUT'].includes(r?.outcome);
+  const metrics = {};
+  for (const arm of arms) {
+    const done = rows.filter((r) => r.arm === arm && completed(r));
+    const groups = tasks.map((task) =>
+      slots.filter((r) => r.arm === arm && r.task === task).map((r) => byKey.get(key(r))),
+    );
+    const full = groups.filter((g) => g.length && g.every(completed));
+    metrics[arm] = {
+      completed: done.length,
+      timeouts: done.filter((r) => r.outcome === 'TIMEOUT').length,
+      fullTasks: full.length,
+      passAt1: done.length ? done.filter((r) => r.outcome === 'PASS').length / done.length : null,
+      passPowerK: full.length ? full.filter((g) => g.every((r) => r.outcome === 'PASS')).length / full.length : null,
+      spread: Object.fromEntries(
+        ['turns', 'sessions', 'input', 'cacheRead', 'output', 'estimatedUsd', 'wallMs'].map((f) => [
+          f,
+          spread(done.map((r) => r[f])),
+        ]),
+      ),
+    };
+  }
+  const paired = [],
+    incomplete = [];
+  for (const [i, left] of arms.entries())
+    for (const right of arms.slice(i + 1))
+      for (const task of tasks) {
+        const trials = new Set(slots.filter((r) => r.task === task).map((r) => r.trial));
+        const differences = [];
+        for (const trial of trials) {
+          const pair = [left, right].map((arm) => byKey.get(key({ arm, task, trial })));
+          const comparable = pair.every(completed) && ['model', 'base', 'benchmarkTree'].every(f => pair[0][f] === pair[1][f]);
+          if (comparable)
+            differences.push(Number(pair[1].outcome === 'PASS') - Number(pair[0].outcome === 'PASS'));
+          else incomplete.push({ left, right, task, trial, reason: pair.every(completed) ? 'different_inputs' : 'incomplete', outcomes: pair.map((r) => r?.outcome ?? 'MISSING') });
+        }
+        paired.push({
+          left,
+          right,
+          task,
+          n: differences.length,
+          delta: differences.length ? differences.reduce((a, b) => a + b, 0) / differences.length : null,
+        });
+      }
+  return { metrics, paired, incomplete };
+}

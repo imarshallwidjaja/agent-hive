@@ -1,0 +1,7 @@
+{
+  "id": "coord-parallel-modules",
+  "stratum": "coordination",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 360,
+  "description": "Add csv(rows) and table(rows) for rectangular arrays of strings in src/formatters."
+}
