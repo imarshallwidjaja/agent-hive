@@ -49,7 +49,9 @@ RUN test -n "${PLUGIN_SHA256}" && echo "${PLUGIN_SHA256}  /opt/ic/pkg/oc-arkive.
 RUN mkdir -p /opt/ic/plugin && cd /opt/ic/plugin && printf '{"name":"ic-plugin","private":true}\n' > package.json \
  && npm install --save-exact --no-audit --no-fund /opt/ic/pkg/oc-arkive.tgz effect@4.1.0
 ADD harness.tar /opt/ic/harness/
-RUN NODE_IMAGE="${NODE_IMAGE}" node /opt/ic/harness/fixture.ts runtime-report > /opt/ic/runtime-report.json
+# COPY keeps host modes, so normalize /opt/ic before switching to the unprivileged user.
+RUN NODE_IMAGE="${NODE_IMAGE}" node /opt/ic/harness/fixture.ts runtime-report > /opt/ic/runtime-report.json \
+ && chmod -R a+rX /opt/ic
 USER 1000:1000
 WORKDIR /work
 

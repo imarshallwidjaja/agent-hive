@@ -99,6 +99,7 @@ describe('skill content', () => {
     expect(get('writing-for-humans')).toContain('A clear reader-facing defect, such as an unclear relation or empty hype, merits repair on its own');
     expect(get('writing-for-humans')).toContain('when calibrating a rewrite, explaining a system, or drafting technical or product prose where actors, terminology, conditions, comparisons, or evidence need clarification');
     expect(BUILTIN_SKILLS.find((entry) => entry.name === 'writing-for-humans')!.description).toContain('authoring emails, announcements, posts, release notes, or product copy');
+    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'writing-for-humans')!.description).toContain('Routine code-task replies and internal worker or reviewer reports do not trigger it');
     expect(get('writing-for-humans')).toContain('This is not an absolute ban');
     expect(get('writing-for-humans')).toContain('without claiming exhaustive scope');
     expect(get('writing-for-humans')).toContain('safety prohibitions at each applicable step');

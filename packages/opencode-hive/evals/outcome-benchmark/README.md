@@ -37,7 +37,7 @@ In `trials.jsonl`, `skillNames` counts completed loads by requested skill ID or 
 
 `pricing.json` gives standard USD per million tokens, the effective table version and sources. Estimates use short-retention cache writes and the reported uncached input, cached input, cache creation and output per turn. They are API-equivalent estimates, including for OAuth, not account charges. Unknown rates produce null cost.
 
-`--max-openai-usd` and `--max-anthropic-usd` each default to 40 for this invocation. The cap is an estimated-spend stop checked between trials; no provider enforces it during a request. Before each paid trial the runner requires the provider's estimated spend plus the per-trial reserve (`--reserve-usd`, default 5, and 0 with `--mock`) to be at most the cap. It also stops when a previous trial's cost is partial or unavailable. A trial that costs more than the reserve can still take the estimate above the cap.
+`--max-openai-usd` and `--max-anthropic-usd` each default to 40 for this invocation. The cap is an estimated-spend stop checked between trials; no provider enforces it during a request. Before each paid trial the runner requires the provider's estimated spend plus the per-trial reserve (`--reserve-usd`, default 5, and 0 with `--mock`) to be at most the cap. A trial killed at its deadline (`TIMEOUT`) loses the usage of the request in flight, so when its priced estimate is partial the runner adds a $1 buffer for that request and continues. The runner stops when any other trial's cost is partial, or when any trial's cost is unavailable, as for an `ERROR`, a model mismatch or an unknown rate. A trial that costs more than the reserve can still take the estimate above the cap.
 
 ## Isolation
 

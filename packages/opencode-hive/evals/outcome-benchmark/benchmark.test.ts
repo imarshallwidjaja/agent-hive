@@ -51,6 +51,21 @@ test('a provider stops at its own cap, inside the per-trial reserve, or on unkno
   expect(estimate('unknown', tokens, true)).toMatchObject({ estimatedUsd: null, coverage: 'unavailable' });
 });
 
+test('a priced partial TIMEOUT counts with a $1 unrecorded-turn buffer; errors and other partial or unpriced rows stop', () => {
+  const timeout = { provider: 'openai', outcome: 'TIMEOUT', coverage: 'partial', estimatedUsd: 4 };
+  // $4 + $1 buffer + $5 reserve = $10 fits a $10 cap, and fails at $9.99 (pins the $1 buffer at the cent boundary).
+  expect(budgetAllows([timeout], 'openai', 10, 5)).toBe(true);
+  expect(budgetAllows([timeout], 'openai', 9.99, 5)).toBe(false);
+  expect(budgetAllows([{ ...timeout, coverage: 'measured' }], 'openai', 9.99, 5)).toBe(true);
+  for (const stop of [
+    { ...timeout, outcome: 'FAIL' },
+    { ...timeout, outcome: 'ERROR', coverage: 'measured', estimatedUsd: 0.5 },
+    { ...timeout, outcome: 'ERROR', coverage: 'unavailable', estimatedUsd: null },
+    { ...timeout, coverage: 'unavailable', estimatedUsd: null },
+  ])
+    expect(budgetAllows([stop], 'openai', 40, 0)).toBe(false);
+});
+
 test('paired deltas exclude errors and missing trials; consistency needs all k completions', () => {
   const slots = ['A', 'B'].flatMap((arm) =>
     ['one', 'two'].flatMap((task) => [1, 2].map((trial) => ({ arm, task, trial }))),

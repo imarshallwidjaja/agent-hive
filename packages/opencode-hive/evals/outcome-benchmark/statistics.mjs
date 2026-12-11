@@ -48,13 +48,22 @@ export function trialMeasurements(model, usage, complete, modelObservations) {
   return { ...cost, modelFailure };
 }
 
+// A deadline kill loses the usage of the request in flight, so a timed-out trial's partial estimate is charged this
+// much more.
+const TIMEOUT_UNRECORDED_USD = 1;
+
 // A trial starts only when its provider's estimated spend is below the cap and leaves `reserve` under it: the cap is
-// checked between trials, so the reserve is what one more trial may add.
+// checked between trials, so the reserve is what one more trial may add. A priced TIMEOUT with partial coverage counts
+// with TIMEOUT_UNRECORDED_USD added; any ERROR, other partial, or unpriced row stops the provider.
 export function budgetAllows(rows, provider, cap, reserve) {
-  const own = rows.filter((row) => row.provider === provider);
-  if (!own.every((row) => row.coverage === 'measured' && Number.isFinite(row.estimatedUsd) && row.estimatedUsd >= 0))
-    return false;
-  const spent = own.reduce((sum, row) => sum + row.estimatedUsd, 0);
+  let spent = 0;
+  for (const row of rows.filter((r) => r.provider === provider)) {
+    if (row.outcome === 'ERROR') return false;
+    if (!Number.isFinite(row.estimatedUsd) || row.estimatedUsd < 0) return false;
+    if (row.coverage === 'measured') spent += row.estimatedUsd;
+    else if (row.coverage === 'partial' && row.outcome === 'TIMEOUT') spent += row.estimatedUsd + TIMEOUT_UNRECORDED_USD;
+    else return false;
+  }
   return spent < cap && spent + reserve <= cap;
 }
 

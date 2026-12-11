@@ -1,6 +1,6 @@
 ---
 name: writing-for-humans
-description: Use when drafting or explaining code, architecture, systems, processes, decisions, requirements, PRDs, product outcomes, plans, ADRs, technical documentation, or reviews; or authoring emails, announcements, posts, release notes, or product copy.
+description: Use when drafting human-facing documents (technical documentation, ADRs, PRDs, proposals, or long-form explanations of code, architecture, or systems), or authoring emails, announcements, posts, release notes, or product copy. Routine code-task replies and internal worker or reviewer reports do not trigger it.
 ---
 
 # Writing for humans
