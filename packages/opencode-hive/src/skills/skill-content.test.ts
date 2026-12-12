@@ -1844,7 +1844,11 @@ describe('skill content', () => {
     expect(skill!.template).toMatch(/multiple independently verifiable outcomes.*dependency waves.*shared write\/runtime resources/s);
     expect(skill!.template).toContain('may use background execution');
     expect(skill!.template).toContain('may require more than one worker attempt or turn');
-    expect(skill!.template).toContain('Decomposition may retain one coherent lane');
+    expect(skill!.template).toContain('The primary implements directly only when its direct-work rule covers the whole request, never for one lane of a multi-outcome request');
+    // Launch mechanics cover only delegated work; a follow-up reuses its lane's worktree instead of forcing a new placement.
+    const dispatching = readSkillTemplate('dispatching-parallel-agents');
+    expect(dispatching).toContain('In ad-hoc mode, for the outcomes the primary delegates, use multiple fresh one-goal launches');
+    expect(dispatching).toContain("For delegated ad-hoc implementation, call `hive_adhoc_worktree_create` for a new lane, or reuse the lane's existing worktree for a follow-up in that lane");
     expect(skill!.template).toContain('A discovered HEAD is an observation. It does not count as a verified source pin.');
     expect(skill!.template).not.toMatch(/hive_(?:feature|plan|tasks|worktree)_/);
     expect(skill!.template).not.toContain('plan.md');
@@ -1978,7 +1982,7 @@ describe('skill content', () => {
       'say what is unready, why it matters, and the recommended next step',
       'proceed without asking for approval again',
       // Handoff, ownership boundaries, and repeated invocation.
-      '`orchestrating-ad-hoc-work` when its triggers hold (one coherent lane is a valid result)',
+      '`orchestrating-ad-hoc-work` when its triggers hold (one coherent lane is a valid result), direct work or delegation',
       'adds no readiness status, design file, plan, or Hive record, and it selects no test strategy',
       'one worktree has one writer',
       // A missing capability pauses only the work the current path needs it for; skills named for other paths are not needed.

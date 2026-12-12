@@ -1,6 +1,6 @@
 ---
 name: test-quality
-description: Use when reviewing weak assertions or flaky tests, or when explicitly asked to audit a suite or prune duplicate tests. Adding a straightforward regression test alone does not trigger it.
+description: Use when reviewing weak assertions or flaky tests, or when explicitly asked to audit a suite or prune duplicate tests. Adding a straightforward regression test alone does not trigger it; a role rule that requires it for a test's author still applies.
 ---
 
 # Test quality

@@ -46,7 +46,7 @@ Once the open issues are resolved within the scope, proceed without asking for a
 
 ## Hand Off
 
-State the scope in a few lines (outcome, constraints, acceptance) so the operator and the lane handoffs share one reading. Then continue under your own lifecycle: repository-backed placement, `orchestrating-ad-hoc-work` when its triggers hold (one coherent lane is a valid result), delegation, review, verification, merge, and cleanup. Give every worker the scope above.
+State the scope in a few lines (outcome, constraints, acceptance) so the operator and the lane handoffs share one reading. Then continue under your own lifecycle: repository-backed placement, `orchestrating-ad-hoc-work` when its triggers hold (one coherent lane is a valid result), direct work or delegation, review, verification, merge, and cleanup. Give every worker the scope above.
 
 The work completes in its immediate target. An onward destination the operator named is a separate step: a request to implement and land there carries the work on through Closure in `orchestrating-ad-hoc-work` without asking again; when the operator named it without asking you to land the work there, report the onward step as pending.
 

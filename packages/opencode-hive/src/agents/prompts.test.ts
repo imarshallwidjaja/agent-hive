@@ -44,7 +44,7 @@ import { VULNERABILITY_REVIEW_PRIMARY_PROMPT } from './vulnerability-review-prim
 import { VULNERABILITY_REVIEWER_PROMPT } from './vulnerability-reviewer';
 import { HIVE_SYSTEM_PROMPT } from '../hooks/system-hook';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment';
-import { AD_HOC_ORCHESTRATION_TRIGGER, DIRECT_AD_HOC_WORK, IMPLEMENTATION_REVIEW_FLOOR, NATIVE_TASK_CONTINUATION_POLICY_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PLAN_ASSESSMENT_REQUIREMENT, PLAN_SYNC_RETRY_REQUIREMENT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_ROUTING_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment';
+import { AD_HOC_ORCHESTRATION_TRIGGER, DIRECT_AD_HOC_WORK, IMPLEMENTATION_PROOF_REQUIREMENT, IMPLEMENTATION_REVIEW_FLOOR, REVIEW_REASSESSMENT_REQUIREMENT, NATIVE_TASK_CONTINUATION_POLICY_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PLAN_ASSESSMENT_REQUIREMENT, PLAN_SYNC_RETRY_REQUIREMENT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PROCESS_JUDGMENT_PROMPT, REPOSITORY_WORKTREE_POLICY_PROMPT, REVIEW_FOLLOW_UP_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_ROUTING_PROMPT, TASK_SPEC_FRESHNESS_PROMPT, WORKER_ASSIGNMENT_PROMPT } from './process-judgment';
 import { REVIEW_GROUNDING_PROMPT } from './review-grounding';
 import { REVIEW_INVESTIGATION_PROMPT } from './review-investigation';
 import { INTERRUPTED_WORKER_RECOVERY_PROMPT, TASK_REPORT_CONTRACT_PROMPT, TASK_REPORT_OWNERSHIP_PROMPT } from './task-reporting';
@@ -134,15 +134,24 @@ describe('Engineering judgment prompt reach', () => {
   });
 
   it('keeps the engineering and review taste bar while routing detailed methods by risk', () => {
-    for (const text of ['call sites and sibling routes', 'owning boundary', 'invariants, effects or ordering',
+    for (const text of ['Establish need and cause first', 'call sites and sibling routes', 'owning boundary', 'invariants, effects or ordering',
+      'Extend existing domain authority instead of a competing partial implementation',
       'migration cost and upkeep', 'platform or a maintained implementation',
+      'reader effort, change amplification and hidden dependencies, not lines, files or diff size',
+      'Duplication beats wrong coupling', 'Reshape an awkward helper with its in-scope callers',
+      'A preparatory refactor reduces a named risk, preserves behavior, lands separately and is verified',
       'material domain, API, trust, concurrency, retry or migration decisions', 'code-design-principles',
-      'local fixes and routine edits skip it', 'UI/UX audits or browser-facing interfaces', 'modern-web-guidance',
+      'or when even a local edit could break a distant invariant (duplicate routes, importable internals, split ownership, hand-synced lists)',
+      'routine edits skip it', 'UI/UX audits or browser-facing interfaces', 'modern-web-guidance',
       'not backend or copy-only work',
       'Neither changes role authority', 'explicit errors, visible I/O and ownership',
       'security, accessibility, data integrity, determinism and public contracts',
       'external dependencies needs an operator decision', 'each test invariant in its canonical suite',
       'do not defer duplication cleanup or add seams just to mock internals']) expect(ENGINEERING_JUDGMENT_PROMPT).toContain(text);
+    // A local-looking edit is not exempt from the distant-invariant trigger, and diff size is not a design measure.
+    expect(ENGINEERING_JUDGMENT_PROMPT).not.toContain('local fixes and routine edits skip it');
+    expect(FORAGER_BEE_PROMPT).toContain('Then remove the cause at its owning boundary.');
+    expect(FORAGER_BEE_PROMPT).not.toContain('smallest change that removes the cause');
   });
 
   it('anchors role-specific application at existing decision points', () => {
@@ -240,7 +249,7 @@ describe('Feature plan assessment prompt reach', () => {
       const prompt = render(DEFAULT_HOST_PROFILE);
       expect(prompt).toContain('Before approving a Hive feature plan, obtain independent');
       expect(prompt).toContain('Reassess changed lenses; retain earlier coverage only with its original hash');
-      expect(prompt).toContain('A missing lens is an open obligation');
+      expect(prompt).toContain('A missing lens stays open; dispatch it if authorized or report it');
       expect(prompt).toContain('references/approval-and-sync.md');
     }
   });
@@ -407,10 +416,12 @@ describe('Review routing contract', () => {
   });
 
   it('requires paired independent lenses and keeps the direct-review exception narrow', () => {
-    expect(REVIEW_ROUTING_PROMPT).toContain('Only a trivial, low-risk fix in 1–2 files within one module, with no high-risk trigger or required reviewer, may skip independent review: verify tests and diff and briefly record the skip');
-    expect(REVIEW_ROUTING_PROMPT).toContain('All other changes, including any touching 3+ files, require independent correctness and simplicity review.');
+    expect(REVIEW_ROUTING_PROMPT).toContain('Only an obviously trivial, mechanical, low-risk local correction with no high-risk trigger or required reviewer may skip independent review: after verified checks and diff inspection, record why.');
+    expect(REVIEW_ROUTING_PROMPT).toContain('All other changes, whoever wrote them, require independent correctness and simplicity review.');
+    // Size thresholds (file, module, or line counts) are not a proxy for risk in either direction.
+    expect(IMPLEMENTATION_REVIEW_FLOOR).not.toMatch(/(?:\d+\s*(?:\+|[-–]\s*\d+|or (?:more|fewer))?|\b(?:one|two|three|four|five)\b)(?:\s+or\s+\w+)?\s+(?:files?|modules?|lines?)\b/i);
     expect(IMPLEMENTATION_REVIEW_FLOOR).not.toContain('before merge');
-    expect(REVIEW_ROUTING_PROMPT).toContain('High-risk changes also require adversarial review, even in one file');
+    expect(REVIEW_ROUTING_PROMPT).toContain('High-risk changes also require adversarial review regardless of size');
     expect(REVIEW_ROUTING_PROMPT).toContain('public/exported signatures, contracts or return shapes, schemas, persistence, state transitions, authorization/security, concurrency, lifecycle (including branch/worktree/merge), background scheduler semantics or broad prompt/tool behavior');
     expect(REVIEW_ROUTING_PROMPT).toContain('Honor operator-required reviewers and configured companions');
     expect(REVIEW_ROUTING_PROMPT).toContain('Review ad-hoc changes before merge, feature work at each integrated batch boundary unless the plan or operator sets an earlier one, and a hill climb before onward delivery');
@@ -437,6 +448,18 @@ describe('Review follow-up contract', () => {
     ] as const) {
       expect(prompt, name).not.toContain(REVIEW_FOLLOW_UP_PROMPT);
     }
+  });
+
+  it('states re-review, review recovery and reassessment inline without a round cap', () => {
+    for (const phrase of [
+      'Re-review material fixes with fresh affected lenses',
+      'recover invalidated coverage and missing required reviews; keep unaffected coverage with its reason',
+      'Minor-only fixes get a direct diff check',
+    ]) expect(REVIEW_FOLLOW_UP_PROMPT, phrase).toContain(phrase);
+    // One reassessment rule, shared with the unbound /start-execution command.
+    expect(REVIEW_REASSESSMENT_REQUIREMENT).toBe('When coupled failures recur, fixes conflict or scope expands, reassess the approach before patching again.');
+    expect(countOccurrences(REVIEW_FOLLOW_UP_PROMPT, REVIEW_REASSESSMENT_REQUIREMENT)).toBe(1);
+    expect(REVIEW_FOLLOW_UP_PROMPT).not.toMatch(/\b(at most|max(imum)?|up to)\b[^.]*\b(rounds?|passes|re-reviews?)\b/i);
   });
 
   it('accepts before routing and bounds remediation, review reuse, and closure', () => {
@@ -469,6 +492,8 @@ describe('Review follow-up contract', () => {
       'An interrupted or missing reviewer leaves its obligation open',
       'If coupled failures recur',
       'integrated security review',
+      "Corrections stay in the same lane, but choose their writer again under the primary's direct-work rule: the writer of the reviewed candidate need not write the fix",
+      'For a change you implemented directly, give the same record from your own run',
     ]) expect(assignments).toContain(term);
 
     for (const prompt of [QUEEN_BEE_PROMPT, SWARM_BEE_PROMPT]) {
@@ -784,8 +809,15 @@ describe('Worker assignment contract', () => {
   });
 
   it('briefs every lane, single or decomposed, with the claim, affected consumers, and binding gates from verification', () => {
-    expect(assignments).toContain('Name the claim those checks prove, the affected consumers they reach, and the binding gates, under the Scoped Claims rules in `verification`; a small single lane gets the same brief as a decomposed batch');
-    expect(HIVE_BUILDER_PROMPT).toContain('run its tests, inspect the diff and commit only the verified changes');
+    expect(assignments).toContain('Name the claim those checks prove, the plausible fault they would catch, the affected consumers they reach, and the binding gates, under the Scoped Claims rules in `verification`; a small single lane gets the same brief as a decomposed batch');
+    // Ordinary assignments, direct writers and Foragers all see the same proof bar; review handoffs cite the records.
+    // The skill load binds the test's author, not a primary that only delegates.
+    expect(IMPLEMENTATION_PROOF_REQUIREMENT).toBe('Checks must catch a plausible fault and reach affected callers. Whoever adds or changes a behavior test loads `test-quality` and records its break, red run, exemption or gap.');
+    expect(WORKER_ASSIGNMENT_PROMPT).toContain(IMPLEMENTATION_PROOF_REQUIREMENT);
+    for (const [name, prompt] of orchestrators) expect(countOccurrences(prompt, IMPLEMENTATION_PROOF_REQUIREMENT), name).toBe(1);
+    expect(DIRECT_AD_HOC_WORK).toContain('Direct work owes the Worker Assignments proof.');
+    expect(FORAGER_BEE_PROMPT).toContain('when choosing checks, pick ones that would fail on a plausible fault and reach affected callers');
+    expect(REVIEW_HANDOFF_PROMPT).toContain('Cite verification, break records and gaps');
     // The rule body stays in the verification skill; prompts point to it.
     for (const prompt of [WORKER_ASSIGNMENT_PROMPT, HIVE_BUILDER_PROMPT]) expect(prompt).not.toContain('Sharing a package or file with the change does not show that by itself');
   });
@@ -3077,17 +3109,26 @@ describe('trimmed OpenCode runtime prompts', () => {
 });
 
 describe('Ad-hoc execution', () => {
-  it('keeps localized work direct and verified on both ad-hoc roles', () => {
+  it('keeps small cohesive outcomes direct, verified and reviewed on both ad-hoc roles', () => {
     for (const prompt of [HIVE_BUILDER_PROMPT, QUEEN_BEE_PROMPT]) {
       expect(countOccurrences(prompt, DIRECT_AD_HOC_WORK)).toBe(1);
-      expect(prompt).toContain('For a trivial ad-hoc fix as defined under Review Routing (never a feature task), implement it yourself inside a temporary Hive ad-hoc worktree');
-      expect(prompt).toContain('commit only the verified changes');
+      // Direct and delegated work are mutually exclusive: high-risk, specialist and independent work never qualify as direct.
+      for (const phrase of [
+        'Implement directly only if the whole ad-hoc request is one small, cohesive outcome, settled in scope and effect, locally checkable and not specialist, complex, uncertain or high-risk',
+        'it may span callers, tests and docs; coordination or review alone needs no worker',
+        // Forager routing covers implementation only; diagnosis and research keep their own routes.
+        'Delegate other implementation and every feature task to the best-fit Forager',
+        'Reassess if risk grows',
+      ]) expect(prompt, phrase).toContain(phrase);
+      expect(prompt).not.toContain('For a trivial ad-hoc fix as defined under Review Routing');
       expect(prompt).not.toContain('do not spawn workers or reviewers');
       expect(countOccurrences(prompt, AD_HOC_ORCHESTRATION_TRIGGER)).toBe(1);
       expect(prompt).toContain('shared write/runtime resources, may use background execution, or may require more than one worker attempt or turn, load `orchestrating-ad-hoc-work` before any ad-hoc worktree create or delegated dispatch');
       expect(prompt).toContain('starting-ad-hoc-implementation');
     }
     expect(QUEEN_BEE_PROMPT).toContain('For scoped `/implement`, use `starting-ad-hoc-implementation` without creating a feature or changing agents');
+    // Unified Hive keeps the feature order: operator approval, then sync and execution, then dispatch after confirmed sync.
+    expect(QUEEN_BEE_PROMPT).toContain('Get operator approval before sync and execution; confirm sync before dispatch.');
     expect(HIVE_BUILDER_PROMPT).toContain('Skip `hive_feature_select` in ad-hoc runs with no active feature');
     expect(HIVE_BUILDER_PROMPT).toContain('Ask before escalating to a feature');
     expect(HIVE_BUILDER_PROMPT).toContain('if declined and scope is still unresolved, ask the concrete blocking question');

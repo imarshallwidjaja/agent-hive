@@ -14,7 +14,7 @@ export function renderExecutionPrimary(host: HostProfile, featureWork: boolean):
   return [
     PROCESS_JUDGMENT_PROMPT, GRILLING_COMMAND_EXCEPTION_PROMPT, ENGINEERING_JUDGMENT_PROMPT,
     REPOSITORY_WORKTREE_POLICY_PROMPT, WORKER_ASSIGNMENT_PROMPT,
-    `Put the assignment in \`${host.nativeTask.tool}.prompt\`; the runtime ${routeSnapshotDelivery()}. Choose specialists by outcome and configured description. Use \`verification\` for unsettled check selection or ambiguous evidence; follow the candidate repository's instructions. Never substitute an unverified result for a required check. When reaching a referenced procedure, use the named native skill and its reference. If unavailable, report the gap rather than guess at a protected operation.`,
+    `Put the assignment in \`${host.nativeTask.tool}.prompt\`; the runtime ${routeSnapshotDelivery()}. Use \`verification\` for unsettled check selection or ambiguous evidence. Never substitute an unverified result for a required check. Reach a referenced procedure through its named native skill; if unavailable, report the gap instead of guessing at a protected operation.`,
     renderSubagentConcurrencyPrompt(host),
     renderNativeTaskContinuationPolicyPrompt(host), renderInterruptedWorkerRecoveryPrompt(host),
     renderExperimentMethodPrompt(host), REVIEW_ROUTING_PROMPT, REVIEW_HANDOFF_PROMPT, REVIEW_FOLLOW_UP_PROMPT,

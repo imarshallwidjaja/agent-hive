@@ -6,7 +6,7 @@ import { buildPluginManifest } from '../utils/plugin-manifest.js';
 import { hiveCommandRenderers } from './renderers.js';
 import { buildHiveCommandMap } from './runtime.js';
 import { DEFAULT_HOST_PROFILE, createHostProfile, skillCall } from '../runtime/host-profile.js';
-import { IMPLEMENTATION_REVIEW_FLOOR, PLAN_ASSESSMENT_REQUIREMENT } from '../agents/process-judgment.js';
+import { IMPLEMENTATION_REVIEW_FLOOR, PLAN_ASSESSMENT_REQUIREMENT, REVIEW_REASSESSMENT_REQUIREMENT } from '../agents/process-judgment.js';
 import { COUNCIL_READ_ONLY_CONTRACT } from '../runtime/councils.js';
 import type { HiveCommandContext } from './types.js';
 
@@ -165,6 +165,7 @@ describe('HIVE_COMMANDS', () => {
         IMPLEMENTATION_REVIEW_FLOOR,
         'give accepted material findings to a follow-up worker in the same task lane',
         'a missing or interrupted required review stays open',
+        REVIEW_REASSESSMENT_REQUIREMENT,
         // Uncertain writer termination stops before any overlapping writer; continuation follows the host's contract.
         ...([
               "When a worker's lifecycle is uncertain (no final report, a cancellation acknowledgement, or an error or cancellation report or closed record), inspect, wait, or ask instead of launching an overlapping writer",
@@ -352,7 +353,9 @@ describe('HIVE_COMMANDS', () => {
         // A readiness-only or wording-only amendment of an assessed plan must not reopen the lens it cannot affect.
         for (const phrase of [
           'Reassess changed lenses', 'retain earlier coverage only with its original hash',
-          'a reason the delta cannot affect it', 'A missing lens is an open obligation',
+          'a reason the delta cannot affect it', 'A missing lens stays open',
+          // Unmanaged agents running the command get no routing-card appendix, so the command carries seat selection itself.
+          'Choose the best-fit configured seats.',
         ]) expect(output, phrase).toContain(phrase);
       }
       // The plan command settles decisions before assessment; the approve command checks the read hash and does not treat invocation as a waiver.

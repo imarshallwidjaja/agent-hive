@@ -10,7 +10,7 @@ Set a pending task in progress before dispatch. An uncertain launch does not pro
 export function renderInterruptedWorkerRecoveryPrompt(host: HostProfile): string {
   return `## Interrupted Worker Recovery
 
-A failed run does not fail its task. Establish that the prior writer AND mutating subprocesses have stopped before any overlapping work. Neither cancellation, error, idle text nor a recovered transcript proves termination. Use the child identity from the \`${nativeCall(host)}\` receipt; when ambiguous, wait. Before cleanup or replacement load hive-config → \`references/interrupted-workers.md\`. Ask Helper for read-only evidence, preserve attributable and unknown state, and distinguish an observed HEAD from a verified pin. A fresh recovery worker may adopt only proven edits in the retained placement, verify them and return its own pin.`;
+A failed run does not fail its task. Establish that the prior writer AND mutating subprocesses have stopped before any overlapping work. Use the child identity from the \`${nativeCall(host)}\` receipt; when ambiguous, wait. Before cleanup or replacement load hive-config → \`references/interrupted-workers.md\`. Ask Helper for read-only evidence, preserve attributable and unknown state, and distinguish an observed HEAD from a verified pin. A fresh recovery worker may adopt only proven edits in the retained placement, verify them and return its own pin.`;
 }
 
 export const INTERRUPTED_WORKER_RECOVERY_PROMPT = renderInterruptedWorkerRecoveryPrompt(DEFAULT_HOST_PROFILE);
