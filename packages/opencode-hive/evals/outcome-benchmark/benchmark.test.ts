@@ -340,7 +340,7 @@ test('a candidate that exits the process early does not pass the hidden checks',
   const repo = fixture('small-math-edge-cases', 'oracle.sh');
   try {
     const main = spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
-    expect(verifyLocal('small-math-edge-cases', repo)).toMatchObject({ passed: true, testedCommit: main });
+    expect(verifyLocal('small-math-edge-cases', repo)).toMatchObject({ passed: true, tested: { commit: main } });
     const math = readFileSync(join(repo, 'src/math.js'), 'utf8');
     writeFileSync(join(repo, 'src/exit.js'), 'process.exit(0);\n');
     writeFileSync(join(repo, 'src/math.js'), `import './exit.js';\n${math}`);
@@ -454,6 +454,11 @@ const commitAll = (repo: string) => {
   git(repo, 'add', '-A');
   git(repo, '-c', 'user.name=Agent', '-c', 'user.email=agent@example.invalid', 'commit', '-qm', 'Change');
 };
+/** The identity the verifier reports for a checkout without archive config: main and the digest of its plain archive. */
+const plainArchiveIdentity = (repo: string) => ({
+  commit: out(repo, 'rev-parse', 'main'),
+  archiveSha256: createHash('sha256').update(spawnSync('git', ['archive', 'main'], { cwd: repo }).stdout).digest('hex'),
+});
 const captureDirs = () => readdirSync('/tmp').filter((name) => name.startsWith('patch-capture.'));
 
 test('patch retention keeps only eligible OSS tasks and refuses any other selection before creating output', () => {
@@ -478,10 +483,11 @@ test('a passing capture is stored privately under an opaque id, and the trial ro
     writeFileSync(join(repo, 'docs/notes.md'), 'Agent notes\n');
     commitAll(repo);
     const submitted = out(repo, 'rev-parse', 'main');
+    const tested = plainArchiveIdentity(repo);
     const before = captureDirs();
     const capture = await capturePatch(localExec, base, evidenceScanner(null), repo);
     expect(captureDirs()).toEqual(before);
-    expect(capture).toMatchObject({ base, submitted, files: 2, excludedFiles: 2 });
+    expect(capture).toMatchObject({ base, submitted, archiveSha256: tested.archiveSha256, files: 2, excludedFiles: 2 });
     expect(capture.reason).toBeUndefined();
     // Applying the retained patch to a fresh seed reproduces the submitted source and tests, and nothing else.
     const seed = mkdtempSync('/tmp/opencode/outcome-seed-');
@@ -496,7 +502,7 @@ test('a passing capture is stored privately under an opaque id, and the trial ro
     const retention = new PatchRetention(run);
     const row = { arm: 'oc-arkive-candidate', task: 'oss-yaml-infinity-source', trial: 1, outcome: 'PASS', verifier: { passed: true } };
     const snapshot = structuredClone(row);
-    retention.record(row, capture, submitted);
+    retention.record(row, capture, tested);
     expect(row).toEqual(snapshot);
     const dir = join(run, 'patch-retention');
     const [entry] = readFileSync(join(dir, 'key.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
@@ -515,14 +521,21 @@ test('a passing capture is stored privately under an opaque id, and the trial ro
     expect(readdirSync(join(dir, 'staging'))).toEqual([]);
 
     // Each omission is keyed by slot and writes no patch.
-    retention.record({ ...row, trial: 2, outcome: 'FAIL' }, capture, submitted);
-    retention.record({ ...row, trial: 3 }, capture, base);
-    retention.record({ ...row, trial: 4 }, null);
-    retention.record({ ...row, trial: 5 }, { ...capture, patch: undefined, reason: 'patch_oversized' }, submitted);
+    retention.record({ ...row, trial: 2, outcome: 'FAIL' }, capture, tested);
+    retention.record({ ...row, trial: 3 }, capture, { ...tested, commit: base });
+    retention.record({ ...row, trial: 4 }, null, tested);
+    retention.record({ ...row, trial: 5 }, { ...capture, patch: undefined, reason: 'patch_oversized' }, tested);
+    retention.record({ ...row, trial: 6 }, capture, { ...tested, archiveSha256: 'f'.repeat(64) });
+    retention.record({ ...row, trial: 7 }, capture, undefined);
+    retention.record({ ...row, trial: 8 }, capture, { commit: submitted });
+    retention.record({ ...row, trial: 9 }, { ...capture, archiveSha256: undefined }, tested);
+    retention.record({ ...row, trial: 10 }, capture, { ...tested, archiveSha256: tested.archiveSha256.toUpperCase() });
     const keyed = readFileSync(join(dir, 'key.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
     expect(keyed.slice(1).map((e) => [e.trial, e.status, e.reason])).toEqual([
       [2, 'omitted', 'not_passed'], [3, 'omitted', 'identity_mismatch'], [4, 'omitted', 'not_captured'],
-      [5, 'omitted', 'patch_oversized'],
+      [5, 'omitted', 'patch_oversized'], [6, 'omitted', 'archive_mismatch'], [7, 'omitted', 'tested_identity_unavailable'],
+      [8, 'omitted', 'tested_identity_unavailable'], [9, 'omitted', 'tested_identity_unavailable'],
+      [10, 'omitted', 'tested_identity_unavailable'],
     ]);
     expect(readdirSync(join(dir, 'patches')).length).toBe(1);
     expect(retention.settings()).toEqual({
@@ -619,7 +632,7 @@ test('configured attributes omit the patch of a fix the verifier still passes', 
     // Keyword expansion that happens to change nothing here: the score stands, the patch does not.
     writeFileSync(join(repo, '.git/attributes-file'), '*.js ident\n');
     git(repo, 'config', 'core.attributesFile', join(repo, '.git/attributes-file'));
-    expect(verifyLocal(id, repo)).toMatchObject({ passed: true, testedCommit: out(repo, 'rev-parse', 'main') });
+    expect(verifyLocal(id, repo)).toMatchObject({ passed: true, tested: { commit: out(repo, 'rev-parse', 'main') } });
     expect((await capturePatch(localExec, base, evidenceScanner(null), repo)).reason).toBe('archive_config');
     git(repo, 'config', '--unset', 'core.attributesFile');
     writeFileSync(join(repo, '.git/info/attributes'), '*.js ident\n');
@@ -630,11 +643,40 @@ test('configured attributes omit the patch of a fix the verifier still passes', 
   }
 });
 
+test('a config change after capture omits the patch of a fix the verifier passes on the same commit', async () => {
+  const id = 'small-math-edge-cases';
+  const repo = fixture(id, 'oracle.sh');
+  const base = out(repo, 'rev-list', '--max-parents=0', 'main');
+  const run = mkdtempSync('/tmp/opencode/outcome-retention-');
+  try {
+    const capture = await capturePatch(localExec, base, evidenceScanner(null), repo);
+    expect(capture.reason).toBeUndefined();
+    const retention = new PatchRetention(run);
+    const row = { arm: 'stock-opencode', task: 'oss-hono-trie-wildcard', trial: 1, outcome: 'PASS' };
+    const unchanged = verifyLocal(id, repo);
+    expect(unchanged.passed).toBe(true);
+    retention.record(row, capture, unchanged.tested);
+    // The tar mode mask changes every archive header but no file, so the score stands on the same commit.
+    git(repo, 'config', 'tar.umask', '0');
+    const changed = verifyLocal(id, repo);
+    expect(changed).toMatchObject({ passed: true, tested: { commit: capture.submitted } });
+    expect(changed.tested.archiveSha256).not.toBe(unchanged.tested.archiveSha256);
+    retention.record({ ...row, trial: 2 }, capture, changed.tested);
+    const keyed = readFileSync(join(run, 'patch-retention/key.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    expect(keyed.map((e) => [e.trial, e.status, e.reason])).toEqual([[1, 'retained', undefined], [2, 'omitted', 'archive_mismatch']]);
+    expect(readdirSync(join(run, 'patch-retention/patches')).length).toBe(1);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
 test('a malformed or truncated capture output is an omission, never a partial patch', async () => {
   const base = 'a'.repeat(40);
   const submitted = 'b'.repeat(40);
-  const listing = (raw: string, numstat: string) =>
-    `${submitted}\n${Buffer.from(raw).toString('base64')}\n${Buffer.from(numstat).toString('base64')}\n`;
+  const archive = 'e'.repeat(64);
+  const listing = (raw: string, numstat: string, digest = archive) =>
+    `${submitted}\n${digest}\n${Buffer.from(raw).toString('base64')}\n${Buffer.from(numstat).toString('base64')}\n`;
   const entry = `:100644 100644 ${'c'.repeat(40)} ${'d'.repeat(40)} M\0src/a.js\0`;
   const scripted = (...outputs: string[]) => async () => ({ code: 0, stdout: outputs.shift() ?? '', timedOut: false });
   const patch = (path: string) => Buffer.from(`diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-a\n+b\n`).toString('base64');
@@ -644,17 +686,20 @@ test('a malformed or truncated capture output is an omission, never a partial pa
     scripted(listing(entry, '')),
     // Both listings cut short after one whole record still lose the second file.
     scripted(listing(`${entry}:100644 100`, '1\t1\tsrc/a.js\x001\t1\tsrc/b')),
-    scripted(`${submitted}\n!!\n\n`),
+    scripted(`${submitted}\n${archive}\n!!\n\n`),
     scripted(`${submitted}\n`),
+    // A missing or short archive digest cannot bind the patch to the tested archive.
+    scripted(listing(entry, '1\t1\tsrc/a.js\0', '')),
+    scripted(listing(entry, '1\t1\tsrc/a.js\0', archive.slice(1))),
     scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/b.js')),
     scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/a.js').slice(0, -4) + '@@@@'),
   ].map(async (exec) => (await capturePatch(exec, base, evidenceScanner(null), '/nowhere')).reason));
   expect(reasons).toEqual([
     'listing_malformed', 'listing_malformed', 'listing_malformed', 'listing_malformed', 'listing_malformed',
-    'listing_malformed', 'patch_incomplete', 'patch_incomplete',
+    'listing_malformed', 'listing_malformed', 'listing_malformed', 'patch_incomplete', 'patch_incomplete',
   ]);
-  expect((await capturePatch(scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/a.js')), base,
-    evidenceScanner(null), '/nowhere')).files).toBe(1);
+  expect(await capturePatch(scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/a.js')), base,
+    evidenceScanner(null), '/nowhere')).toMatchObject({ files: 1, archiveSha256: archive });
 });
 
 test('a failed patch or key write publishes nothing, keeps the row and counts key failures', async () => {
@@ -669,11 +714,12 @@ test('a failed patch or key write publishes nothing, keeps the row and counts ke
     const row = { arm: 'stock-opencode', task: 'oss-hono-trie-wildcard', trial: 1, outcome: 'PASS', estimatedUsd: 1 };
     const snapshot = structuredClone(row);
     chmodSync(join(dir, 'staging'), 0o500);
-    retention.record(row, capture, capture.submitted);
+    const tested = plainArchiveIdentity(repo);
+    retention.record(row, capture, tested);
     chmodSync(join(dir, 'staging'), 0o700);
     expect(JSON.parse(readFileSync(join(dir, 'key.jsonl'), 'utf8'))).toMatchObject({ status: 'omitted', reason: 'write_failed' });
     chmodSync(join(dir, 'key.jsonl'), 0o400);
-    retention.record({ ...row, trial: 2 }, capture, capture.submitted);
+    retention.record({ ...row, trial: 2 }, capture, tested);
     chmodSync(join(dir, 'key.jsonl'), 0o600);
     expect(row).toEqual(snapshot);
     expect(retention.writeFailures).toBe(1);

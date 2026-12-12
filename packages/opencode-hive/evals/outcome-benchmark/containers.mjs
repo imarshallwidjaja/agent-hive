@@ -289,9 +289,9 @@ async function evaluate(ctx, image, task, archive, base, reply, scan) {
       seconds * 1000,
     );
     if (result.timedOut) throw new Error('verifier_timeout');
-    // The tested commit only pins a retained patch; it stays out of the trial row.
-    const { testedCommit, ...verifier } = verifiedResult(result.code, result.stdout);
-    return { verifier, capture, testedCommit };
+    // The tested commit and archive digest only pin a retained patch; they stay out of the trial row.
+    const { tested, ...verifier } = verifiedResult(result.code, result.stdout);
+    return { verifier, capture, tested };
   });
 }
 
@@ -365,6 +365,6 @@ export async function runTrial(ctx, image, slot, task, model, options) {
       Object.assign(row, { outcome: 'ERROR', failure: errorCode(error, 'verifier_error') });
     }
   if (scanValue(scan, row)) throw new Error('contaminated_output');
-  ctx.retention?.record(row, evaluated?.capture, evaluated?.testedCommit);
+  ctx.retention?.record(row, evaluated?.capture, evaluated?.tested);
   return row;
 }

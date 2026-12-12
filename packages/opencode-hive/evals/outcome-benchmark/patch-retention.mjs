@@ -40,7 +40,8 @@ const ARCHIVE_ATTRIBUTES =
   `'(^|["[:space:]])([-!]?(export-ignore|export-subst|ident|working-tree-encoding|filter|crlf)([=[:space:]]|$)|eol=crlf([[:space:]]|$))'`;
 
 // Resolves main in the checkout and omits when its local config or attributes could change the archive the verifier
-// tests, then lists the change from the seed.
+// tests, then prints the digest of a clean archive of that commit and lists the change from the seed. Only the digest
+// leaves the step, so the archive's size costs time, not memory.
 const LIST_SCRIPT = `${INIT}
 submitted=$(git -C "$checkout" rev-parse --verify --quiet 'refs/heads/main^{commit}') || exit 10
 refs=$(git -C "$checkout" for-each-ref refs/replace) || exit 10
@@ -57,10 +58,12 @@ export GIT_DIR="$repo"
 { git cat-file -e "$base^{commit}" && git cat-file -e "$submitted^{commit}"; } || exit 10
 rc=0; git grep -qE ${ARCHIVE_ATTRIBUTES} "$submitted" -- .gitattributes '*/.gitattributes' || rc=$?
 test "$rc" = 1 || exit 12
+archive=$(set -o pipefail; git archive --format=tar "$submitted" | sha256sum) || exit 1
 git diff --raw -z --no-renames --no-abbrev "$base" "$submitted" -- > "$repo/raw"
 git diff --numstat -z --no-renames --no-ext-diff --no-textconv "$base" "$submitted" -- > "$repo/numstat"
 test "$(cat "$repo/raw" "$repo/numstat" | wc -c)" -le ${LISTING_LIMIT} || exit 13
 echo "$submitted"
+echo "\${archive%% *}"
 base64 -w0 "$repo/raw"; echo
 base64 -w0 "$repo/numstat"; echo`;
 
@@ -88,6 +91,8 @@ function decode(bytes, reason) {
   }
 }
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
 /** NUL-terminated records of a `-z` listing; a missing final terminator means the listing was cut short. */
 function records(text) {
   if (!BASE64.test(text)) throw new Omission('listing_malformed');
@@ -114,12 +119,14 @@ export async function capturePatch(exec, base, scan, checkout = '/work/proj') {
     return r.stdout;
   };
   try {
-    if (!/^[0-9a-f]{40}$/.test(base)) throw new Omission('repository_unreadable');
+    if (!COMMIT.test(base)) throw new Omission('repository_unreadable');
     const lines = (await step(LIST_SCRIPT, [])).split('\n');
-    if (lines.length !== 4 || lines[3] !== '' || !/^[0-9a-f]{40}$/.test(lines[0])) throw new Omission('listing_malformed');
+    if (lines.length !== 5 || lines[4] !== '' || !COMMIT.test(lines[0]) || !SHA256.test(lines[1]))
+      throw new Omission('listing_malformed');
     capture.submitted = lines[0];
-    const raw = records(lines[1]);
-    const numstat = records(lines[2]);
+    capture.archiveSha256 = lines[1];
+    const raw = records(lines[2]);
+    const numstat = records(lines[3]);
     if (raw.length % 2 || raw.length / 2 !== numstat.length) throw new Omission('listing_malformed');
     const binary = new Set();
     for (const entry of numstat) {
@@ -163,6 +170,16 @@ export async function capturePatch(exec, base, scan, checkout = '/work/proj') {
   } catch (error) {
     return { ...capture, reason: error instanceof Omission ? error.message : 'capture_failed' };
   }
+}
+
+// The capture names the verifier's input only when both identities are present and equal: the same commit can archive
+// to different bytes when the checkout's config or attributes change after the capture.
+function testedMismatch(capture, tested) {
+  const valid = (pattern, ...values) => values.every((v) => typeof v === 'string' && pattern.test(v));
+  if (!valid(COMMIT, tested?.commit, capture.submitted) || !valid(SHA256, tested?.archiveSha256, capture.archiveSha256))
+    return 'tested_identity_unavailable';
+  if (capture.submitted !== tested.commit) return 'identity_mismatch';
+  return capture.archiveSha256 === tested.archiveSha256 ? null : 'archive_mismatch';
 }
 
 /**
@@ -212,12 +229,15 @@ export class PatchRetention {
     return id;
   }
 
-  /** Stores a PASS row's capture when it is whole and names the commit the verifier tested. Never throws. */
-  record(row, capture, testedCommit) {
+  /**
+   * Stores a PASS row's capture when it is whole and both its commit and its clean archive digest match the `tested`
+   * commit and archive digest the verifier reported. Never throws.
+   */
+  record(row, capture, tested) {
     const slot = { task: row.task, trial: row.trial, arm: row.arm, outcome: row.outcome };
     const known = capture ? { base: capture.base, submitted: capture.submitted } : {};
     const reason = row.outcome !== 'PASS' ? 'not_passed' : !capture ? 'not_captured'
-      : capture.reason ?? (capture.submitted === testedCommit ? null : 'identity_mismatch');
+      : capture.reason ?? testedMismatch(capture, tested);
     let entry = { ...slot, ...known, status: 'omitted', reason };
     let published;
     if (!reason) {
