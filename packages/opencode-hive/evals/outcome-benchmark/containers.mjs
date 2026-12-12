@@ -21,9 +21,12 @@ import { authRequest, hostSpec, requiredLifetimeMs, splitModelRef } from '../ins
 import { readAccessOnly, evidenceScanner, scanValue } from '../instruction-contracts/credentials.mjs';
 import { directory, loadTasks, taskDir, verifiedResult } from './tasks.mjs';
 import { outcomeOf, trialMeasurements } from './statistics.mjs';
+import { CAPTURE_SECONDS, capturePatch } from './patch-retention.mjs';
 
 const inside = readFileSync(join(directory, 'inside.mjs'), 'utf8');
 const randomId = () => randomBytes(12).toString('hex');
+/** The benchmark modules a verifier container needs beside its task files. */
+const VERIFIER_FILES = ['verify.mjs', 'fixture.mjs', 'paths.mjs'];
 function requireSuccess(result, code) {
   if (result.code !== 0) throw new Error(code);
   return result.stdout;
@@ -128,7 +131,7 @@ async function setupFixture(ctx, exec, image, task) {
 
 export async function checkFixtureTasks(ctx, image, tasks) {
   for (const task of tasks) {
-    const bundle = spawnSync('tar', ['-cf', '-', 'verify.mjs', 'tasks.mjs', 'fixture.mjs', `tasks/${task.id}`], { cwd: directory });
+    const bundle = spawnSync('tar', ['-cf', '-', ...VERIFIER_FILES, 'tasks.mjs', `tasks/${task.id}`], { cwd: directory });
     if (bundle.status !== 0) throw new Error('control_archive_failed');
     const script = `export PATH=/opt/fixtures/tools/node_modules/.bin:$PATH
 mkdir -p /tmp/opencode/check
@@ -264,15 +267,20 @@ export const scanCheckoutObjects = (read, scan) => scannedRead(read,
   '{ GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git cat-file --batch-all-objects --batch 2>/dev/null || true; }',
   OBJECTS_LIMIT, scan);
 
+/**
+ * Scores an exported checkout offline. With patch retention on, the patch capture reads the checkout after the object
+ * scan and before any agent-authored code runs, within its own guard allowance, so the verifier keeps its deadline.
+ */
 async function evaluate(ctx, image, task, archive, base, reply, scan) {
   const seconds = task.verifierTimeoutSeconds ?? 60;
-  return withContainer(ctx, image, 'none', seconds + 30, async (exec) => {
+  return withContainer(ctx, image, 'none', seconds + 30 + (ctx.retention ? CAPTURE_SECONDS : 0), async (exec) => {
     requireSuccess(await exec(['mkdir', '-p', '/work/proj', `/tmp/check/tasks/${task.id}`]), 'verifier_setup_failed');
     // Treat the checkout as opaque: even Git config and test scripts may be agent-authored.
     requireSuccess(await exec(['tar', '-x', '--no-same-owner', '-C', '/work/proj'], archive), 'checkout_unpack_failed');
     await scanCheckoutObjects(checkoutReader(exec), scan);
+    const capture = ctx.retention ? await capturePatch(exec, base, scan) : null;
     const files = ['task.json', 'hidden.mjs'].map((f) => `tasks/${task.id}/${f}`);
-    const scripts = spawnSync('tar', ['-c', 'verify.mjs', 'fixture.mjs', ...files], { cwd: directory });
+    const scripts = spawnSync('tar', ['-c', ...VERIFIER_FILES, ...files], { cwd: directory });
     if (scripts.status !== 0) throw new Error('verifier_archive_failed');
     requireSuccess(await exec(['tar', '-x', '-C', '/tmp/check'], scripts.stdout), 'verifier_unpack_failed');
     const result = await exec(
@@ -281,7 +289,9 @@ async function evaluate(ctx, image, task, archive, base, reply, scan) {
       seconds * 1000,
     );
     if (result.timedOut) throw new Error('verifier_timeout');
-    return verifiedResult(result.code, result.stdout);
+    // The tested commit only pins a retained patch; it stays out of the trial row.
+    const { testedCommit, ...verifier } = verifiedResult(result.code, result.stdout);
+    return { verifier, capture, testedCommit };
   });
 }
 
@@ -294,7 +304,7 @@ export async function runTrial(ctx, image, slot, task, model, options) {
   const host = hostSpec('v2');
   const seconds = task.timeoutSeconds + 100;
   let scan = evidenceScanner(null);
-  let record, archive, base, failure;
+  let record, archive, base, failure, evaluated;
   try {
     await withNetwork(ctx, !options.mock, (network) =>
       withContainer(ctx, image, network, seconds, async (exec) => {
@@ -347,12 +357,14 @@ export async function runTrial(ctx, image, slot, task, model, options) {
   if (failure) Object.assign(row, { outcome: 'ERROR', failure });
   else
     try {
-      row.verifier = await evaluate(ctx, image, task, archive, base, finalReply, scan);
+      evaluated = await evaluate(ctx, image, task, archive, base, finalReply, scan);
+      row.verifier = evaluated.verifier;
       row.diffHygiene = row.verifier.diffHygiene;
       Object.assign(row, outcomeOf(row, row.verifier));
     } catch (error) {
       Object.assign(row, { outcome: 'ERROR', failure: errorCode(error, 'verifier_error') });
     }
   if (scanValue(scan, row)) throw new Error('contaminated_output');
+  ctx.retention?.record(row, evaluated?.capture, evaluated?.testedCommit);
   return row;
 }

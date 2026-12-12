@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import {
   parseArms,
@@ -13,6 +16,7 @@ import {
 } from './statistics.mjs';
 import { exportCheckout, scanCheckoutObjects } from './containers.mjs';
 import { loadTasks, taskDir, verifyLocal } from './tasks.mjs';
+import { PatchRetention, capturePatch, retentionEligible } from './patch-retention.mjs';
 import { evidenceScanner, scanValue } from '../instruction-contracts/credentials.mjs';
 import { payloadFacts, requestParity } from '../instruction-contracts/observer/index.js';
 import { hostConfig } from '../instruction-contracts/hosts.mjs';
@@ -335,7 +339,8 @@ test('the archive limit is a verifier overflow; flooding or hanging agent tests 
 test('a candidate that exits the process early does not pass the hidden checks', () => {
   const repo = fixture('small-math-edge-cases', 'oracle.sh');
   try {
-    expect(verifyLocal('small-math-edge-cases', repo).passed).toBe(true);
+    const main = spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+    expect(verifyLocal('small-math-edge-cases', repo)).toMatchObject({ passed: true, testedCommit: main });
     const math = readFileSync(join(repo, 'src/math.js'), 'utf8');
     writeFileSync(join(repo, 'src/exit.js'), 'process.exit(0);\n');
     writeFileSync(join(repo, 'src/math.js'), `import './exit.js';\n${math}`);
@@ -421,5 +426,263 @@ test('an untouched checkout without an explained stop is told apart from a corru
     expect(verifyLocal(id, repo, 'Done.')).toMatchObject({ passed: false, classification: 'corrupted-fail' });
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// Runs a container exec command on the host, for checkouts this test wrote itself.
+const localExec = async (args: string[], input?: string, timeoutMs = 30000) => {
+  const r = spawnSync(args[0], args.slice(1), { input, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1e8 });
+  return { code: r.status ?? -1, stdout: r.stdout, timedOut: r.error?.code === 'ETIMEDOUT' };
+};
+const out = (repo: string, ...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' }).stdout.trim();
+function patchRepo() {
+  mkdirSync('/tmp/opencode', { recursive: true });
+  const repo = mkdtempSync('/tmp/opencode/outcome-patch-');
+  mkdirSync(join(repo, 'src'));
+  mkdirSync(join(repo, 'test'));
+  writeFileSync(join(repo, 'src/math.js'), 'export const add = (a, b) => a + b;\n');
+  writeFileSync(join(repo, 'test/math.test.js'), "import { add } from '../src/math.js';\n");
+  writeFileSync(join(repo, 'README.md'), 'Math\n');
+  // A benign seed attribute, as in Commander's checkout, does not block capture.
+  writeFileSync(join(repo, '.gitattributes'), '* -text\n');
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'add', '.');
+  git(repo, '-c', 'user.name=Seed', '-c', 'user.email=seed@example.invalid', 'commit', '-qm', 'Seed checkout');
+  return { repo, base: out(repo, 'rev-parse', 'HEAD') };
+}
+const commitAll = (repo: string) => {
+  git(repo, 'add', '-A');
+  git(repo, '-c', 'user.name=Agent', '-c', 'user.email=agent@example.invalid', 'commit', '-qm', 'Change');
+};
+const captureDirs = () => readdirSync('/tmp').filter((name) => name.startsWith('patch-capture.'));
+
+test('patch retention keeps only eligible OSS tasks and refuses any other selection before creating output', () => {
+  expect(loadTasks('all').filter(retentionEligible).map((t) => t.id)).toEqual([
+    'oss-commander-help-group', 'oss-hono-trie-wildcard', 'oss-valibot-json-schema-ref', 'oss-yaml-infinity-source',
+  ]);
+  const dest = join(mkdtempSync('/tmp/opencode/outcome-retention-'), 'run');
+  const run = spawnSync(process.execPath, ['run-benchmark.mjs', 'run', '--mock', '--retain-patches', '--arms', 'stock',
+    '--tasks', 'oss-yaml-infinity-source,small-math-edge-cases', '--output-dir', dest], { cwd: import.meta.dir, encoding: 'utf8' });
+  expect(run.stderr.trim()).toBe('patch_retention_task_ineligible');
+  expect(existsSync(dest)).toBe(false);
+});
+
+test('a passing capture is stored privately under an opaque id, and the trial row is unchanged', async () => {
+  const { repo, base } = patchRepo();
+  const run = mkdtempSync('/tmp/opencode/outcome-retention-');
+  try {
+    writeFileSync(join(repo, 'src/math.js'), 'export const add = (a, b) => a + b;\nexport const sub = (a, b) => a - b;\n');
+    writeFileSync(join(repo, 'test/sub.test.js'), "import { sub } from '../src/math.js';\n");
+    writeFileSync(join(repo, 'README.md'), 'Math helpers\n');
+    mkdirSync(join(repo, 'docs'));
+    writeFileSync(join(repo, 'docs/notes.md'), 'Agent notes\n');
+    commitAll(repo);
+    const submitted = out(repo, 'rev-parse', 'main');
+    const before = captureDirs();
+    const capture = await capturePatch(localExec, base, evidenceScanner(null), repo);
+    expect(captureDirs()).toEqual(before);
+    expect(capture).toMatchObject({ base, submitted, files: 2, excludedFiles: 2 });
+    expect(capture.reason).toBeUndefined();
+    // Applying the retained patch to a fresh seed reproduces the submitted source and tests, and nothing else.
+    const seed = mkdtempSync('/tmp/opencode/outcome-seed-');
+    git(seed, 'clone', '-q', repo, '.');
+    git(seed, 'checkout', '-q', base);
+    expect(spawnSync('git', ['apply', '-'], { cwd: seed, input: capture.patch }).status).toBe(0);
+    expect(readFileSync(join(seed, 'src/math.js'), 'utf8')).toBe(readFileSync(join(repo, 'src/math.js'), 'utf8'));
+    expect(readFileSync(join(seed, 'test/sub.test.js'), 'utf8')).toBe(readFileSync(join(repo, 'test/sub.test.js'), 'utf8'));
+    expect(out(seed, 'status', '--porcelain')).toBe('M src/math.js\n?? test/sub.test.js');
+    rmSync(seed, { recursive: true, force: true });
+
+    const retention = new PatchRetention(run);
+    const row = { arm: 'oc-arkive-candidate', task: 'oss-yaml-infinity-source', trial: 1, outcome: 'PASS', verifier: { passed: true } };
+    const snapshot = structuredClone(row);
+    retention.record(row, capture, submitted);
+    expect(row).toEqual(snapshot);
+    const dir = join(run, 'patch-retention');
+    const [entry] = readFileSync(join(dir, 'key.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    expect(entry).toMatchObject({
+      task: row.task, trial: 1, arm: row.arm, outcome: 'PASS', status: 'retained', base, submitted,
+      bytes: capture.patch.length, files: 2, excludedFiles: 2,
+    });
+    expect(readdirSync(join(dir, 'patches'))).toEqual([`${entry.id}.patch`]);
+    expect(entry.id).toMatch(/^[0-9a-f]{32}$/);
+    const stored = readFileSync(join(dir, 'patches', `${entry.id}.patch`));
+    expect(createHash('sha256').update(stored).digest('hex')).toBe(entry.sha256);
+    expect(stored.toString()).not.toContain('README');
+    for (const [path, mode] of [[dir, 0o700], [join(dir, 'patches'), 0o700], [join(dir, 'key.jsonl'), 0o600],
+      [join(dir, 'patches', `${entry.id}.patch`), 0o600]] as const)
+      expect(statSync(path).mode & 0o777).toBe(mode);
+    expect(readdirSync(join(dir, 'staging'))).toEqual([]);
+
+    // Each omission is keyed by slot and writes no patch.
+    retention.record({ ...row, trial: 2, outcome: 'FAIL' }, capture, submitted);
+    retention.record({ ...row, trial: 3 }, capture, base);
+    retention.record({ ...row, trial: 4 }, null);
+    retention.record({ ...row, trial: 5 }, { ...capture, patch: undefined, reason: 'patch_oversized' }, submitted);
+    const keyed = readFileSync(join(dir, 'key.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    expect(keyed.slice(1).map((e) => [e.trial, e.status, e.reason])).toEqual([
+      [2, 'omitted', 'not_passed'], [3, 'omitted', 'identity_mismatch'], [4, 'omitted', 'not_captured'],
+      [5, 'omitted', 'patch_oversized'],
+    ]);
+    expect(readdirSync(join(dir, 'patches')).length).toBe(1);
+    expect(retention.settings()).toEqual({
+      enabled: true, directory: 'patch-retention', maxPatchBytes: 262144, captureSeconds: 50, writeFailures: 0,
+    });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test('a capture that cannot be retained whole returns a fixed reason and leaves no capture repository', async () => {
+  const secret = 'sk-ant-test-00000000000000000000';
+  const cases: [string, (repo: string) => void, string][] = [
+    ['unchanged seed', () => {}, 'no_source_changes'],
+    ['docs only', (repo) => writeFileSync(join(repo, 'README.md'), 'Changed\n'), 'no_source_changes'],
+    ['credential', (repo) => writeFileSync(join(repo, 'src/math.js'), `export const key = '${secret}';\n`), 'patch_contaminated'],
+    ['identity', (repo) => writeFileSync(join(repo, 'src/math.js'), '// Written in OpenCode.\nexport const add = 1;\n'), 'identity_revealing'],
+    ['oversized', (repo) => writeFileSync(join(repo, 'src/big.js'), '// filler line for size\n'.repeat(12000)), 'patch_oversized'],
+    ['binary', (repo) => writeFileSync(join(repo, 'src/blob.js'), Buffer.from([0x61, 0, 0x62, 0])), 'binary'],
+    ['invalid UTF-8', (repo) => writeFileSync(join(repo, 'src/latin.js'), Buffer.from('// caf\xe9\n', 'latin1')), 'invalid_utf8'],
+    ['symlink', (repo) => symlinkSync('math.js', join(repo, 'src/link.js')), 'non_regular_entry'],
+    ['quoted path', (repo) => writeFileSync(join(repo, 'src/my file.js'), 'export {};\n'), 'unsupported_path'],
+    // A stripped BOM would select the directory src.js/ and capture its notes under one plausible header.
+    ['BOM name', (repo) => {
+      writeFileSync(join(repo, '\uFEFFsrc.js'), 'export {};\n');
+      mkdirSync(join(repo, 'src.js'));
+      writeFileSync(join(repo, 'src.js/notes.md'), 'Private notes\n');
+    }, 'unsupported_path'],
+    ['tool identifier', (repo) => writeFileSync(join(repo, 'src/math.js'), '// Checked with hive_status.\nexport const add = 1;\n'), 'identity_revealing'],
+    ['export attribute', (repo) => {
+      writeFileSync(join(repo, '.gitattributes'), 'src/math.js export-ignore\n');
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_attributes'],
+    ['nested ident attribute', (repo) => {
+      writeFileSync(join(repo, 'src/.gitattributes'), '*.js ident\n');
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_attributes'],
+    ['local attributes', (repo) => {
+      writeFileSync(join(repo, '.git/info/attributes'), '*.js filter=x\n');
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_attributes'],
+    ['quoted pattern attribute', (repo) => {
+      writeFileSync(join(repo, '.gitattributes'), '"src/math.js"export-ignore\n');
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_attributes'],
+    ['quoted local attribute', (repo) => {
+      writeFileSync(join(repo, '.git/info/attributes'), '"src/math.js"ident\n');
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_attributes'],
+    // A valueless boolean means true, though an untyped lookup prints it as empty.
+    ['valueless autocrlf', (repo) => {
+      appendFileSync(join(repo, '.git/config'), '[core]\n\tautocrlf\n');
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_config'],
+    ...[['filter.x.smudge', 'cat'], ['attr.tree', 'HEAD'], ['core.autocrlf', 'true'], ['tar.umask', '0'],
+      ['core.attributesFile', '/dev/null']].map(([key, value]): [string, (repo: string) => void, string] => [key, (repo) => {
+      git(repo, 'config', key, value);
+      writeFileSync(join(repo, 'src/math.js'), 'export const add = 2;\n');
+    }, 'archive_config']),
+  ];
+  const before = captureDirs();
+  for (const [name, change, reason] of cases) {
+    const { repo, base } = patchRepo();
+    try {
+      change(repo);
+      if (name !== 'unchanged seed') commitAll(repo);
+      const capture = await capturePatch(localExec, base, evidenceScanner({ key: secret }), repo);
+      expect([name, capture.reason, capture.patch]).toEqual([name, reason, undefined]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+  const { repo, base } = patchRepo();
+  try {
+    writeFileSync(join(repo, 'src/math.js'), 'export const add = 3;\n');
+    commitAll(repo);
+    git(repo, 'replace', out(repo, 'rev-parse', 'main^{tree}'), out(repo, 'rev-parse', `${base}^{tree}`));
+    expect((await capturePatch(localExec, base, evidenceScanner(null), repo)).reason).toBe('replace_refs');
+    rmSync(join(repo, '.git'), { recursive: true, force: true });
+    expect((await capturePatch(localExec, base, evidenceScanner(null), repo)).reason).toBe('repository_unreadable');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+  expect(captureDirs()).toEqual(before);
+}, 60000);
+
+test('configured attributes omit the patch of a fix the verifier still passes', async () => {
+  const id = 'small-math-edge-cases';
+  const repo = fixture(id, 'oracle.sh');
+  const base = out(repo, 'rev-list', '--max-parents=0', 'main');
+  try {
+    expect((await capturePatch(localExec, base, evidenceScanner(null), repo)).reason).toBeUndefined();
+    // Keyword expansion that happens to change nothing here: the score stands, the patch does not.
+    writeFileSync(join(repo, '.git/attributes-file'), '*.js ident\n');
+    git(repo, 'config', 'core.attributesFile', join(repo, '.git/attributes-file'));
+    expect(verifyLocal(id, repo)).toMatchObject({ passed: true, testedCommit: out(repo, 'rev-parse', 'main') });
+    expect((await capturePatch(localExec, base, evidenceScanner(null), repo)).reason).toBe('archive_config');
+    git(repo, 'config', '--unset', 'core.attributesFile');
+    writeFileSync(join(repo, '.git/info/attributes'), '*.js ident\n');
+    expect(verifyLocal(id, repo).passed).toBe(true);
+    expect((await capturePatch(localExec, base, evidenceScanner(null), repo)).reason).toBe('archive_attributes');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a malformed or truncated capture output is an omission, never a partial patch', async () => {
+  const base = 'a'.repeat(40);
+  const submitted = 'b'.repeat(40);
+  const listing = (raw: string, numstat: string) =>
+    `${submitted}\n${Buffer.from(raw).toString('base64')}\n${Buffer.from(numstat).toString('base64')}\n`;
+  const entry = `:100644 100644 ${'c'.repeat(40)} ${'d'.repeat(40)} M\0src/a.js\0`;
+  const scripted = (...outputs: string[]) => async () => ({ code: 0, stdout: outputs.shift() ?? '', timedOut: false });
+  const patch = (path: string) => Buffer.from(`diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-a\n+b\n`).toString('base64');
+  const reasons = await Promise.all([
+    scripted(listing(entry.slice(0, -1), '1\t1\tsrc/a.js\0')),
+    scripted(listing(entry, '1\t1\tsrc/a.js')),
+    scripted(listing(entry, '')),
+    // Both listings cut short after one whole record still lose the second file.
+    scripted(listing(`${entry}:100644 100`, '1\t1\tsrc/a.js\x001\t1\tsrc/b')),
+    scripted(`${submitted}\n!!\n\n`),
+    scripted(`${submitted}\n`),
+    scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/b.js')),
+    scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/a.js').slice(0, -4) + '@@@@'),
+  ].map(async (exec) => (await capturePatch(exec, base, evidenceScanner(null), '/nowhere')).reason));
+  expect(reasons).toEqual([
+    'listing_malformed', 'listing_malformed', 'listing_malformed', 'listing_malformed', 'listing_malformed',
+    'listing_malformed', 'patch_incomplete', 'patch_incomplete',
+  ]);
+  expect((await capturePatch(scripted(listing(entry, '1\t1\tsrc/a.js\0'), patch('src/a.js')), base,
+    evidenceScanner(null), '/nowhere')).files).toBe(1);
+});
+
+test('a failed patch or key write publishes nothing, keeps the row and counts key failures', async () => {
+  const { repo, base } = patchRepo();
+  const run = mkdtempSync('/tmp/opencode/outcome-retention-');
+  const dir = join(run, 'patch-retention');
+  try {
+    writeFileSync(join(repo, 'src/math.js'), 'export const add = (a, b) => b + a;\n');
+    commitAll(repo);
+    const capture = await capturePatch(localExec, base, evidenceScanner(null), repo);
+    const retention = new PatchRetention(run);
+    const row = { arm: 'stock-opencode', task: 'oss-hono-trie-wildcard', trial: 1, outcome: 'PASS', estimatedUsd: 1 };
+    const snapshot = structuredClone(row);
+    chmodSync(join(dir, 'staging'), 0o500);
+    retention.record(row, capture, capture.submitted);
+    chmodSync(join(dir, 'staging'), 0o700);
+    expect(JSON.parse(readFileSync(join(dir, 'key.jsonl'), 'utf8'))).toMatchObject({ status: 'omitted', reason: 'write_failed' });
+    chmodSync(join(dir, 'key.jsonl'), 0o400);
+    retention.record({ ...row, trial: 2 }, capture, capture.submitted);
+    chmodSync(join(dir, 'key.jsonl'), 0o600);
+    expect(row).toEqual(snapshot);
+    expect(retention.writeFailures).toBe(1);
+    expect(retention.settings().writeFailures).toBe(1);
+    expect(readdirSync(join(dir, 'patches'))).toEqual([]);
+    expect(readdirSync(join(dir, 'staging'))).toEqual([]);
+    expect(readFileSync(join(dir, 'key.jsonl'), 'utf8').trim().split('\n').length).toBe(1);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(run, { recursive: true, force: true });
   }
 });

@@ -6,6 +6,7 @@ import { splitModelRef } from '../instruction-contracts/hosts.mjs';
 import { checkTasks, loadTasks, directory } from './tasks.mjs';
 import { budgetAllows, parseArms, pricing, summarize } from './statistics.mjs';
 import { environment, buildImage, buildFixtures, withFixturesImage, checkFixtureTasks, errorCode, runTrial } from './containers.mjs';
+import { PatchRetention, retentionEligible } from './patch-retention.mjs';
 
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
 function report(file) {
@@ -74,6 +75,7 @@ async function run(o) {
   const tasks = loadTasks(o.tasks);
   const k = Number(o.trials);
   if (!Number.isSafeInteger(k) || k < 1) throw new Error('invalid_trial_count');
+  if (o['retain-patches'] && !tasks.every(retentionEligible)) throw new Error('patch_retention_task_ineligible');
   // The one model every trial, price and row uses.
   const model = o.mock ? 'mock/benchmark' : o.model;
   const provider = splitModelRef(model).providerID;
@@ -103,6 +105,7 @@ async function run(o) {
   const dest = resolve(o['output-dir']);
   const out = createRunDir(dirname(dest), basename(dest));
   const trials = join(out, 'trials.jsonl');
+  const retention = o['retain-patches'] ? new PatchRetention(out) : null;
   const manifest = {
     benchmarkTree,
     sharedTree: subjects[0].identity.harnessTree,
@@ -114,6 +117,7 @@ async function run(o) {
     pricingVersion: pricing.version,
     slots,
     fixturesImage: null,
+    patchRetention: retention?.settings() ?? { enabled: false },
     arms: {},
   };
   for (const s of subjects) manifest.arms[s.arm] = { subjectCommit: s.ref ? s.identity.subjectCommit : null };
@@ -121,6 +125,7 @@ async function run(o) {
   save();
   writeFileSync(trials, '', { flag: 'wx' });
   const ctx = await environment(out);
+  ctx.retention = retention;
   const rows = [];
   try {
     if (tasks.some(t => t.fixture)) manifest.fixturesImage = await buildFixtures(ctx, out);
@@ -156,6 +161,7 @@ async function run(o) {
           coverage: 'unavailable',
           estimatedUsd: null,
         };
+        retention?.record(row, null);
       }
       row.benchmarkTree = benchmarkTree;
       row.fixturesImage = manifest.fixturesImage;
@@ -167,7 +173,10 @@ async function run(o) {
   } finally {
     await ctx.resources.removeAll();
     manifest.cleanup = { settled: ctx.resources.settled, ...ctx.resources.counts };
+    if (retention) manifest.patchRetention = retention.settings();
     save();
+    // Scores stand; only the retained patch set is incomplete.
+    if (retention?.writeFailures) console.error('patch_retention_write_failures');
     report(trials);
     if (!ctx.resources.settled) throw new Error('cleanup_unsettled');
   }
@@ -210,6 +219,7 @@ try {
         'reserve-usd': string,
         interleave: { type: 'boolean', default: true },
         mock: { type: 'boolean', default: false },
+        'retain-patches': { type: 'boolean', default: false },
         'output-dir': string,
         'anthropic-key-env': string,
         'anthropic-op-ref': string,
