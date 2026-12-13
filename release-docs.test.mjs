@@ -158,6 +158,29 @@ describe('release documentation and runtime contract', () => {
     }
   });
 
+  it('pins v1 hosts to 7.0.0 and settles checkouts 7.0.0 cannot resolve before any rollback to it', () => {
+    const guide = read('docs/OPERATOR-GUIDE.md');
+    const releasing = read('docs/RELEASING.md');
+    // The next release has no v1 entry, so `@latest` would load a plugin a v1 host cannot activate.
+    assert.doesNotMatch(releasing, /"plugin": \["oc-arkive@latest"\]/);
+    assert.match(releasing, /"plugin": \["oc-arkive@7\.0\.0"\]/);
+    assert.doesNotMatch(guide, /refresh `@latest`/);
+    assert.match(guide, /An existing v1 configuration that names `oc-arkive@latest`.*change the entry to `oc-arkive@7\.0\.0`/);
+    assert.match(guide, /Until that release is published, install a tarball packed from this checkout/);
+    // 7.0.0 matches checkout repository IDs exactly; both rollback routes settle or retain what it cannot resolve first.
+    const rollback = guide.split('### Rolling back to 7.0.0\n')[1].split('\n### ')[0];
+    assert.match(rollback, /only when the repository part of its ID exactly matches a configured repository ID/);
+    assert.match(rollback, /7\.0\.0 resolves only the `root` repository ID/);
+    assert.match(rollback, /With a manifest, `root\/<slug>` checkouts, unless the manifest declares a repository with the ID `root`/);
+    assert.match(rollback, /Readiness whose `nextTarget` has a different repository part from its checkout/);
+    assert.match(rollback, /Targeted workers created before a manifest whose path for the project repository is a subdirectory/);
+    assert.match(rollback, /Every task and ad-hoc run whose `target` names one of those checkouts, and every worker bound to one/);
+    assert.match(rollback, /record it with every task, ad-hoc run and worker that depends on it as retained/);
+    assert.match(rollback, /Do not rename a checkout ID, its directory, its record or a task's `target` to `root\/<slug>` by hand/);
+    assert.match(guide, /To go back to v1, first settle the checkouts and workers 7\.0\.0 cannot resolve as in \[Rolling back to 7\.0\.0\]\(#rolling-back-to-700\)/);
+    assert.match(guide, /To roll back, first complete \[Rolling back to 7\.0\.0\]\(#rolling-back-to-700\) while 2\.5\.1 still runs/);
+  });
+
   it('provisions Hive configuration in the new home before the move from v1 starts the v2 host', () => {
     const guide = read('docs/OPERATOR-GUIDE.md');
     const steps = guide.split('to a v2 host:\n\n')[1].split('\n\n')[0].split('\n');

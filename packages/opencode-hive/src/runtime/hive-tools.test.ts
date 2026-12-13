@@ -728,6 +728,46 @@ describe('ordinary Hive operation results', () => {
       expect(services.taskService.getRawStatus('bound', task)).toMatchObject({ status: 'in_progress', summary: 'Waiting.' });
     }
   });
+
+  it('accepts either spelling of the bound feature from a Forager and refuses a name that does not resolve to one feature', async () => {
+    const { root, call, callJson, failure, services } = await createRuntime();
+    await callJson('hive_feature_create', { name: 'bound' });
+    expect(await call('hive_task_create', { feature: 'bound', name: 'work' })).toBe('01-work');
+    const featuresDir = path.join(root, '.hive', 'features');
+    const directory = fs.readdirSync(featuresDir)[0]!;
+    expect(directory).not.toBe('bound');
+    services.sessionService.trackGlobal('by-name', { featureName: 'bound', taskFolder: '01-work' });
+    services.sessionService.trackGlobal('by-directory', { featureName: directory, taskFolder: '01-work' });
+    const publish = async (sessionID: string, feature: string, report: string) =>
+      JSON.parse(await call('hive_task_update', { feature, task: '01-work', report }, sessionID, 'forager-worker'));
+    const history = () => fs.readdirSync(path.join(featuresDir, directory, 'tasks', '01-work', 'reports')).sort();
+
+    // Both directions: a session bound by logical name publishes under the directory spelling, and the reverse.
+    expect(fs.readFileSync((await publish('by-name', directory, 'Directory spelling.')).reportPath, 'utf8')).toBe('Directory spelling.');
+    expect(fs.readFileSync((await publish('by-directory', 'bound', 'Logical spelling.')).reportPath, 'utf8')).toBe('Logical spelling.');
+    expect(history()).toEqual(['1.md', '2.md']);
+
+    // An unreadable entry with the requested name, and a second directory claiming the bound name, refuse without writing.
+    fs.mkdirSync(path.join(featuresDir, '07_ghost'));
+    fs.writeFileSync(path.join(featuresDir, '07_ghost', 'feature.json'), '{not json');
+    const before = hiveTree(root, featuresDir);
+    expect(await failure('hive_task_update', { feature: 'ghost', task: '01-work', report: 'R' }, 'by-name', 'forager-worker'))
+      .toContain('hive_task_update is refused: Feature \'ghost\' cannot be resolved: unreadable metadata');
+    expect(hiveTree(root, featuresDir)).toEqual(before);
+    fs.cpSync(path.join(featuresDir, directory), path.join(featuresDir, '09_bound'), { recursive: true });
+    const duplicated = hiveTree(root, featuresDir);
+    expect(await failure('hive_task_update', { feature: 'bound', task: '01-work', report: 'R' }, 'by-directory', 'forager-worker'))
+      .toContain('hive_task_update is refused: Feature namespace contains multiple entries named \'bound\'');
+    expect(hiveTree(root, featuresDir)).toEqual(duplicated);
+    // When the bound name itself is ambiguous, omitting feature cannot help, so the refusal sends the report to the primary.
+    const boundAmbiguous = await failure('hive_task_update', { feature: directory, task: '01-work', report: 'R' }, 'by-name', 'forager-worker');
+    expect(boundAmbiguous).toContain('so the bound feature bound cannot be matched to feature');
+    expect(boundAmbiguous).toContain('Return your report in your terminal response to the primary.');
+    expect(boundAmbiguous).not.toContain('Repeat the call without feature');
+    expect(await failure('hive_task_update', { task: '01-work', report: 'R' }, 'by-name', 'forager-worker'))
+      .toContain('multiple entries named \'bound\'');
+    expect(hiveTree(root, featuresDir)).toEqual(duplicated);
+  });
 });
 
 // The operator journey through retained checkouts, from tool arguments to Git: core owns the mutators' edge cases, so
@@ -934,7 +974,17 @@ describe('retained checkout operations', () => {
     const goneCleared = await callJson('hive_checkout_readiness', { id: goneId, expectedTarget: null, readiness: null, expectedRecord: goneRecord });
     expect(goneCleared).toMatchObject({ success: true, checkout: { id: goneId } });
     expect(goneCleared.checkout).not.toHaveProperty('readiness');
-    expect(await callJson('hive_checkout_cleanup', { id: goneId, expectedTarget: null })).toMatchObject({ success: true, recordRemoved: true });
+    // A missing checkout cannot prove which branch it owned, so both deletion forms are refused even when release
+    // contains the tip, and record-only removal keeps the branch and the stale Git worktree registration.
+    const goneTip = gitIn(root, 'rev-parse', 'refs/heads/gone');
+    for (const deleteBranch of [{ containedIn: releaseId }, { discard: true, commit: goneTip }]) {
+      expect(await callJson('hive_checkout_cleanup', { id: goneId, expectedTarget: null, deleteBranch }), JSON.stringify(deleteBranch))
+        .toMatchObject({ success: false, reason: 'binding_mismatch' });
+    }
+    expect(await callJson('hive_checkout_cleanup', { id: goneId, expectedTarget: null }))
+      .toEqual({ success: true, id: goneId, ownership: 'managed', worktreeRemoved: false, branchDeleted: false, recordRemoved: true });
+    expect(gitIn(root, 'rev-parse', 'refs/heads/gone')).toBe(goneTip);
+    expect(gitIn(root, 'worktree', 'list', '--porcelain')).toContain(`worktree ${gone.checkout.path}`);
 
     // A worker bound to the checkout keeps it until the worker and its branch are gone.
     await callJson('hive_adhoc_worktree_create', { runId: 'run', target: releaseId });

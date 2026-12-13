@@ -1,7 +1,9 @@
 import { DEFAULT_HOST_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
 export const TASK_REPORT_CONTRACT_PROMPT = `## Task Report Contract
 
-For a managed implementation task, the bound Forager publishes its report and handoff only. Give the change, cause when supported, evidence tied to the tested candidate (including failures, limits, caller checks and any recorded break), and remaining obligations. A report is history; the handoff is forward guidance. Read executing-plans → \`references/task-reporting.md\` before reporting a managed task. Ad-hoc and diagnosis-only assignments return their account to the primary without task writes.`;
+For a managed implementation task, the bound Forager publishes its report and handoff only. Give the change, cause when supported, evidence tied to the tested candidate (including failures, limits, caller checks and any recorded break), and remaining obligations. A report is history; the handoff is forward guidance. Read executing-plans → \`references/task-reporting.md\` before reporting a managed task. Ad-hoc and diagnosis-only assignments return their account to the primary without task writes.
+
+Every account, report or terminal response, carries two records when they apply. When the change removes, renames or narrows a contract existing callers can observe (including a new refusal or validation), give the caller search and each caller's check: run, runnable but not run (name it for the primary), deferred to a named later gate, or unresolved with its obstruction. When the assignment limits work (attempts, retries, external calls), count actual executions, including runs nested in broader commands and retries, the allowance remaining, and any execution you cannot establish as unknown.`;
 
 export const TASK_REPORT_OWNERSHIP_PROMPT = `## Task Report Ownership
 

@@ -178,6 +178,12 @@ describe('HIVE_COMMANDS', () => {
               `A new task, an independent review or challenge pass, and a retry after a dead end always omit \`${host.nativeTask.continuationField}\``,
             ]),
         `issue the native Forager ${host.nativeTask.tool}() call`,
+        // The bound brief needs the task marker; status moves just before launch, and an uncertain launch is kept, not reset.
+        'whose authored prompt has `Hive task: <task-folder>` as its first non-empty line.',
+        'put the returned path and identities in the authored task prompt',
+        'Set a pending task to in_progress immediately before launch',
+        'An uncertain launch does not prove no worker started: keep the task in_progress and inspect before any relaunch',
+        'after each merge run the integrated checks on the actual destination, reusing earlier evidence only while its candidate and inputs still apply',
         'call hive_feature_select only when the selected route is unset or differs from the dispatch target',
         'Explicit null stays featureless unless the dispatch intentionally changes target',
         "only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature",

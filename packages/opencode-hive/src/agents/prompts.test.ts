@@ -298,6 +298,16 @@ describe('Decision carry and worker adaptation', () => {
     expect(FORAGER_BEE_PROMPT).toContain('Return the substantive narrative in the terminal response, with the applicable sections of the Task Report Contract');
     expect(taskReports).toContain('Consequential adaptations of nonbinding implementation details, and any pattern of friction with the design, including when every check passed');
   });
+
+  it('carries the caller and limited-execution records into ad-hoc accounts without task writes', () => {
+    // An ad-hoc worker never reads the managed task-reporting reference, so the Forager prompt itself carries both records.
+    for (const record of [
+      'Every account, report or terminal response, carries two records when they apply',
+      'give the caller search and each caller\'s check: run, runnable but not run (name it for the primary), deferred to a named later gate, or unresolved with its obstruction',
+      'count actual executions, including runs nested in broader commands and retries, the allowance remaining, and any execution you cannot establish as unknown',
+      'Ad-hoc and diagnosis-only assignments return their account to the primary without task writes',
+    ]) expect(FORAGER_BEE_PROMPT, record).toContain(record);
+  });
 });
 
 describe('Process judgment prompt reach', () => {
@@ -2146,6 +2156,8 @@ describe('Execution primary placement and verification', () => {
         'confirm the writer and its subprocesses have stopped', 'verified `sourceCommit`', 'complete composite `sourceCommits`',
         'unchanged target expectation', 'Squash private, rewritable history', '`preserve-source` for published ancestry',
         "same-call `cleanup: 'worktree+branch'`", 'Inspect both merge and cleanup; retain blocked work', 'No push, PR or release authority',
+        // Post-merge evidence is owed on every merge, including the primary's own direct work, and reuse goes through verification.
+        'Run integrated checks on the actual destination, direct work included', '`verification` for unsettled check selection, ambiguous evidence or evidence reuse',
         'Before merging a removed, renamed or narrowed contract, require the caller search and run or gate every unrun caller check; otherwise report it unresolved',
         'drift, contract narrowing or interrupted placement, consult `hive-config` → `references/worktree-placement.md`']) {
         expect(prompt, invariant).toContain(invariant);
@@ -2730,7 +2742,7 @@ describe('Change-scoped verification prompts', () => {
   it('preserves pre-merge gates, integrated acceptance and evidence on failure', () => {
     for (const [name, prompt] of executorPrompts) {
       expect(prompt, name).toContain('Verify required pre-merge checks');
-      expect(prompt, name).toContain('run integrated checks on the actual destination');
+      expect(prompt, name).toContain('A worker report alone never proves integrated acceptance');
       expect(prompt, name).toContain('every task-named deferral, final check and integrated review');
       expect(prompt, name).toContain('An unknown or skipped required check is not a pass');
       expect(prompt, name).toContain('`verification` for unsettled check selection');
@@ -3132,7 +3144,7 @@ describe('Ad-hoc execution', () => {
     expect(HIVE_BUILDER_PROMPT).toContain('Skip `hive_feature_select` in ad-hoc runs with no active feature');
     expect(HIVE_BUILDER_PROMPT).toContain('Ask before escalating to a feature');
     expect(HIVE_BUILDER_PROMPT).toContain('if declined and scope is still unresolved, ask the concrete blocking question');
-    expect(HIVE_BUILDER_PROMPT).toContain('Use the current checkout as destination unless the operator or an existing binding names another; you own the ad-hoc merge');
+    expect(HIVE_BUILDER_PROMPT).toContain('Use the current checkout as destination unless the operator or an existing binding names another');
   });
 
   it('bounds coordination review to representative tasks and keeps observations nonblocking', () => {

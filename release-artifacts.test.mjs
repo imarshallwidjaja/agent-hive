@@ -232,16 +232,16 @@ function declarationEntrypoints(packageJson) {
   return [...entrypoints];
 }
 
+// A relative import in a declaration names the runtime file, which TypeScript maps to its declaration; only
+// declaration files are candidates, so the walk never reads a runtime file that sits beside one.
 function resolveDeclarationReference(filePath, specifier) {
   const unresolved = path.resolve(path.dirname(filePath), specifier);
-  const candidates = [
-    unresolved,
-    `${unresolved}.d.ts`,
-    path.join(unresolved, 'index.d.ts'),
-  ];
-  if (/\.(?:mjs|cjs|js)$/.test(unresolved)) {
-    candidates.push(unresolved.replace(/\.(?:mjs|cjs|js)$/, '.d.ts'));
-  }
+  const runtimeExtension = unresolved.match(/\.(m|c)?js$/);
+  const candidates = /\.d\.(?:m|c)?ts$/.test(unresolved)
+    ? [unresolved]
+    : runtimeExtension
+      ? [`${unresolved.slice(0, -runtimeExtension[0].length)}.d.${runtimeExtension[1] ?? ''}ts`]
+      : [`${unresolved}.d.ts`, path.join(unresolved, 'index.d.ts')];
   return candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
 }
 
@@ -590,6 +590,31 @@ describe(`release ${releaseVersion} artifact contract on main`, () => {
       "/// <reference types=\"hive-core\" />",
     ]) {
       assert.throws(() => assertNoHiveCoreModuleReference(source, 'rejected.ts'), /unpacked hive-core modules/);
+    }
+  });
+
+  it('walks the declaration closure through declaration files, never the runtime files beside them', () => {
+    const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-arkive-declarations-'));
+    try {
+      const write = (relativePath, text) => {
+        fs.mkdirSync(path.dirname(path.join(packageRoot, relativePath)), { recursive: true });
+        fs.writeFileSync(path.join(packageRoot, relativePath), text);
+      };
+      // Each runtime file imports a package the manifest does not declare; only its declaration counts.
+      write('dist/index.d.ts', "export * from './tool.js';\nexport type { Reader } from './v2/client.js';\n");
+      write('dist/tool.js', "import 'runtime-only-package';\n");
+      write('dist/tool.d.ts', "export declare const tool: string;\n");
+      write('dist/v2/client.js', "import 'runtime-only-package';\n");
+      write('dist/v2/client.d.ts', "export type Reader = string;\n");
+      const manifest = { name: 'fixture', types: 'dist/index.d.ts', dependencies: {} };
+      const realRoot = fs.realpathSync(packageRoot);
+      assert.equal(resolveDeclarationReference(path.join(realRoot, 'dist/index.d.ts'), './tool.js'), path.join(realRoot, 'dist/tool.d.ts'));
+      assert.doesNotThrow(() => assertPackedDeclarationGraph(realRoot, manifest));
+      // A runtime file with no declaration beside it is a missing declaration, not a resolved one.
+      fs.rmSync(path.join(realRoot, 'dist/tool.d.ts'));
+      assert.throws(() => assertPackedDeclarationGraph(realRoot, manifest), /packed declaration dependency is missing: \.\/tool\.js/);
+    } finally {
+      fs.rmSync(packageRoot, { recursive: true, force: true });
     }
   });
 

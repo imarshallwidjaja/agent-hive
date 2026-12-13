@@ -9,6 +9,7 @@ import {
   EXPLORATION_LIMITS,
   EXPLORATION_UNTRUSTED_NOTICE,
   ExplorationError,
+  FeatureResolutionError,
   implicitRepository,
   matchesCheckoutRepository,
   projectRepositories,
@@ -459,10 +460,24 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
       throw new Error(`hive_task_update is refused: a Forager publishes only report and handoff, and ${forbidden.join(', ')} belong${forbidden.length === 1 ? 's' : ''} to the primary. Repeat the call with only report and handoff, and return any status decision or blocker in your terminal response.`);
     }
     const selected = feature === undefined ? boundFeature : requireFeature(feature, invocation);
-    if (selected !== boundFeature || task !== boundTask) {
+    // A feature has two spellings, its logical name and its directory; either names the bound feature when both resolve
+    // to the same directory. A name that resolves to no feature, several, or unreadable metadata is refused.
+    const resolveOrRefuse = (name: string, consequence: string): string => {
+      try {
+        return resolveExistingFeaturePath(projectRoot, name);
+      } catch (error) {
+        if (!(error instanceof FeatureResolutionError)) throw error;
+        throw new Error(`hive_task_update is refused: ${error.message}, ${consequence}`);
+      }
+    };
+    const sameFeature = (): boolean => {
+      const bound = resolveOrRefuse(boundFeature, `so the bound feature ${boundFeature} cannot be matched to feature ${selected}. Return your report in your terminal response to the primary.`);
+      return resolveOrRefuse(selected, `so feature ${selected} cannot be matched to the bound feature ${boundFeature}. Repeat the call without feature to publish to the bound task.`) === bound;
+    };
+    if (task !== boundTask || (selected !== boundFeature && !sameFeature())) {
       throw new Error(`hive_task_update is refused: this Forager session is bound to task ${boundTask} of feature ${boundFeature}, not task ${task} of feature ${selected}. A Forager publishes only to its own task.`);
     }
-    return selected;
+    return boundFeature;
   };
   const retainedWorktreeTasksOf = async (feature: string): Promise<ReadonlySet<string> | 'unknown'> => {
     try {
@@ -910,7 +925,7 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
     }),
     hive_checkout_cleanup: operation({
       finalizes: true,
-      description: 'Inspect cleanup proposal first. References, unreadable sources, ref drift, Git operations or local changes block removal. Registered: record only. Inspect per-step results.',
+      description: 'Inspect cleanup proposal first. References, unreadable sources, ref drift, Git operations or local changes block removal. Registered or missing managed checkout: record only, no branch delete/prune. Inspect per-step results.',
       args: {
         id: checkoutIdArg,
         expectedTarget: targetIdentitySchema.nullable().describe('Copy cleanup.identity; null only if managed checkout missing.'),
@@ -925,7 +940,7 @@ export function createHiveOperations(services: HiveServices, readCouncilAgents: 
               .describe('Must be true; omit deleteBranch to keep pinned tip.'),
             commit: z.string().describe('Exact branch tip authorized for deletion.'),
           }),
-        ]).optional().describe('Managed only; omit to keep.'),
+        ]).optional().describe('Present managed only; omit to keep.'),
       },
       execute: ({ id, expectedTarget, removeIgnored, deleteBranch }) => checkoutCall(() => retainedCheckoutService.cleanup(id, {
         expected: expectedTarget as WorktreeTargetIdentity | null,

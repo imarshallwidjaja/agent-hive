@@ -90,12 +90,12 @@ That tag triggers `.github/workflows/release.yml` to build, test, publish `oc-ar
 
 If you push the wrong tag before release prep is complete, do not use recovery mode to publish from that bad tag. Prepare the correct release commit first, then decide explicitly whether to recreate the tag or move to the next patch version.
 
-OpenCode v1 users can then install the plugin with:
+OpenCode v1 hosts stay on `oc-arkive@7.0.0`, the last release with a v1 entry. Tell v1 users to pin that exact version, and to change an existing v1 configuration that names `oc-arkive@latest`, because `@latest` now resolves to a release without a v1 entry:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["oc-arkive@latest"]
+  "plugin": ["oc-arkive@7.0.0"]
 }
 ```
 

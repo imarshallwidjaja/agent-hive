@@ -1777,20 +1777,24 @@ describe('v2 skills, commands and models', () => {
             'audit-reviewer': { baseAgent: 'code-reviewer', description: 'd', autoLoadSkills: ['unslop'] },
           },
         });
-        const autoLoad = async (agent: string) => {
-          const parts = await host.request({ sessionID: 'child', agent, system: ['x'], tools: ['read'] });
-          return (parts.find((text) => text.includes('## Configured Auto-Load Skills')) ?? '').split('## Configured Auto-Load Skills')[1] ?? '';
+        const sections = async (agent: string) => {
+          const prompt = (await host.request({ sessionID: 'child', agent, system: ['x'], tools: ['read'] })).join('\n');
+          return { prompt, autoLoad: prompt.split('## Configured Auto-Load Skills')[1] ?? '' };
         };
+        const writingDirective = 'When authoring a human-facing plan, document, or PR, use';
         // No skill is named unslop here: the id unslop belongs to a skill with another name.
         host.addUserSkill({ id: 'unslop', name: 'another-skill', description: 'user', path: '/user/another/SKILL.md', content: 'ANOTHER' });
-        for (const agent of ['hive-master', 'scout-researcher', 'dash-reviewer', 'vulnerability-review-primary', 'plain-reviewer']) {
-          const guidance = await autoLoad(agent);
-          expect(guidance, `${label} ${agent}`).not.toContain('skill({ id: "unslop" })');
-          expect(guidance, `${label} ${agent}`).not.toContain('another-skill');
+        for (const agent of ['hive-master', 'hive-builder', 'scout-researcher', 'dash-reviewer', 'vulnerability-review-primary', 'plain-reviewer']) {
+          const { prompt, autoLoad } = await sections(agent);
+          // The whole conditional directive, wherever it would render, and not only the auto-load section.
+          expect(prompt, `${label} ${agent}`).not.toContain(writingDirective);
+          expect(autoLoad, `${label} ${agent}`).not.toContain('skill({ id: "unslop" })');
+          expect(autoLoad, `${label} ${agent}`).not.toContain('another-skill');
         }
-        // The operator named the id explicitly, so that exact catalog entry still loads, once.
-        const explicit = await autoLoad('audit-reviewer');
-        expect(explicit.split('skill({ id: "unslop" })').length - 1, label).toBe(1);
+        // The operator named the id explicitly, so that exact catalog entry still loads, once, as an auto-load.
+        const explicit = await sections('audit-reviewer');
+        expect(explicit.autoLoad.split('skill({ id: "unslop" })').length - 1, label).toBe(1);
+        expect(explicit.prompt, label).not.toContain(writingDirective);
         // A missing optional writing pointer is not a missing configured auto-load.
         const reported = warn.mock.calls.some(([message]) => String(message).includes('Auto-load skill "unslop"'));
         expect(reported, label).toBe(false);
