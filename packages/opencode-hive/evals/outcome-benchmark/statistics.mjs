@@ -138,6 +138,13 @@ function spread(values) {
     : null;
 }
 
+function costSummary(rows) {
+  const estimates = (coverage) => spread(rows.filter(r => r.coverage === coverage).map(r => r.estimatedUsd));
+  const measured = estimates('measured');
+  const partial = estimates('partial');
+  return { measured, partial, unavailable: rows.length - (measured?.n ?? 0) - (partial?.n ?? 0) };
+}
+
 // Planned slots identify missing tails after a cap stop.
 export function summarize(rows, slots) {
   const key = (r) => JSON.stringify([r.arm, r.task, r.trial]);
@@ -150,6 +157,7 @@ export function summarize(rows, slots) {
   for (const arm of arms) {
     const armRows = rows.filter(r => r.arm === arm);
     const done = armRows.filter(completed);
+    const errors = armRows.filter(r => r.outcome === 'ERROR');
     const groups = tasks.map((task) =>
       slots.filter((r) => r.arm === arm && r.task === task).map((r) => byKey.get(key(r))),
     );
@@ -158,6 +166,8 @@ export function summarize(rows, slots) {
       topSkills: topCounts(armRows, 'skillNames'),
       toolErrors: topCounts(armRows, 'toolErrors'),
       completed: done.length,
+      errors: errors.length,
+      cost: { completed: costSummary(done), errors: costSummary(errors) },
       timeouts: done.filter((r) => r.outcome === 'TIMEOUT').length,
       fullTasks: full.length,
       passAt1: done.length ? done.filter((r) => r.outcome === 'PASS').length / done.length : null,

@@ -48,6 +48,11 @@ export async function environment(out) {
   return { docker, resources };
 }
 
+function retainedImage(ctx, id) {
+  ctx.resources.record({ event: 'image_retained', kind: 'image', id });
+  return id;
+}
+
 export async function buildImage(ctx, repoRoot, outDir, identities, stock) {
   mkdirSync(outDir);
   if (stock) {
@@ -69,9 +74,10 @@ export async function buildImage(ctx, repoRoot, outDir, identities, stock) {
       await ctx.docker.run(['build', '--iidfile', iid, outDir], { timeoutMs: 1800000 }),
       'stock_build_failed',
     );
-    return { image: readFileSync(iid, 'utf8').trim(), pluginSha256: null };
+    return { image: retainedImage(ctx, readFileSync(iid, 'utf8').trim()), pluginSha256: null };
   }
   const { runtime, artifact } = await build(ctx.docker, ctx.resources, { repoRoot, outDir, identities });
+  retainedImage(ctx, runtime.imageId);
   if (runtimeFailures(runtime).length || runtime.pluginTarballSha256 !== artifact.sha256)
     throw new Error('runtime_identity_mismatch');
   return { image: runtime.imageId, version: runtime.hosts.v2.version, pluginSha256: artifact.sha256 };
@@ -91,7 +97,7 @@ export async function buildFixtures(ctx, out) {
   const built = await ctx.docker.run(['build', '--iidfile', iid, '-f', join(dir, 'Dockerfile.fixtures'), dir], { timeoutMs: 1800000 });
   writeFileSync(join(out, 'fixtures-build.log'), built.stdout + built.stderr);
   requireSuccess(built, 'fixtures_build_failed');
-  return readFileSync(iid, 'utf8').trim();
+  return retainedImage(ctx, readFileSync(iid, 'utf8').trim());
 }
 
 export async function withFixturesImage(ctx, base, fixtures, dir) {
@@ -105,7 +111,7 @@ export async function withFixturesImage(ctx, base, fixtures, dir) {
   const recipe = `FROM ${fixtureTag} AS fixtures\nFROM ${baseTag}\nCOPY --from=fixtures /opt/fixtures /opt/fixtures\nENV PATH=/opt/fixtures/tools/node_modules/.bin:$PATH\n`;
   const iid = join(dir, 'with-fixtures.iid');
   requireSuccess(await ctx.docker.run(['build', '--iidfile', iid, '-'], { input: recipe, timeoutMs: 900000 }), 'fixture_arm_build_failed');
-  return readFileSync(iid, 'utf8').trim();
+  return retainedImage(ctx, readFileSync(iid, 'utf8').trim());
 }
 
 async function setupFixture(ctx, exec, image, task) {

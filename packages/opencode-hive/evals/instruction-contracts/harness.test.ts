@@ -3318,7 +3318,7 @@ describe('wiring contract', () => {
 
   describe('a v2 command run', () => {
     // Stands in for the host API: the command is accepted and `wait` answers as the case requires.
-    const hostApi = async (wait: (init: any) => Promise<Response>, body: () => Promise<any>) => {
+    const hostApi = async (wait: (init: any) => Promise<Response>, body: () => Promise<any>, form?: (init: any) => Promise<Response>) => {
       const real = globalThis.fetch;
       const calls: string[] = [];
       const reply = (status: number, data: any = {}) => new Response(JSON.stringify({ data }), { status });
@@ -3328,6 +3328,7 @@ describe('wiring contract', () => {
         if (path === '/api/session') return reply(200, { id: 'ses_1' });
         if (path.endsWith('/command')) return reply(200);
         if (path.endsWith('/wait')) return wait(init);
+        if (path === '/api/form' && form) return form(init);
         // Jobs and inboxes are lists; the active sessions are a record.
         return reply(200, path === '/api/session/active' ? {} : []);
       }) as any;
@@ -3353,6 +3354,36 @@ describe('wiring contract', () => {
       expect(aborted).toBe(true);
       expect(run).toMatchObject({ exit: -1, sessionId: 'ses_1', timedOut: true });
     }, 15_000);
+
+    test('an acknowledgement after the deadline but before the next interaction poll is a timeout', async () => {
+      const late = () => new Promise<Response>(resolve => setTimeout(() => resolve(new Response('{}')), 80));
+      const { run } = await hostApi(late, () => start(10));
+      expect(run.timedOut).toBe(true);
+    });
+
+    for (const finishes of [true, false]) {
+      test(`a pending interaction read ends at ${finishes ? 'command exit' : 'the deadline'}`, async () => {
+        let finish!: () => void;
+        let cancelled = false;
+        const pending = ({ signal }) => new Promise<Response>((resolve, reject) => {
+          finish = () => resolve(new Response('{}'));
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+        const slowForm = ({ signal }) => new Promise<Response>(resolve => {
+          if (finishes) finish();
+          const timer = setTimeout(() => resolve(new Response('[{"id":"too-late"}]')), 900);
+          signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            cancelled = true;
+            resolve(new Response('[]'));
+          });
+        });
+        const { run, calls } = await hostApi(pending, () => start(2500), slowForm);
+        expect(calls).toContain('GET /api/form');
+        expect(run).toMatchObject({ exit: finishes ? 0 : -1, asked: null, timedOut: !finishes });
+        expect(cancelled).toBe(true);
+      });
+    }
   });
 
   test('an unfinished run is stopped through the host session route, and the host must acknowledge it', async () => {

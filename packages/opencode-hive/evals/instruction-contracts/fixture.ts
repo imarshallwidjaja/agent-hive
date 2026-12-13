@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   HIVE_COMMANDS, HIVE_ROLES, REFRESH_SENTINEL, codeModeCatalog, codeModePathId, codeModeSearchMember, dispatchedChild, fieldContractFindings, hiveConfig, hostConfig, hostSpec, managedControlPlan, modelArgument, nativeToolCall, probeModels,
   PROBE_VARIANTS, neutralArgs, neutralTool, runArgs, serveArgs, sessionCreateRequest, subagentReport, v2LocationQuery,
@@ -535,7 +536,7 @@ export async function runPrompt(host: string, { agent, modelRef, variant, prompt
           const work = await v2BackgroundWork(sessionId, since, jobSessions, abort.signal);
           if (work === 'unknown') return -1;
           if (work === 'none') return 0;
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await delay(500, undefined, { signal: abort.signal });
         }
       } catch {
         return -1;
@@ -549,25 +550,19 @@ export async function runPrompt(host: string, { agent, modelRef, variant, prompt
     stop = () => child.kill('SIGTERM');
     exited = new Promise<number>((resolve) => child.on('exit', (code) => resolve(code ?? -1)));
   }
-  let asked: Json = null;
-  let timedOut = false;
-  const questions: string[] = [];
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const done = await Promise.race([exited, new Promise((r) => setTimeout(() => r(null), 2000))]);
-    if (done !== null) break;
-    const pending = await pendingInteraction(host);
-    // Headless v2 rejects a question tool call and the session continues; the question stays in the exported tool calls.
-    asked = pending;
-    if (asked || Date.now() > deadline) {
-      timedOut = !asked;
-      stop();
-      await exited;
-      break;
-    }
-  }
+  // Polling must neither extend the deadline nor overwrite an exit that arrived during an interaction read.
+  const deadline = started + timeoutMs;
+  const polling = new AbortController();
+  const first = await Promise.race([
+    exited.then(() => null),
+    delay(Math.max(0, deadline - Date.now()), 'timeout', { signal: polling.signal }),
+    waitForInteraction(polling.signal),
+  ]);
+  const timedOut = first === 'timeout' || Date.now() >= deadline;
+  polling.abort();
+  if (first !== null) stop();
   const exit = await exited;
-  return { exit, sessionId, asked, questionsRejected: questions.length, timedOut, durationMs: Date.now() - started };
+  return { exit, sessionId, asked: timedOut ? null : first, questionsRejected: 0, timedOut, durationMs: Date.now() - started };
 }
 
 /** Stops the native session behind a run that did not finish. Ending the driver's process or request leaves that session running. */
@@ -576,18 +571,20 @@ export async function interruptSession(host: string, sessionId: string): Promise
   return res.ok;
 }
 
-async function pendingInteraction(host: string): Promise<Json> {
-  const paths = ['/api/form', '/api/permission/request'];
-  for (const path of paths) {
-    try {
-      const { ok, body } = await api(path);
-      const items = unwrap(body);
-      if (ok && Array.isArray(items) && items.length > 0) {
-        return { kind: path.includes('permission') ? 'permission' : 'question', id: items[0].id, count: items.length };
-      }
-    } catch { /* endpoint unavailable */ }
+async function waitForInteraction(signal: AbortSignal): Promise<Json> {
+  while (!signal.aborted) {
+    await delay(2000, undefined, { signal });
+    for (const path of ['/api/form', '/api/permission/request']) {
+      if (signal.aborted) return;
+      try {
+        const { ok, body } = await api(path, { signal });
+        const items = unwrap(body);
+        if (ok && Array.isArray(items) && items.length > 0) {
+          return { kind: path.includes('permission') ? 'permission' : 'question', id: items[0].id, count: items.length };
+        }
+      } catch { /* endpoint unavailable */ }
+    }
   }
-  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

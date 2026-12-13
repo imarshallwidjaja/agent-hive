@@ -494,14 +494,21 @@ export function gitOut(args, cwd) {
   return result.stdout;
 }
 
-/** Resolves refs once and refuses an uncommitted harness: the evaluated harness must be one committed revision. */
-export function resolveIdentities({ repoRoot, subjectRef }) {
-  const subjectCommit = gitOut(['rev-parse', '--verify', `${subjectRef}^{commit}`], repoRoot).trim();
+/** All subjects in a comparison share this one committed harness. */
+export function resolveHarness(repoRoot) {
   const harnessCommit = gitOut(['rev-parse', '--verify', 'HEAD^{commit}'], repoRoot).trim();
   const dirty = gitOut(['status', '--porcelain', '--untracked-files=all', '--', HARNESS_REL], repoRoot).trim();
   if (dirty) throw new HarnessError('harness_uncommitted');
   const harnessTree = gitOut(['rev-parse', `${harnessCommit}:${HARNESS_REL}`], repoRoot).trim();
-  return { subjectCommit, harnessCommit, harnessTree };
+  return { harnessCommit, harnessTree };
+}
+
+export function resolveSubject(repoRoot, subjectRef) {
+  return gitOut(['rev-parse', '--verify', `${subjectRef}^{commit}`], repoRoot).trim();
+}
+
+export function resolveIdentities({ repoRoot, subjectRef }) {
+  return { subjectCommit: resolveSubject(repoRoot, subjectRef), ...resolveHarness(repoRoot) };
 }
 
 /** Writes a file that must not already exist. */
