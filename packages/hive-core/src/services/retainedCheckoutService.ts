@@ -118,7 +118,7 @@ export interface RetainedCheckoutCleanupInput {
   /** Authorize removing ignored content inside a managed checkout. */
   removeIgnored?: boolean;
   /**
-   * Delete the managed checkout's branch: only when its tip is contained in the intended branch of the named
+   * Delete a present managed checkout's branch: only when its tip is contained in the intended branch of the named
    * surviving retained checkout, which must be checked out on that branch, or by explicit discard
    * compare-and-delete at the given commit.
    */
@@ -316,8 +316,10 @@ export class RetainedCheckoutService {
         },
       };
       try {
-        await writeRetainedCheckoutRecord(this.config.hiveDir, record);
+        await writeRetainedCheckoutRecord(this.config.hiveDir, record, repository);
       } catch (error) {
+        // A failed flush or lock release can follow publication. Keep the checkout and its recovery marker in that case.
+        if (await readRetainedCheckoutRecord(this.config.hiveDir, record.id)) throw error;
         const removed = await git.raw(['worktree', 'remove', placementPath]).then(() => true, () => false);
         const pruned = removed && await git.raw(['worktree', 'prune']).then(() => true, () => false);
         const branchRestored = start === null || cleanupStepDone(await deleteBranchStep(git, branch, start));
@@ -384,7 +386,7 @@ export class RetainedCheckoutService {
         ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
         created: { at: new Date().toISOString(), commit: identity.commit, branch: 'existing' },
       };
-      await writeRetainedCheckoutRecord(this.config.hiveDir, record);
+      await writeRetainedCheckoutRecord(this.config.hiveDir, record, repository);
       return record;
     });
   }
@@ -590,8 +592,9 @@ export class RetainedCheckoutService {
     });
   }
 
-  /** Refuse while any reference to `id` exists or any source that could hold one cannot be read. */
-  private async assertUnreferenced(id: string, context: RetainedCheckoutContext): Promise<void> {
+  /** The reference scan can be slow. Recheck the record and its placement before acting on the result. */
+  private async unreferencedCheckout(context: RetainedCheckoutContext, initial: ResolvedRetainedCheckout): Promise<ResolvedRetainedCheckout> {
+    const { id } = initial.record;
     const { references, unreadable } = await this.findReferences(id, context);
     if (references.length > 0) {
       throw new RetainedCheckoutError('referenced', `Retained checkout ${id} is still referenced: ${references.map((reference) => JSON.stringify(reference)).join(', ')}`);
@@ -599,6 +602,12 @@ export class RetainedCheckoutService {
     if (unreadable.length > 0) {
       throw new RetainedCheckoutError('references_unknown', `Retained checkout ${id} cannot be shown to be unreferenced: ${unreadable.map((source) => `${source.path} (${source.reason})`).join(', ')}`);
     }
+    const current = await resolveRetainedCheckout(context, id);
+    if (!isDeepStrictEqual(initial.record, current.record) || initial.present !== current.present) {
+      const change = current.present && !initial.present ? 'exists again; it is not missing' : 'changed during the reference scan';
+      throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} ${change}; inspect it again`);
+    }
+    return current;
   }
 
   /**
@@ -615,30 +624,31 @@ export class RetainedCheckoutService {
    */
   async removeMissingRecord(id: string, expectedRecord: RetainedCheckoutRecord): Promise<RetainedCheckoutCleanupResult> {
     return this.mutate('cleanup', id, async (_guard, context) => {
-      const assertStillMissing = async () => {
-        const resolved = await resolveRetainedCheckout(context, id);
-        if (!isDeepStrictEqual(resolved.record, expectedRecord)) {
-          throw new RetainedCheckoutError('binding_mismatch', `Retained checkout record ${id} changed since it was inspected; inspect it again`);
-        }
-        if (resolved.record.ownership !== 'managed') {
-          throw new RetainedCheckoutError('user_owned', `Retained checkout ${id} is registered; only a managed checkout's missing placement leaves a stale record`);
-        }
-        if (resolved.present) {
-          throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} exists at ${resolved.record.path}; it is not missing`);
-        }
-      };
-      await assertStillMissing();
-      await this.assertUnreferenced(id, context);
-      // The scan is slow and unlocked against writers outside Hive, so what it started from is established again.
-      await assertStillMissing();
-      await fs.unlink(retainedCheckoutPaths(this.config.hiveDir, id).recordPath);
-      return { id, ownership: 'managed', worktreeRemoved: false, branchDeleted: false, recordRemoved: true };
+      const initial = await resolveRetainedCheckout(context, id);
+      if (!isDeepStrictEqual(initial.record, expectedRecord)) {
+        throw new RetainedCheckoutError('binding_mismatch', `Retained checkout record ${id} changed since it was inspected; inspect it again`);
+      }
+      return this.removeMissingUnderLock(context, initial);
     });
+  }
+
+  private async removeMissingUnderLock(context: RetainedCheckoutContext, initial: ResolvedRetainedCheckout): Promise<RetainedCheckoutCleanupResult> {
+    const { id, ownership } = initial.record;
+    if (ownership !== 'managed') {
+      throw new RetainedCheckoutError('user_owned', `Retained checkout ${id} is registered; only a managed checkout's missing placement leaves a stale record`);
+    }
+    if (initial.present) {
+      throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} exists at ${initial.record.path}; it is not missing`);
+    }
+    await this.unreferencedCheckout(context, initial);
+    await fs.unlink(retainedCheckoutPaths(this.config.hiveDir, id).recordPath);
+    return { id, ownership, worktreeRemoved: false, branchDeleted: false, recordRemoved: true };
   }
 
   /**
    * Remove a retained checkout. It must be unreferenced, with every reference source readable. A registered one
-   * only loses its record. A managed one must be exactly `expected`, on its intended branch, with no stopped Git
+   * only loses its record. A missing managed checkout permits only record removal with `expected: null`.
+   * A present managed one must be exactly `expected`, on its intended branch, with no stopped Git
    * operation and no modified or untracked files; ignored content needs `removeIgnored`. Its worktree is removed,
    * its branch is kept unless `deleteBranch` proves containment in a surviving checkout's intended branch or
    * discards at an explicit commit, and its record is removed last. The reference scan has the limit described on
@@ -677,20 +687,21 @@ export class RetainedCheckoutService {
     const expected = given ? { path: given.path, ref: given.ref, commit: given.commit } : given;
     const removeIgnored = input.removeIgnored === true;
     return this.mutate('cleanup', id, async (guard, context) => {
-      await resolveRetainedCheckout(context, id);
-      await this.assertUnreferenced(id, context);
-      // The scan is unlocked against writers outside Hive, so presence is read after it: a checkout missing before the
-      // scan and reattached during it is then present and must match `expected`.
-      const resolved = await resolveRetainedCheckout(context, id);
-      const { record, repository } = resolved;
-      let identity: WorktreeTargetIdentity | null = null;
-      if (resolved.present) {
-        ({ identity } = await observeRetainedCheckout(resolved));
-        if (!expected || !sameWorktreeTarget(expected, identity)) {
-          throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} is now ${identity.ref ?? 'detached'} at ${identity.commit}; inspect cleanup again`);
+      const initial = await resolveRetainedCheckout(context, id);
+      if (!initial.present) {
+        if (expected !== null) {
+          throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} is missing; pass expected: null after inspecting cleanup`);
         }
-      } else if (expected !== null) {
-        throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} is missing; pass expected: null after inspecting cleanup`);
+        if (deleteBranch !== undefined) {
+          throw new RetainedCheckoutError('binding_mismatch', `Deleting a branch requires a live checkout identity for ${id}; omit deleteBranch to remove only a missing checkout's record`);
+        }
+        return this.removeMissingUnderLock(context, initial);
+      }
+      const resolved = await this.unreferencedCheckout(context, initial);
+      const { record, repository } = resolved;
+      const { identity } = await observeRetainedCheckout(resolved);
+      if (!expected || !sameWorktreeTarget(expected, identity)) {
+        throw new RetainedCheckoutError('binding_mismatch', `Retained checkout ${id} is now ${identity.ref ?? 'detached'} at ${identity.commit}; inspect cleanup again`);
       }
       const { recordPath, placementPath } = retainedCheckoutPaths(this.config.hiveDir, id);
       const result: RetainedCheckoutCleanupResult = { id, ownership: record.ownership, worktreeRemoved: false, branchDeleted: false, recordRemoved: false };
@@ -702,12 +713,10 @@ export class RetainedCheckoutService {
       }
 
       const git = simpleGit(repository.path);
-      if (identity !== null) {
-        const { problems, local } = await this.managedRemovalProblems(resolved, identity);
-        if (problems.length > 0) throw new RetainedCheckoutError(problems[0]!.reason, `Retained checkout ${id} cannot be removed: ${problems.map((problem) => problem.message).join('; ')}`);
-        if (local.ignored.length > 0 && !removeIgnored) {
-          throw new RetainedCheckoutError('local_data', `Retained checkout ${id} holds ignored content that removal would delete: ${local.ignored.join(', ')}${local.truncated ? ', ...' : ''}. Pass removeIgnored after confirming it can go.`);
-        }
+      const { problems, local } = await this.managedRemovalProblems(resolved, identity);
+      if (problems.length > 0) throw new RetainedCheckoutError(problems[0]!.reason, `Retained checkout ${id} cannot be removed: ${problems.map((problem) => problem.message).join('; ')}`);
+      if (local.ignored.length > 0 && !removeIgnored) {
+        throw new RetainedCheckoutError('local_data', `Retained checkout ${id} holds ignored content that removal would delete: ${local.ignored.join(', ')}${local.truncated ? ', ...' : ''}. Pass removeIgnored after confirming it can go.`);
       }
       const branch = record.ref.slice('refs/heads/'.length);
       let branchPin: string | null = null;
@@ -735,11 +744,9 @@ export class RetainedCheckoutService {
       }
 
       await guard.begin({ repositories: [{ repositoryPath: repository.path, repoId: record.repoId, sourceBranch: branch }] });
-      if (resolved.present) {
-        // Git's non-force removal still refuses modified or untracked files that appeared since the check.
-        await git.raw(['worktree', 'remove', placementPath]);
-        result.worktreeRemoved = true;
-      }
+      // Git's non-force removal still refuses modified or untracked files that appeared since the check.
+      await git.raw(['worktree', 'remove', placementPath]);
+      result.worktreeRemoved = true;
       await git.raw(['worktree', 'prune']);
       if (branchPin !== null) {
         const deletion = await deleteBranchStep(git, branch, branchPin);

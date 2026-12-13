@@ -39,7 +39,7 @@ import {
   readTargetedWorkspaceMetadata,
 } from './workspaceManifest.js';
 import type { SingleWorkspaceMetadata, TargetBinding, WorkerOwner } from './workspaceManifest.js';
-import { readWorkerSidecars, targetedRunBranch, targetedSidecars, targetedTaskBranch, TARGETED_BRANCH_NAMESPACE } from './targetedPlacement.js';
+import { readWorkerSidecars, targetedRepository, targetedRunBranch, targetedSidecars, targetedTaskBranch, TARGETED_BRANCH_NAMESPACE } from './targetedPlacement.js';
 import { readBranchOid } from './worktreeOutcome.js';
 import { assertNoSymlinkComponents, trustedGitCommonDirectory, validateExactWorktreeRegistration } from './worktreeLinkage.js';
 import { readWorktreeTargetIdentity } from './worktreeTarget.js';
@@ -384,7 +384,7 @@ export class CheckoutInspector {
         workers.push({ ...view, error: UNDESCRIBED });
         continue;
       }
-      const repository = repositories.find((candidate) => matchesCheckoutRepository(candidate, metadata.repoId) && projectRootsMatch(candidate.path, metadata.repositoryPath)) ?? null;
+      const repository = targetedRepository(this.context(repositories), metadata);
       workers.push(await retainedBranch(view, repository, () => singleRecordUnresolved(repository, placement, metadata.createUnconfirmed === true)));
     }
     for (const { path: sidecarPath, value } of records) {
@@ -456,7 +456,7 @@ export class CheckoutInspector {
       if (targeted) {
         const view: CheckoutWorkerView = { ...base, repoId: targeted.repoId, branch: targeted.branch, baseCommit: targeted.baseCommit, target: { ...targeted.target } };
         if (!describesTargetedWorker(targeted, { owner: owned.owner, worktreePath: placement, branch: owned.targeted })) return [{ ...view, error: UNDESCRIBED }];
-        return [await live(view, repositories.find((candidate) => matchesCheckoutRepository(candidate, targeted.repoId) && projectRootsMatch(candidate.path, targeted.repositoryPath)) ?? null)];
+        return [await live(view, targetedRepository(this.context(repositories), targeted))];
       }
       const manifestPath = await safePath(path.join(placement, 'workspace.json'));
       const manifestRaw = await fs.readFile(manifestPath, 'utf8').catch((error: NodeJS.ErrnoException) => {

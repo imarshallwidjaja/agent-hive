@@ -142,6 +142,185 @@ describe('RetainedCheckoutService', () => {
     }
   });
 
+  it.each(['discard', 'containedIn'] as const)('refuses %s for a missing checkout even in a clone with the same branch tip', async (decision) => {
+    const fx = await createFixture('app');
+    const release = await fx.checkouts.create({ id: 'app/release', branch: 'release', baseRef: 'main' });
+    await fx.git.raw(['worktree', 'remove', release.path]);
+    const nested = path.join(fx.repoPath, 'nested');
+    await fx.git.raw(['clone', '--quiet', fx.repoPath, nested]);
+    const clone = simpleGit(nested);
+    await clone.raw(['branch', 'release', fx.base]);
+    // An already redirected manifest: even perfect containment in this repository proves nothing about the missing checkout.
+    const repositories = new RepositoryService(fx.repoPath).resolveManifest([{ id: 'suite', path: '.' }, { id: 'app', path: './nested' }]);
+    const checkouts = new RetainedCheckoutService({ baseDir: fx.repoPath, hiveDir: fx.hiveDir, repositoryResolver: () => repositories });
+    const main = await checkouts.register({ id: 'app/main' });
+    const deleteBranch = decision === 'discard' ? { discard: true as const, commit: fx.base } : { containedIn: main.id };
+    await expect(checkouts.cleanup(release.id, { expected: null, deleteBranch })).rejects.toMatchObject({ reason: 'binding_mismatch' });
+    expect(await readRetainedCheckoutRecord(fx.hiveDir, release.id)).toEqual(release);
+    for (const git of [clone, fx.git]) expect((await git.revparse([release.ref])).trim()).toBe(fx.base);
+  });
+
+  it('cleans a missing placement by record only, keeping Git registrations', async () => {
+    const fx = await createFixture();
+    const release = await fx.checkouts.create({ id: 'root/release', branch: 'release', baseRef: 'main' });
+    fs.rmSync(release.path, { recursive: true });
+    const registrations = await fx.git.raw(['worktree', 'list', '--porcelain']);
+    expect(registrations).toContain('prunable');
+    const proposal = await fx.checkouts.inspectCleanup(release.id);
+    expect(proposal.identity).toBeNull();
+    expect(await fx.checkouts.cleanup(release.id, { expected: proposal.identity })).toEqual({
+      id: release.id, ownership: 'managed', worktreeRemoved: false, branchDeleted: false, recordRemoved: true,
+    });
+    expect(await readRetainedCheckoutRecord(fx.hiveDir, release.id)).toBeNull();
+    expect(await fx.git.raw(['worktree', 'list', '--porcelain'])).toBe(registrations);
+    expect((await fx.git.revparse([release.ref])).trim()).toBe(fx.base);
+  });
+
+  it('refuses both branch decisions even in the original repository when only the record survives', async () => {
+    const fx = await createFixture();
+    const release = await fx.checkouts.create({ id: 'root/release', branch: 'release', baseRef: 'main' });
+    const main = await fx.checkouts.register({ id: 'root/main' });
+    await fx.git.raw(['worktree', 'remove', release.path]);
+    for (const deleteBranch of [{ discard: true, commit: fx.base }, { containedIn: main.id }] as const) {
+      await expect(fx.checkouts.cleanup(release.id, { expected: null, deleteBranch })).rejects.toMatchObject({ reason: 'binding_mismatch' });
+      expect(await readRetainedCheckoutRecord(fx.hiveDir, release.id)).toEqual(release);
+      expect((await fx.git.revparse([release.ref])).trim()).toBe(fx.base);
+    }
+  });
+
+  it.each([
+    { repositories: [{ id: 'suite', path: './src' }] },
+    { repositories: [{ id: 'suite', path: '.' }, { id: 'app', path: './nested' }] },
+  ])('refuses first adoption that loses a missing checkout namespace: %j', async (proposal) => {
+    const repositories = [...proposal.repositories];
+    const fx = await createFixture('App');
+    const release = await fx.checkouts.create({ id: 'app/release', branch: 'release', baseRef: 'main' });
+    await fx.git.raw(['worktree', 'remove', release.path]);
+    fs.mkdirSync(path.join(fx.repoPath, 'src'));
+    await fx.git.raw(['init', '--quiet', 'nested']);
+    const manifest = new RepositoryManifestService(fx.repoPath);
+    expect(() => manifest.add(repositories)).toThrow(/checkout.*app/i);
+    expect(fs.existsSync(path.join(fx.hiveDir, 'repositories.json'))).toBe(false);
+    expect(await readRetainedCheckoutRecord(fx.hiveDir, release.id)).toEqual(release);
+    await fx.checkouts.cleanup(release.id, { expected: null });
+    expect(manifest.add(repositories).added).toEqual(repositories.map(repo => repo.id));
+  });
+
+  it.each(['app', 'root'])('protects saved %s checkouts when the project Git root becomes unreadable', async (id) => {
+    const fx = await createFixture('App');
+    const checkouts = new RetainedCheckoutService({
+      baseDir: fx.repoPath, hiveDir: fx.hiveDir,
+      repositoryResolver: () => [{ id, path: fx.repoPath, root: fx.repoPath }],
+    });
+    await checkouts.register({ id: `${id}/main` });
+    const record = path.join(fx.hiveDir, 'checkouts', id, 'main.json');
+    const before = fs.readFileSync(record, 'utf8');
+    await fx.git.raw(['init', '--quiet', 'nested']);
+    fs.renameSync(path.join(fx.repoPath, '.git'), path.join(fx.repoPath, 'offline'));
+
+    const manifest = new RepositoryManifestService(fx.repoPath);
+    expect(manifest.getStatus().mode).toBe('missing-manifest');
+    expect(() => manifest.add([{ id, path: './nested' }])).toThrow(`Retained checkouts under ${id}/`);
+    expect(fs.existsSync(path.join(fx.hiveDir, 'repositories.json'))).toBe(false);
+    expect(fs.readFileSync(record, 'utf8')).toBe(before);
+  });
+
+  it('keeps the recorded root namespace through first adoption and later additions', async () => {
+    const fx = await createFixture('app');
+    const previous = { baseDir: fx.repoPath, hiveDir: fx.hiveDir, repositoryResolver: () => [{ id: 'root', path: fx.repoPath, root: fx.repoPath }] };
+    const legacy = await new RetainedCheckoutService(previous).register({ id: 'root/main' });
+    fs.mkdirSync(path.join(fx.repoPath, 'src'));
+    await fx.git.raw(['init', '--quiet', 'nested']);
+    const manifest = new RepositoryManifestService(fx.repoPath);
+    const project = { id: 'suite', path: './src' };
+    const nested = { id: 'root', path: './nested' };
+    expect(() => manifest.add([project, nested])).toThrow(/checkout.*root/i);
+    const { configPath } = manifest.add([project]);
+    const before = fs.readFileSync(configPath, 'utf8');
+    expect(() => manifest.add([nested])).toThrow(/checkout.*root/i);
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(before);
+    expect(await readRetainedCheckoutRecord(fx.hiveDir, legacy.id)).toEqual(legacy);
+  });
+
+  it('does not publish a checkout under a namespace lost while Git was creating it', async () => {
+    const fx = await createFixture('app');
+    const hook = path.join(fx.repoPath, '.git', 'hooks', 'post-checkout');
+    const script = path.join(fx.repoPath, '.git', 'adopt.ts');
+    fs.writeFileSync(script, `
+      import { RepositoryManifestService } from ${JSON.stringify(new URL('./repositoryManifestService.ts', import.meta.url).href)};
+      new RepositoryManifestService(${JSON.stringify(fx.repoPath)}).add([{ id: 'suite', path: '.' }]);
+    `);
+    fs.writeFileSync(hook, `#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
+    await expect(fx.checkouts.create({ id: 'app/release', branch: 'release', baseRef: 'main' })).rejects.toThrow(/checkout.*app/i);
+    const status = new RepositoryManifestService(fx.repoPath).getStatus();
+    expect(status.repositories).toMatchObject([{ id: 'suite' }]);
+    expect(await readRetainedCheckoutRecord(fx.hiveDir, 'app/release')).toBeNull();
+    expect(await fx.git.raw(['worktree', 'list', '--porcelain'])).not.toContain('refs/heads/release');
+    expect(await fx.git.raw(['branch', '--list', 'release'])).toBe('');
+  });
+
+  it('keeps existing targeted workers bound when a manifest names the project through a subdirectory', async () => {
+    const fx = await createFixture('App');
+    const config = { baseDir: fx.repoPath, hiveDir: fx.hiveDir };
+    const previous = { ...config, repositoryResolver: () => [{ id: 'root', path: fx.repoPath, root: fx.repoPath }] };
+    const legacy = await new RetainedCheckoutService(previous).create({ id: 'root/release', branch: 'release', baseRef: 'main' });
+    const named = await fx.checkouts.create({ id: 'app/feature', branch: 'feature', baseRef: 'main' });
+    const run = await fx.adhoc.create({ runId: 'old', target: named.id });
+    new FeatureService(fx.repoPath).create('demo');
+    const task = new TaskService(fx.repoPath).create('demo', 'Ship', undefined, { target: legacy.id });
+    const worker = await new WorktreeService(previous).create('demo', task);
+    const sourceCommit = await commitFile(simpleGit(worker.path), worker.path, 'shipped.txt');
+
+    fs.mkdirSync(path.join(fx.repoPath, 'src'));
+    const manifest = new RepositoryManifestService(fx.repoPath);
+    manifest.add([{ id: 'app', path: './src' }]);
+    const adopted = { ...config, repositoryResolver: manifest };
+    const adhoc = new AdhocWorktreeService(adopted);
+    const tasks = new WorktreeService(adopted);
+    const inspector = new CheckoutInspector(adopted);
+    const inspection = await inspector.listWorkers();
+    const heads = inspection.workers.map(view => view.head);
+    expect(heads.sort()).toEqual([fx.base, sourceCommit].sort());
+    expect(await adhoc.inspect('old')).toMatchObject({ targetBinding: { id: named.id, status: 'ok' } });
+    expect(await adhoc.create({ runId: 'old', target: named.id })).toMatchObject({ path: run.path });
+    await expect(adhoc.create({ runId: 'old', target: named.id, repoIds: ['root'] })).rejects.toThrow(/repoIds/);
+
+    const inspected = (await tasks.inspect('demo', task))!;
+    expect(inspected.targetBinding).toMatchObject({ id: legacy.id, status: 'ok' });
+    expect(await tasks.merge('demo', task, 'merge', 'feat: ship\n\nIntegrate the existing worker.', {
+      historyIntent: 'preserve-source', sourceCommit, expectedTarget: inspected.target!, cleanup: 'worktree+branch',
+    })).toMatchObject({ success: true, merged: true, cleanup: { outcome: 'complete' } });
+    expect(fs.readFileSync(path.join(legacy.path, 'shipped.txt'), 'utf8')).toBe('shipped.txt\n');
+
+    // A sibling directory in the very same repository is not the recorded root or the configured path.
+    const sidecar = `${run.path}.json`;
+    const original = fs.readFileSync(sidecar, 'utf8');
+    const metadata = JSON.parse(original);
+    const other = path.join(fx.repoPath, 'other');
+    fs.mkdirSync(other);
+    for (const change of [
+      { repositoryPath: other },
+      { repoId: 'other', target: { ...metadata.target, id: 'other/feature' } },
+    ]) {
+      fs.writeFileSync(sidecar, JSON.stringify({ ...metadata, ...change }));
+      await expect(adhoc.inspect('old')).rejects.toThrow(/repository/);
+      expect((await inspector.listWorkers()).workers[0]).toMatchObject({ head: null, error: expect.any(String) });
+    }
+    fs.writeFileSync(sidecar, original);
+    const pointer = path.join(run.path, '.git');
+    const originalPointer = fs.readFileSync(pointer);
+    fs.copyFileSync(path.join(legacy.path, '.git'), pointer);
+    await expect(adhoc.inspect('old')).rejects.toThrow(/backlink/);
+    fs.writeFileSync(pointer, originalPointer);
+
+    await simpleGit(run.path).raw(['switch', '--detach']);
+    await expect(adhoc.cleanup('old', true)).rejects.toThrow(/branch/);
+    await simpleGit(run.path).raw(['switch', run.branch]);
+    expect((await adhoc.cleanup('old', false)).cleanup.outcome).toBe('complete');
+    expect((await inspector.listWorkers()).workers).toMatchObject([{ retained: { branchCommit: fx.base } }]);
+    expect((await adhoc.cleanup('old', true)).cleanup.outcome).toBe('complete');
+  }, 30_000);
+
   it('creates managed checkouts from an explicit base or an existing branch and registers the configured root', async () => {
     const fx = await createFixture();
     await fx.git.raw(['branch', 'existing']);
@@ -640,10 +819,12 @@ describe('RetainedCheckoutService', () => {
     };
 
     const changed = { ...proposal.record, purpose: 'reused' };
-    const replaced = await duringScan(() => fs.writeFileSync(recordPath, JSON.stringify(changed)));
-    expect((replaced as RetainedCheckoutError).reason).toBe('binding_mismatch');
-    expect(JSON.parse(fs.readFileSync(recordPath, 'utf8'))).toEqual(changed);
-    fs.writeFileSync(recordPath, JSON.stringify(proposal.record));
+    for (const remove of [undefined, () => fx.checkouts.cleanup(feature.id, { expected: null })]) {
+      const replaced = await duringScan(() => fs.writeFileSync(recordPath, JSON.stringify(changed)), remove);
+      expect((replaced as RetainedCheckoutError).reason).toBe('binding_mismatch');
+      expect(JSON.parse(fs.readFileSync(recordPath, 'utf8'))).toEqual(changed);
+      fs.writeFileSync(recordPath, JSON.stringify(proposal.record));
+    }
 
     const recreated = await duringScan(async () => {
       await fx.git.raw(['worktree', 'add', '-f', feature.path, 'feat/x']);
@@ -657,7 +838,7 @@ describe('RetainedCheckoutService', () => {
     await fx.git.raw(['worktree', 'prune']);
     const reattached = await duringScan(async () => {
       await fx.git.raw(['worktree', 'add', '-f', feature.path, 'feat/x']);
-    }, () => fx.checkouts.cleanup('root/feature', { expected: null, deleteBranch: { discard: true, commit: fx.base } }));
+    }, () => fx.checkouts.cleanup('root/feature', { expected: null }));
     expect((reattached as RetainedCheckoutError).reason).toBe('binding_mismatch');
     expect(fs.readFileSync(recordPath, 'utf8')).toBe(JSON.stringify(proposal.record));
     expect(fs.existsSync(path.join(feature.path, '.git'))).toBe(true);

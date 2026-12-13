@@ -17,17 +17,20 @@
  * This module is the one parser and resolver for records, shared by the
  * mutation service and the read-only inspector. It runs only read-only Git.
  */
+import * as fsSync from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import simpleGit from 'simple-git';
 import { isValidRepositoryId } from '../utils/repositoryIds.js';
-import { matchesCheckoutRepository } from './repositoryName.js';
+import { matchesCheckoutRepository, projectRepositories } from './repositoryName.js';
 import type { CheckoutRepository } from './repositoryName.js';
+import { RepositoryService } from './repositoryService.js';
+import { acquireLockSync } from '../utils/paths.js';
 import { projectRootsMatch } from '../utils/repositoryConfig.js';
 import { assertNoSymlinkComponents, trustedGitCommonDirectory, validateExactWorktreeRegistration } from './worktreeLinkage.js';
 import { noLazyFetchEnvironment, readWorktreeTargetIdentity } from './worktreeTarget.js';
 import type { GitReadOptions, WorktreeTargetIdentity } from './worktreeTarget.js';
-import { writeWorkspaceJsonAtomic } from './workspaceManifest.js';
+import { writeWorkspaceJsonAtomicSync } from './workspaceManifest.js';
 import { isNativeObservationOwner } from '../native-observations.js';
 import type { WorklogAuthor } from './worklogService.js';
 
@@ -196,11 +199,27 @@ async function readRecordFile(recordPath: string, id: string): Promise<RetainedC
   return parseRetainedCheckoutRecord(value, recordPath, id);
 }
 
-export async function writeRetainedCheckoutRecord(hiveDir: string, record: RetainedCheckoutRecord): Promise<void> {
+export async function writeRetainedCheckoutRecord(hiveDir: string, record: RetainedCheckoutRecord, creatingIn?: CheckoutRepository): Promise<void> {
   const { recordPath } = retainedCheckoutPaths(hiveDir, record.id);
   await assertNoSymlinkComponents(path.parse(recordPath).root, recordPath, true);
   await fs.mkdir(path.dirname(recordPath), { recursive: true });
-  await writeWorkspaceJsonAtomic(recordPath, record);
+  // Serialize first publication with manifest updates. An update may have won while Git was creating
+  // the worktree, even for a caller that selected its implicit repository without a manifest resolver.
+  const manifestPath = path.join(hiveDir, 'repositories.json');
+  const release = creatingIn && acquireLockSync(manifestPath);
+  try {
+    if (creatingIn && fsSync.lstatSync(manifestPath, { throwIfNoEntry: false })) {
+      const project = path.dirname(hiveDir);
+      const current = projectRepositories(project, new RepositoryService(project).resolveRepositories());
+      const owner = current.find(repository => matchesCheckoutRepository(repository, record.repoId));
+      if (owner?.root !== creatingIn.root) {
+        throw new RetainedCheckoutError('binding_mismatch', `Cannot record checkout ${record.id}: the manifest no longer assigns ${record.repoId} to ${creatingIn.root}`);
+      }
+    }
+    writeWorkspaceJsonAtomicSync(recordPath, record);
+  } finally {
+    release?.();
+  }
 }
 
 async function pathExists(candidate: string): Promise<boolean> {
@@ -270,6 +289,23 @@ export interface RetainedCheckoutListing {
   }>;
 }
 
+function recordSlug(name: string): string | null {
+  const slug = name.endsWith('.json') ? name.slice(0, -'.json'.length) : '';
+  return isValidRepositoryId(slug) ? slug : null;
+}
+
+/** A manifest update needs only the names in a namespace that would change hands. Even an unreadable record counts. */
+export function hasRetainedCheckoutRecords(hiveDir: string, namespace: string): boolean {
+  const root = getCheckoutsRoot(hiveDir);
+  const directory = path.join(root, namespace);
+  for (const component of [hiveDir, root, directory]) {
+    const stat = fsSync.lstatSync(component, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (!stat.isDirectory()) throw new Error(`Cannot check retained checkout records: ${component} must be a directory, not a symlink or file`);
+  }
+  return fsSync.readdirSync(directory).some(name => recordSlug(name) !== null);
+}
+
 /** List record files and stray entries without reading Git. Refuses a checkouts root reached through a symlink. */
 export async function listRetainedCheckouts(hiveDir: string): Promise<RetainedCheckoutListing> {
   const root = getCheckoutsRoot(hiveDir);
@@ -289,8 +325,8 @@ export async function listRetainedCheckouts(hiveDir: string): Promise<RetainedCh
     const entries = await readDir(repoPath);
     const recorded = new Set<string>();
     for (const entry of entries) {
-      const slug = entry.name.endsWith('.json') ? entry.name.slice(0, -'.json'.length) : null;
-      if (slug !== null && entry.isFile() && isValidRepositoryId(slug)) {
+      const slug = recordSlug(entry.name);
+      if (slug !== null && entry.isFile()) {
         recorded.add(slug);
         listing.ids.push(`${repoEntry.name}/${slug}`);
       }
@@ -298,8 +334,7 @@ export async function listRetainedCheckouts(hiveDir: string): Promise<RetainedCh
     for (const entry of entries) {
       if (entry.isFile() && recorded.has(entry.name.slice(0, -'.json'.length))) continue;
       if (entry.isDirectory() && recorded.has(entry.name)) continue;
-      const slug = entry.name.endsWith('.json') ? entry.name.slice(0, -'.json'.length) : null;
-      const mayHoldRecord = slug !== null && isValidRepositoryId(slug);
+      const mayHoldRecord = recordSlug(entry.name) !== null;
       listing.unrecognized.push({
         path: path.join(repoPath, entry.name),
         reason: mayHoldRecord ? 'record path is not a regular file' : entry.isDirectory() ? 'placement has no retained checkout record' : 'not a retained checkout record',

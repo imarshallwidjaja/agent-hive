@@ -1,6 +1,5 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { matchesCheckoutRepository } from './repositoryName.js';
 import simpleGit, { type SimpleGit } from 'simple-git';
 import type { ResolvedRepository } from '../types.js';
 import { projectRootsMatch } from '../utils/repositoryConfig.js';
@@ -66,7 +65,7 @@ import {
 } from './worktreeOperation.js';
 import type { PendingWorktreeOperation, WorktreeMutationGuard, WorktreeOperationKind } from './worktreeOperation.js';
 import { assertNoSymlinkComponents, validateExactWorktreeRegistration } from './worktreeLinkage.js';
-import { parseRetainedCheckoutId, projectRepositories } from './retainedCheckout.js';
+import { projectRepositories } from './retainedCheckout.js';
 import type { RetainedCheckoutContext } from './retainedCheckout.js';
 import {
   createTargetedPlacement,
@@ -74,6 +73,7 @@ import {
   mergeTargetedPlacement,
   readTargetedPlacement,
   removeTargetedPlacement,
+  targetedCreateSelector,
   targetedRepositoryPath,
   targetedRunBranch,
 } from './targetedPlacement.js';
@@ -844,16 +844,7 @@ export class AdhocWorktreeService {
   }
 
   private async createTargeted(runId: string, targetId: string, repoIds: string[] | undefined, baseRef: string | undefined, origin: AdhocRunOrigin | undefined): Promise<AdhocWorktreeInfo> {
-    const { repoId } = parseRetainedCheckoutId(targetId);
-    const select = async (): Promise<RepositorySelection & { context: RetainedCheckoutContext }> => {
-      const context = this.checkoutContext();
-      const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, repoId));
-      if (!repository) throw new WorktreeTopologyMismatchError(`Target ${targetId} names repository ${repoId}, which this project does not configure`);
-      if (repoIds && (repoIds.length !== 1 || !(repoIds[0] === repository.id || repoIds[0] === repoId))) {
-        throw new WorktreeTopologyMismatchError(`A run targeting ${targetId} works in repository ${repository.id} only; repoIds must be omitted or exactly [${repository.id}]`);
-      }
-      return { repositoryPaths: [repository.path], context };
-    };
+    const select = targetedCreateSelector(() => this.checkoutContext(), targetId, repoIds);
     return this.mutateRun('create', runId, select, async ({ context }, guard) => {
       const created = await createTargetedPlacement(guard, context, this.targetedSpec(runId), targetId, baseRef, undefined, origin);
       return this.targetedInfo(runId, created, created.commit);

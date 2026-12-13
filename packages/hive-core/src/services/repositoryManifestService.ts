@@ -8,8 +8,9 @@ import { acquireLockSync, writeJsonAtomic } from '../utils/paths.js';
 import { isValidRepositoryId } from '../utils/repositoryIds.js';
 import { ConfigService } from './configService.js';
 import type { LegacyRepositoryTopology } from './configService.js';
-import { IMPLICIT_ROOT_REPOSITORY_ID, implicitRepository, normalizedRepositoryId } from './repositoryName.js';
+import { checkoutNamespaces, IMPLICIT_ROOT_REPOSITORY_ID, implicitRepository, matchesCheckoutRepository, normalizedRepositoryId, projectRepositories } from './repositoryName.js';
 import { RepositoryService } from './repositoryService.js';
+import { hasRetainedCheckoutRecords } from './retainedCheckout.js';
 import { parseCompositeWorkspaceManifest } from './workspaceManifest.js';
 
 export type RepositoryManifestMode = 'manifest' | 'legacy-root' | 'missing-manifest';
@@ -227,7 +228,11 @@ export class RepositoryManifestService {
       if (nextRepositories.length === 0) {
         throw new Error('Repository manifest must contain at least one repository');
       }
-      resolvedRepositories = this.resolveManifestEntries(nextRepositories);
+      const resolved = this.repositoryService.resolveManifest(nextRepositories);
+      // Add never replaces an entry. The validated prefix is the current manifest, before an explicit
+      // `root` in the additions can take the alias. First adoption can also lose the implicit ID.
+      this.assertCheckoutOwners(resolved.slice(0, currentRepositories.length), resolved);
+      resolvedRepositories = this.resolveManifestEntries(nextRepositories, resolved);
       writeJsonAtomic(this.configPath, { schemaVersion: 1, repositories: nextRepositories });
     } finally {
       release();
@@ -306,8 +311,20 @@ export class RepositoryManifestService {
     assertRepositoryManifestContained(this.projectRoot, this.configPath);
   }
 
-  private resolveManifestEntries(repositories: RepositoryConfig[]): RepositoryManifestEntry[] {
-    const resolved = this.repositoryService.resolveManifest(repositories);
+  private assertCheckoutOwners(current: ResolvedRepository[], proposed: ResolvedRepository[]): void {
+    const next = projectRepositories(this.projectRoot, proposed);
+    for (const repository of projectRepositories(this.projectRoot, current)) {
+      for (const namespace of checkoutNamespaces(repository)) {
+        const owner = next.find(candidate => matchesCheckoutRepository(candidate, namespace));
+        if (owner?.root === repository.root) continue;
+        if (hasRetainedCheckoutRecords(path.dirname(this.configPath), namespace)) {
+          throw new Error(`Retained checkouts under ${namespace}/ belong to ${repository.root}; the manifest must keep that namespace on the same Git root`);
+        }
+      }
+    }
+  }
+
+  private resolveManifestEntries(repositories: RepositoryConfig[], resolved = this.repositoryService.resolveManifest(repositories)): RepositoryManifestEntry[] {
     return resolved.map((repository, index) => ({
       id: repository.id,
       path: repositories[index]!.path,

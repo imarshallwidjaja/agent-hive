@@ -1,7 +1,6 @@
 import * as fsSync from "fs";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { matchesCheckoutRepository } from './repositoryName.js';
 import simpleGit, { SimpleGit } from "simple-git";
 import type { ResolvedRepository, TaskStatus } from "../types.js";
 import { acquireLockSync, assertValidFeatureName, getFeatureTaskSyncPath, readJson, resolveFeatureDirectoryName } from "../utils/paths.js";
@@ -45,6 +44,7 @@ import {
   mergeTargetedPlacement,
   readTargetedPlacement,
   removeTargetedPlacement,
+  targetedCreateSelector,
   targetedRepositoryPath,
   targetedTaskBranch,
 } from './targetedPlacement.js';
@@ -588,16 +588,7 @@ export class WorktreeService {
   }
 
   private async createTargeted(feature: string, step: string, target: { target: string; repoIds?: string[]; statusPath: string }, baseRef: string | undefined, attemptSlot?: string): Promise<WorktreeInfo> {
-    const { repoId } = parseRetainedCheckoutId(target.target);
-    const select = async (): Promise<RepositorySelection & { context: RetainedCheckoutContext }> => {
-      const context = this.checkoutContext();
-      const repository = context.repositories.find((candidate) => matchesCheckoutRepository(candidate, repoId));
-      if (!repository) throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, whose repository ${repoId} this project does not configure`);
-      if (target.repoIds && (target.repoIds.length !== 1 || !(target.repoIds[0] === repository.id || target.repoIds[0] === repoId))) {
-        throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, so its Repos must be omitted or exactly ${repository.id}`);
-      }
-      return { repositoryPaths: [repository.path], context };
-    };
+    const select = targetedCreateSelector(() => this.checkoutContext(), target.target, target.repoIds);
     // The binding is published under the task's status lock once the status still declares the target read before.
     const bind = (publish: () => void) => this.publishTaskPlacement(feature, step, target.statusPath, (record) => {
       const declared = record?.target ?? null;
