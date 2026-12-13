@@ -2,11 +2,10 @@ import { z } from './runtime/schema.js';
 
 // Output contract and reply handling for the hidden recovery summarizer. The structural schemas below
 // are the single source for both the contract sent to the model and the shape validation of its reply;
-// task-trace.ts layers the data-dependent rules (step coverage, basis support, action rules) on top.
+// trace/engine.ts layers the data-dependent rules (step coverage, basis support, action rules) on top.
 
 type RecordValue = Record<string, unknown>;
 
-const MAX_REPLY_PARTS = 8;
 const MAX_REPLY_BYTES = 128 * 1024;
 const MAX_IDENTITY_LENGTH = 200;
 const MAX_PATH_LENGTH = 96;
@@ -138,7 +137,6 @@ export interface Diagnostic {
   path?: string;
   step?: number;
   error?: { name: string; status?: number };
-  finish?: string;
   text_parts?: number;
   bytes?: number;
 }
@@ -148,7 +146,6 @@ export interface SummarizerReply {
   observed?: RecordValue;
   failure?: Diagnostic;
   issue?: 'no_text' | 'response_too_large';
-  finish?: string;
   textParts: number;
   bytes: number;
 }
@@ -176,68 +173,36 @@ function identity(value: unknown): string | undefined {
   return typeof value === 'string' && value.length <= MAX_IDENTITY_LENGTH && /^[\x21-\x7e]+$/.test(value) ? value : undefined;
 }
 
-/** The v1 prompt response: the assistant message record (identity, finish, error) and its text parts. */
-export function normalizeReply(response: { data?: unknown; error?: unknown }): SummarizerReply {
-  if (response.error !== undefined) {
-    return { textParts: 0, bytes: 0, failure: { code: 'transport_error', error: describeError(response.error) } };
-  }
-  const data = record(response.data);
-  const info = record(data?.info);
-  return boundedReply(eligibleTexts(data?.parts), info?.providerID, info?.modelID, info?.variant, info?.finish, info?.error);
-}
-
-/** The reply's visible text parts, produced one at a time so the builder stops reading at its bound. */
-function* eligibleTexts(parts: unknown): Generator<string> {
-  for (const raw of Array.isArray(parts) ? parts : []) {
-    const part = record(raw);
-    if (part?.type === 'text' && typeof part.text === 'string' && part.ignored !== true) yield part.text;
-  }
-}
-
 /**
- * A reply generated in-process (OpenCode v2 `session.generate`): its text, the model identity the host prepared the
- * request with, and the generation's failure. The same bounds and value-free diagnostics apply as for v1 replies.
+ * A reply generated in-process (`session.generate`): its text, the model identity the host prepared the request
+ * with, and the generation's failure, reduced to bounded, value-free facts.
  */
 export function generatedReply(input: {
   text?: string;
   observed?: { providerID?: unknown; modelID?: unknown; variant?: unknown };
   error?: unknown;
 }): SummarizerReply {
-  const { observed } = input;
-  return boundedReply(input.text === undefined ? [] : [input.text], observed?.providerID, observed?.modelID, observed?.variant, undefined, input.error);
-}
-
-function boundedReply(texts: Iterable<string>, providerID: unknown, modelID: unknown, variantID: unknown, finish: unknown, error: unknown): SummarizerReply {
+  const { text, observed } = input;
   const reply: SummarizerReply = { textParts: 0, bytes: 0 };
-  const provider = identity(providerID);
-  const model = identity(modelID);
-  const variant = identity(variantID);
+  const provider = identity(observed?.providerID);
+  const model = identity(observed?.modelID);
+  const variant = identity(observed?.variant);
   if (provider || model || variant) {
     reply.observed = {
       ...(provider && model ? { model: `${provider}/${model}` } : {}),
       ...(variant ? { variant } : {}),
     };
   }
-  if (typeof finish === 'string' && /^[a-z_-]{1,32}$/.test(finish)) reply.finish = finish;
-  const parts: string[] = [];
-  let bytes = 0;
-  let tooLarge = false;
-  for (const text of texts) {
-    bytes += Buffer.byteLength(text);
-    if (parts.length >= MAX_REPLY_PARTS || bytes > MAX_REPLY_BYTES) {
-      tooLarge = true;
-      break;
-    }
-    parts.push(text);
-  }
-  reply.textParts = parts.length;
+  const bytes = text === undefined ? 0 : Buffer.byteLength(text);
+  const tooLarge = bytes > MAX_REPLY_BYTES;
+  reply.textParts = text === undefined || tooLarge ? 0 : 1;
   reply.bytes = Math.min(bytes, MAX_REPLY_BYTES);
-  if (error !== undefined) {
-    reply.failure = { code: 'provider_error', error: describeError(error) };
+  if (input.error !== undefined) {
+    reply.failure = { code: 'provider_error', error: describeError(input.error) };
   } else if (tooLarge) {
     reply.issue = 'response_too_large';
-  } else if (parts.some((part) => part.trim().length > 0)) {
-    reply.text = parts.join('');
+  } else if (text !== undefined && text.trim().length > 0) {
+    reply.text = text;
   } else {
     reply.issue = 'no_text';
   }
@@ -264,7 +229,6 @@ export function replyDiagnostic(reply: SummarizerReply | undefined, code: Diagno
   return {
     code,
     ...extra,
-    ...(reply?.finish ? { finish: reply.finish } : {}),
     ...(reply ? { text_parts: reply.textParts, bytes: reply.bytes } : {}),
   };
 }

@@ -494,14 +494,21 @@ export function gitOut(args, cwd) {
   return result.stdout;
 }
 
-/** Resolves refs once and refuses an uncommitted harness: the evaluated harness must be one committed revision. */
-export function resolveIdentities({ repoRoot, subjectRef }) {
-  const subjectCommit = gitOut(['rev-parse', '--verify', `${subjectRef}^{commit}`], repoRoot).trim();
+/** All subjects in a comparison share this one committed harness. */
+export function resolveHarness(repoRoot) {
   const harnessCommit = gitOut(['rev-parse', '--verify', 'HEAD^{commit}'], repoRoot).trim();
   const dirty = gitOut(['status', '--porcelain', '--untracked-files=all', '--', HARNESS_REL], repoRoot).trim();
   if (dirty) throw new HarnessError('harness_uncommitted');
   const harnessTree = gitOut(['rev-parse', `${harnessCommit}:${HARNESS_REL}`], repoRoot).trim();
-  return { subjectCommit, harnessCommit, harnessTree };
+  return { harnessCommit, harnessTree };
+}
+
+export function resolveSubject(repoRoot, subjectRef) {
+  return gitOut(['rev-parse', '--verify', `${subjectRef}^{commit}`], repoRoot).trim();
+}
+
+export function resolveIdentities({ repoRoot, subjectRef }) {
+  return { subjectCommit: resolveSubject(repoRoot, subjectRef), ...resolveHarness(repoRoot) };
 }
 
 /** Writes a file that must not already exist. */
@@ -556,7 +563,7 @@ export async function build(docker, resources, { repoRoot, outDir, identities, a
     writeOnce(join(ctx, file), result.stdout);
   };
   archive(['archive', '--format=tar', `${identities.harnessCommit}:${HARNESS_REL}`], 'harness.tar');
-  for (const name of ['Dockerfile', '.dockerignore', 'runtime/v1/package.json', 'runtime/v1/package-lock.json', 'runtime/v2/package.json', 'runtime/v2/package-lock.json']) {
+  for (const name of ['Dockerfile', '.dockerignore', 'runtime/v2/package.json', 'runtime/v2/package-lock.json']) {
     mkdirSync(dirname(join(ctx, name)), { recursive: true });
     writeOnce(join(ctx, name), gitOut(['show', `${identities.harnessCommit}:${HARNESS_REL}/${name}`], repoRoot));
   }

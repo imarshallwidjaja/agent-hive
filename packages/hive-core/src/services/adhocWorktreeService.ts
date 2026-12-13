@@ -65,7 +65,7 @@ import {
 } from './worktreeOperation.js';
 import type { PendingWorktreeOperation, WorktreeMutationGuard, WorktreeOperationKind } from './worktreeOperation.js';
 import { assertNoSymlinkComponents, validateExactWorktreeRegistration } from './worktreeLinkage.js';
-import { parseRetainedCheckoutId, projectRepositories } from './retainedCheckout.js';
+import { projectRepositories } from './retainedCheckout.js';
 import type { RetainedCheckoutContext } from './retainedCheckout.js';
 import {
   createTargetedPlacement,
@@ -73,6 +73,7 @@ import {
   mergeTargetedPlacement,
   readTargetedPlacement,
   removeTargetedPlacement,
+  targetedCreateSelector,
   targetedRepositoryPath,
   targetedRunBranch,
 } from './targetedPlacement.js';
@@ -843,17 +844,9 @@ export class AdhocWorktreeService {
   }
 
   private async createTargeted(runId: string, targetId: string, repoIds: string[] | undefined, baseRef: string | undefined, origin: AdhocRunOrigin | undefined): Promise<AdhocWorktreeInfo> {
-    const { repoId } = parseRetainedCheckoutId(targetId);
-    if (repoIds && (repoIds.length !== 1 || repoIds[0] !== repoId)) {
-      throw new WorktreeTopologyMismatchError(`A run targeting ${targetId} works in repository ${repoId} only; repoIds must be omitted or exactly [${repoId}]`);
-    }
-    const select = async (): Promise<RepositorySelection> => {
-      const repository = this.checkoutContext().repositories.find((candidate) => candidate.id === repoId);
-      if (!repository) throw new WorktreeTopologyMismatchError(`Target ${targetId} names repository ${repoId}, which this project does not configure`);
-      return { repositoryPaths: [repository.path] };
-    };
-    return this.mutateRun('create', runId, select, async (_selection, guard) => {
-      const created = await createTargetedPlacement(guard, this.checkoutContext(), this.targetedSpec(runId), targetId, baseRef, undefined, origin);
+    const select = targetedCreateSelector(() => this.checkoutContext(), targetId, repoIds);
+    return this.mutateRun('create', runId, select, async ({ context }, guard) => {
+      const created = await createTargetedPlacement(guard, context, this.targetedSpec(runId), targetId, baseRef, undefined, origin);
       return this.targetedInfo(runId, created, created.commit);
     });
   }

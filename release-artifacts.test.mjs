@@ -232,16 +232,16 @@ function declarationEntrypoints(packageJson) {
   return [...entrypoints];
 }
 
+// A relative import in a declaration names the runtime file, which TypeScript maps to its declaration; only
+// declaration files are candidates, so the walk never reads a runtime file that sits beside one.
 function resolveDeclarationReference(filePath, specifier) {
   const unresolved = path.resolve(path.dirname(filePath), specifier);
-  const candidates = [
-    unresolved,
-    `${unresolved}.d.ts`,
-    path.join(unresolved, 'index.d.ts'),
-  ];
-  if (/\.(?:mjs|cjs|js)$/.test(unresolved)) {
-    candidates.push(unresolved.replace(/\.(?:mjs|cjs|js)$/, '.d.ts'));
-  }
+  const runtimeExtension = unresolved.match(/\.(m|c)?js$/);
+  const candidates = /\.d\.(?:m|c)?ts$/.test(unresolved)
+    ? [unresolved]
+    : runtimeExtension
+      ? [`${unresolved.slice(0, -runtimeExtension[0].length)}.d.${runtimeExtension[1] ?? ''}ts`]
+      : [`${unresolved}.d.ts`, path.join(unresolved, 'index.d.ts')];
   return candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
 }
 
@@ -311,20 +311,17 @@ function typeCheckPackedConsumer(tarballPath) {
       ],
       { cwd: consumerRoot, encoding: 'utf8', stdio: 'pipe', env: getCommandEnv() }
     );
-    // The plain import is what every consumer, including a v1 server-only one, compiles. Equal<> then fails when a
+    // The plain import is what an installed consumer compiles. Equal<> then fails when a
     // declaration import was erased to any or resolves to a different type than the host's own.
     fs.writeFileSync(
       path.join(consumerRoot, 'consumer.ts'),
       [
-        "import type { Plugin as V1Plugin } from '@opencode-ai/plugin';",
         "import type { Plugin as V2Plugin } from '@opencode/plugin/effect';",
         "import type { Effect, Scope } from 'effect';",
         "import plugin from 'oc-arkive';",
         "import { createVerifiedReadAccess, ReadAccessError, type ChildSettlement, type TargetCheck, type VerifiedReadAccess } from 'oc-arkive/dist/v2/client.js';",
         "import type { OpenCode } from '@opencode/client';",
-        'export const server = plugin.server;',
         'type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;',
-        'export const v1Server: Equal<typeof plugin.server, V1Plugin> = true;',
         'export const v2Context: Equal<Parameters<typeof plugin.effect>[0], V2Plugin.Context> = true;',
         'export const v2Result: Equal<ReturnType<typeof plugin.effect>, Effect.Effect<void, never, Scope.Scope>> = true;',
         'export const id: string = plugin.id;',
@@ -410,13 +407,21 @@ function assertPackedNativeLock(consumerRoot) {
     fs.mkdirSync(home);
     fs.writeFileSync(path.join(consumerRoot, 'native-lock.mjs'), [
       "import { createRequire } from 'node:module';",
+      "import { Effect, Stream } from 'effect';",
       "import plugin from 'oc-arkive';",
       'const [project] = process.argv.slice(2);',
-      "const client = { session: { get: async ({ path }) => ({ data: { id: path.id } }), abort: async () => ({ data: true }) } };",
-      "const hooks = await plugin.server({ directory: project, worktree: project, project: { id: 'packed', worktree: project }, client });",
-      "const context = { sessionID: 'primary', messageID: 'message', agent: 'hive-master', abort: new AbortController().signal };",
+      "const accept = () => Effect.succeed({ dispose: Effect.void });",
+      "const tools = new Map();",
+      "const transform = (register) => Effect.sync(() => { register({ add: (tool) => tools.set(tool.name, tool), update() {}, namespace() {} }); return { dispose: Effect.void }; });",
+      "const host = { location: { directory: project, project: { id: 'packed', directory: project } }, options: {},",
+      "  rpc: { register: accept }, agent: { transform: accept }, command: { transform: accept }, skill: { transform: accept },",
+      "  session: { hook: accept }, tool: { transform, hook: accept }, event: { subscribe: () => Stream.empty } };",
+      "const context = { sessionID: 'primary', messageID: 'message', agent: 'hive-master', id: 'call', progress: () => Effect.void };",
       "const content = '---\\ndescription: Packed lock check\\nread_when: Never.\\nowner: release\\nreview_after: 2099-01-01\\n---\\nbody\\n';",
-      "await hooks.tool.hive_context_write.execute({ scope: 'project', name: 'packed-lock', content }, context);",
+      "await Effect.runPromise(Effect.scoped(Effect.gen(function* () {",
+      "  yield* plugin.effect(host);",
+      "  yield* tools.get('hive_context_write').execute({ scope: 'project', name: 'packed-lock', content }, context);",
+      "})));",
       "const loaded = Object.keys(createRequire(import.meta.url).cache).filter((file) => file.endsWith('koffi.node'));",
       'process.stdout.write(JSON.stringify({ loaded }));',
       '',
@@ -545,9 +550,9 @@ describe(`release ${releaseVersion} artifact contract on main`, () => {
         zod: devDependencies.zod,
       },
       {
-        '@opencode/client': '2.4.2',
-        '@opencode/plugin': '2.4.2',
-        '@opencode/schema': '2.4.2',
+        '@opencode/client': '2.5.1',
+        '@opencode/plugin': '2.5.1',
+        '@opencode/schema': '2.5.1',
         '@types/json-schema': '7.0.15',
         effect: '4.1.0',
         zod: '4.1.8',
@@ -585,6 +590,31 @@ describe(`release ${releaseVersion} artifact contract on main`, () => {
       "/// <reference types=\"hive-core\" />",
     ]) {
       assert.throws(() => assertNoHiveCoreModuleReference(source, 'rejected.ts'), /unpacked hive-core modules/);
+    }
+  });
+
+  it('walks the declaration closure through declaration files, never the runtime files beside them', () => {
+    const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-arkive-declarations-'));
+    try {
+      const write = (relativePath, text) => {
+        fs.mkdirSync(path.dirname(path.join(packageRoot, relativePath)), { recursive: true });
+        fs.writeFileSync(path.join(packageRoot, relativePath), text);
+      };
+      // Each runtime file imports a package the manifest does not declare; only its declaration counts.
+      write('dist/index.d.ts', "export * from './tool.js';\nexport type { Reader } from './v2/client.js';\n");
+      write('dist/tool.js', "import 'runtime-only-package';\n");
+      write('dist/tool.d.ts', "export declare const tool: string;\n");
+      write('dist/v2/client.js', "import 'runtime-only-package';\n");
+      write('dist/v2/client.d.ts', "export type Reader = string;\n");
+      const manifest = { name: 'fixture', types: 'dist/index.d.ts', dependencies: {} };
+      const realRoot = fs.realpathSync(packageRoot);
+      assert.equal(resolveDeclarationReference(path.join(realRoot, 'dist/index.d.ts'), './tool.js'), path.join(realRoot, 'dist/tool.d.ts'));
+      assert.doesNotThrow(() => assertPackedDeclarationGraph(realRoot, manifest));
+      // A runtime file with no declaration beside it is a missing declaration, not a resolved one.
+      fs.rmSync(path.join(realRoot, 'dist/tool.d.ts'));
+      assert.throws(() => assertPackedDeclarationGraph(realRoot, manifest), /packed declaration dependency is missing: \.\/tool\.js/);
+    } finally {
+      fs.rmSync(packageRoot, { recursive: true, force: true });
     }
   });
 
@@ -724,16 +754,14 @@ describe(`release ${releaseVersion} artifact contract on main`, () => {
       // Koffi is the one intentional runtime dependency the bundle leaves external: its loader selects the prebuilt
       // binary for the platform from the installed package, so the exact pin comes with every install.
       assert.deepEqual(packedManifest.dependencies, {
-        '@opencode/client': '2.4.2',
-        '@opencode/plugin': '2.4.2',
+        '@opencode/client': '2.5.1',
+        '@opencode/plugin': '2.5.1',
         '@types/json-schema': '7.0.15',
         'gray-matter': '^4.0.3',
         koffi: '2.16.3',
       });
       assert.equal(packedManifest.dependencies.koffi, readJson('packages/hive-core/package.json').dependencies.koffi, 'oc-arkive and hive-core should pin the same koffi');
-      // effect is a peer so a v1 host can resolve the one eager import; the v2 host replaces it with its own copy.
       assert.deepEqual(packedManifest.peerDependencies, {
-        '@opencode-ai/plugin': '>=1.18.30',
         effect: '>=4.1.0 <5',
       });
       assert.equal(packedManifest.peerDependenciesMeta, undefined, 'no peer dependency should be optional');
@@ -758,18 +786,12 @@ describe(`release ${releaseVersion} artifact contract on main`, () => {
       assert.ok(fs.existsSync(executablePath), `packed executable is missing: ${packedManifest.main}`);
       assertPackedFile(packedFiles, 'dist/v2/plugin.js', 'oc-arkive');
       assertPackedFile(packedFiles, 'dist/v2/client.js', 'oc-arkive');
-      const executableSource = fs.readFileSync(executablePath, 'utf8');
       for (const relativePath of [...packedFiles].filter((file) => file.startsWith('dist/') && file.endsWith('.js'))) {
         const unexpected = unbundledBareSpecifiers(fs.readFileSync(path.join(packageRoot, relativePath), 'utf8'), relativePath).filter(
           (specifier) => !isHostProvided(specifier)
         );
         assert.deepEqual(unexpected, [], `${relativePath} should bundle everything except host-provided modules`);
       }
-      assert.deepEqual(
-        unbundledBareSpecifiers(executableSource, packedManifest.main),
-        ['effect'],
-        'the shared entry should import only effect eagerly; the v2 adapter loads lazily'
-      );
       // Tool errors, model references and provider IDs come from the host through @opencode/plugin/effect. A bundled copy
       // would define a second Tool.Error class, which the host does not recognize as its own tool failure.
       for (const relativePath of [...packedFiles].filter((file) => file.startsWith('dist/') && file.endsWith('.js'))) {
@@ -779,11 +801,6 @@ describe(`release ${releaseVersion} artifact contract on main`, () => {
           `${relativePath} should not bundle the host's Tool, Model or Provider schema`
         );
       }
-      assert.match(
-        executableSource,
-        /import\(["']\.\/v2\/plugin\.js["']\)/,
-        'the shared entry should load the v2 adapter lazily'
-      );
       const nativeLoaders = [...packedFiles]
         .filter((file) => file.startsWith('dist/') && file.endsWith('.js'))
         .filter((file) => fs.readFileSync(path.join(packageRoot, file), 'utf8').includes('typeof __HIVE_KOFFI_MODULE__'));

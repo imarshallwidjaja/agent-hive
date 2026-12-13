@@ -163,6 +163,7 @@ export { RepositoryService } from './repositoryService.js';
 export { readCompositeWorkspaceManifest } from './workspaceManifest.js';
 export type { AdhocRunOrigin, TargetBinding } from './workspaceManifest.js';
 export type { TargetBindingStatus } from './targetedPlacement.js';
+export { implicitRepository, matchesCheckoutRepository, projectRepositories } from './repositoryName.js';
 export {
   IMPLICIT_ROOT_REPOSITORY_ID,
   parseRetainedCheckoutId,

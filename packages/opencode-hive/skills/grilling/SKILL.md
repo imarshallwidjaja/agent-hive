@@ -62,12 +62,7 @@ Gather evidence actively between questions: research what the subject depends on
 - No fixed schedule, lane minimum or maximum, or forced delegation applies. When delegation is unavailable, research directly; never turn a discoverable fact into an operator question because delegation is unavailable.
 - Run experiments under your instructions' Experiments method where you have it, including its placement, evidence, and serialization of runs that share a mutable resource, and keep one writer per worktree or shared resource. An operator or assignment instruction not to work in the background still holds.
 
-<!-- hive-host opencode-v1 -->
-A `task()` call blocks until its child returns, so research does not run while you ask. Run the evidence work a question depends on, directly or through a blocking call, before asking that question, and never describe research as running in the background.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 A `subagent()` call returns a launch receipt, and a long `shell` command can run in the background. Unless you were told not to work in the background, keep asking the operator questions and running checks that do not depend on a launched lane. Wait only at a true dependency barrier, when every remaining material question or conclusion depends on pending evidence; then end the turn without polling or launching a duplicate lane, and resume the same loop when the result arrives. `## Native Subagent Wait` in your system prompt, where present, defines final reports and settlement.
-<!-- /hive-host -->
 
 Incorporate each result before any question or conclusion that depends on it, and say what it changed. When a result changes the premise of an earlier answer, say which answer and ask about it again.
 
@@ -77,12 +72,7 @@ If research or an experiment is unavailable or fails, disclose the gap and keep 
 
 Before you ask for alignment confirmation, settle and clean up everything you started, even when its evidence became moot or its report already arrived: children, your own shell commands and other processes, scratch copies, and experiment placements. Whatever the outcome, establish that its processes and descendants have stopped and that its owned resources are cleaned up. Separately, incorporate its result, or disclose a failed or stopped lane as an explicit gap. Unknown settlement or cleanup counts as unsettled. When cleanup refuses or completes only partly, keep the retained resource as an open blocker; never force the cleanup or interrupt a writer whose state is unclear. While anything is unsettled, report it and leave alignment unconfirmed.
 
-<!-- hive-host opencode-v1 -->
-A returned `task()` call settles its child.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 `## Native Subagent Wait` defines when a child is settled; its final report alone may not show that. When a lane's work is known to be still running, end the turn and wait for it to settle before you ask for confirmation, without polling or launching a duplicate lane.
-<!-- /hive-host -->
 
 ## Coverage And Finish
 

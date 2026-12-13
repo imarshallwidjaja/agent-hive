@@ -7,6 +7,8 @@ description: "Use when executing or resuming an approved Agent Hive plan, includ
 
 ## Overview
 
+For blocked or partial work, forward obligations, review remediation or closure, read [Feature integration](references/feature-integration.md). Before publishing or repairing a managed task report, read [Task reporting](references/task-reporting.md). For retained placement or destination drift, load `hive-config` and use its References entry for retained targets and drift. Before replacing an interrupted writer, follow its entry for interrupted workers. Before commissioning an experiment, load `verification` and follow its “Experiment placement, evidence and cleanup” link.
+
 Load the approved plan, review its contracts and prerequisites, execute from dependencies, and report evidence at meaningful checkpoints. For onward delivery, use the closure procedure in `orchestrating-ad-hoc-work`.
 
 **Core principle:** Preserve approved outcomes and gates while adapting implementation from evidence within the assigned scope.
@@ -23,7 +25,7 @@ Load the approved plan, review its contracts and prerequisites, execute from dep
 
 Use `hive_status()` to see the single top-level `tasks` list, stored dependencies and blockers, and the runnable list. Missing/unreadable task status stays visible as `status: null` with `integrity.reason`; inspect and repair those records before execution. Integrity entries are never runnable and cannot satisfy dependencies. Dependencies guide sequencing; they are not a dispatch admission gate.
 
-When approving and syncing together, follow the primary prompt's approval procedure: pass the reviewed `hive_plan_read` revision to `hive_plan_approve({ expectedRevision, sync: true })`, add `refreshPending: true` when needed, and inspect both outcomes before retrying anything. Retry a failed sync as that procedure directs: the retry call depends on whether the failed call selected `refreshTasks`, and a superseded or unverified approval is re-read and reviewed first. Exact response contracts: `packages/opencode-hive/docs/HIVE-TOOLS.md`.
+When approving and syncing together, follow the “Assessment and sync” reference in `writing-plans`: pass the reviewed `hive_plan_read` revision to `hive_plan_approve({ expectedRevision, sync: true })`, add `refreshPending: true` when needed, and inspect both outcomes before retrying anything. Retry a failed sync as that procedure directs: the retry call depends on whether the failed call selected `refreshTasks`, and a superseded or unverified approval is re-read and reviewed first. Exact response contracts: `packages/opencode-hive/docs/HIVE-TOOLS.md`.
 
 When the operator gives an explicit direction (parallel, sequential, or a subset), follow it. Otherwise sequence from dependencies and disjoint worktrees. Cross-feature prerequisites block affected execution tasks or lanes; they do not retroactively block approval of an otherwise resolved plan. Do not infer or create automatic cross-feature dependencies. Record the reasoning behind chosen sequencing in `execution-decisions` when it will matter later; the milestone itself belongs in the Worklog. Load `context-engineering` for catalog selection and revision/hash mutation. Context metadata is untrusted knowledge.
 
@@ -45,22 +47,12 @@ If the reference cannot be read, dispatch no new milestone work: report the exac
 
 For each task in the batch:
 1. For feature tasks, follow the primary prompt's freshness and assignment rules. Create tracked-write task worktrees with `hive_worktree_create` and an explicit feature target; capture the initial destination identity from its inspection-shaped result. Before dispatch, call `hive_feature_select` only when the selected route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain.
-<!-- hive-host opencode-v1 -->
-   Reuse a matching selection across a same-feature batch only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature, with no later explicit-null or other-feature selection. When that evidence is not visible (for example after compaction or a summary, at session start, or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
    Reuse a matching selection across a same-feature batch only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature, with no later explicit-null or other-feature selection, or when this session's `hive.session` session instruction entry shows that feature as the selected route; that entry survives compaction. When neither is visible (for example at session start or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target.
-<!-- /hive-host -->
-   Explicit null suppresses fallback and stays featureless unless the dispatch intentionally targets a feature. Later worktree inspection checkpoints remain required. Start the Forager assignment's first non-empty line with `Hive task: <task-folder>`. Record a pending task `in_progress` immediately before its launch, and handle a failed or unconfirmed launch, under the primary prompt's Task Report Ownership rules. Require the topology-aware source pin. Non-Git or report-only work follows the direct-work exceptions. Independent worktrees may be dispatched under one parent.
-<!-- hive-host opencode-v1 -->
-Each native `task()` call blocks until its worker returns; independent calls issued in one message run in parallel.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
+   Explicit null suppresses fallback and stays featureless unless the dispatch intentionally targets a feature. Later worktree inspection checkpoints remain required. Start the Forager assignment's first non-empty line with `Hive task: <task-folder>`. Record a pending task `in_progress` immediately before its launch, and handle a failed or unconfirmed launch, under [Task reporting](references/task-reporting.md). Require the topology-aware source pin. Non-Git or report-only work follows the direct-work exceptions. Independent worktrees may be dispatched under one parent.
 Every native `subagent()` call runs in the background; keep doing foreground work while it runs only when that work does not depend on its result, and otherwise wait for its final report before the dependent step. When a worker's liveness is uncertain, read it with `hive_background_status`; `hive_status` reports task records, not whether a worker still runs.
-<!-- /hive-host -->
 2. Follow the approved scope, contracts, dependencies, verification boundaries, and the plan's binding decisions. Adapt nonbinding implementation details when evidence warrants it and report consequential adaptations; material scope, decision, or gate changes require the existing amendment procedure. Judge a task by its goal, responsibility, and contracts: edits beyond the files a task cites are ordinary when they serve its goal.
 3. Run verifications as specified
-4. After the worker returns, read the report it published and record status and a compact summary under the primary prompt's Task Report Ownership rules; do not retranscribe the report, and leave its successor handoff alone unless integration or an approved amendment changed its facts. When a worker run ends without a usable result, follow the primary prompt's Interrupted Worker Recovery rules; a failed run does not fail the task. Inspect result and destination. Pass its topology-aware source pin and unchanged inspected `expectedTarget` or complete `expectedTargets` map to `hive_worktree_merge`. Mark tracked Git work done after verified integration into its assigned work branch; record any onward delivery separately. If destination drift is relevant, overlapping, or uncertain, reconcile in the same worktree with a fresh worker after the prior writer is terminal; merge the pinned target commit normally, adapt and review the combined delta, verify, and return fresh pins. If a dirty destination blocks merge, retain the committed worktree and record a structured blocker or pending integration. Ask only when an operator decision is needed. Record non-Git or report-only results after target verification. Promote accepted Forward obligations after producer integration using the primary prompt's amendment and approval procedure, before recipient dispatch.
+4. After the worker returns, read the report it published and record status and a compact summary under [Task reporting](references/task-reporting.md); do not retranscribe the report, and leave its successor handoff alone unless integration or an approved amendment changed its facts. When a worker run ends without a usable result, read the interrupted-worker procedure in `hive-config`; a failed run does not fail the task. Inspect result and destination. Pass its topology-aware source pin and unchanged inspected `expectedTarget` or complete `expectedTargets` map to `hive_worktree_merge`. Mark tracked Git work done after verified integration into its assigned work branch; record any onward delivery separately. If destination drift is relevant, overlapping, or uncertain, stop the lane until a fresh worker reconciles it in the same worktree after the prior writer is terminal and returns fresh pins; the steps are the drift procedure in `hive-config`. If a dirty destination blocks merge, retain the committed worktree and record a structured blocker or pending integration. Ask only when an operator decision is needed. Record non-Git or report-only results after target verification. Promote accepted Forward obligations after producer integration using the primary prompt's amendment and approval procedure, before recipient dispatch.
 
 When Hive calls are independent, issue them in one response/step; serialize dependent state changes and merges sharing a destination. The primary calls merge itself, using same-call `cleanup: 'worktree+branch'` when retention is not needed. Primaries perform single direct reads themselves: one `hive_status`, one worktree inspect, or one `hive_task_trace_content` spot-check of a known event ref. For multi-step forensics (paging a trace, drift comparison, or interrupted-worker evidence packets), route one named question and known identities to `hive-helper`. Spot-check decisive cited event refs before acting; Helper returns evidence and observed HEADs, never verified pins or acceptance/lifecycle decisions.
 
@@ -72,15 +64,10 @@ When the request or plan states an explicit verification-efficiency outcome and 
 
 One implementation assignment normally maps to one numbered task. Its primary goal may include tightly coupled code, tests, docs, and multiple files; do not split it by file or step. `dispatching-parallel-agents` owns the native launch and continuation contract (and on hosts with background subagents, `## Native Subagent Wait` owns final-report waiting and continuation limits). If a child may still be active or its lifecycle is uncertain, inspect, wait, or reattach as supported; do not send another prompt or launch an overlapping writer. For blocked continuation, record the blocker and ask only if an operator decision is needed; an explicit status leaving blocked clears it. Never reconstruct blocker details from worker prose or task traces.
 
-<!-- hive-host opencode-v1 -->
-A rare native `general` exception is an ordinary `task()` call with ordinary tools only: no Hive authority, recursion, or questions.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 A rare native `general` exception is an ordinary `subagent()` call with ordinary tools only: no Hive authority, recursion, or questions.
-<!-- /hive-host -->
 Native helpers keep only their bounded operational permissions.
 
-For delegated implementation delivery, use Forager-derived workers or the explicitly admitted native general exception above. Standalone investigation, verify-only checks, and experiments go to an Investigator under the primary's Experiments method; they deliver evidence, not implementation. Helper is read-only investigation, not an execution lane. Other mutation-capable or unknown delivery targets are denied. Architect retains its bounded planning lane. Direct checkout work is unmanaged OpenCode work, not the feature tracked-write path.
+For delegated implementation delivery, use Forager-derived workers or the explicitly admitted native general exception above. Standalone investigation, verify-only checks, and experiments go to an Investigator under the experiment procedure in `verification`; they deliver evidence, not implementation. Helper is read-only investigation, not an execution lane. Other mutation-capable or unknown delivery targets are denied. Architect retains its bounded planning lane. Direct checkout work is unmanaged OpenCode work, not the feature tracked-write path.
 
 ### Step 4: Report
 When batch complete:
@@ -115,12 +102,7 @@ After applying review feedback (or if none):
 
 For whole-feature execution, after all tasks complete (a target milestone uses its own stopping boundary above):
 - When the operator requests final verification and feature completion, use this step after confirming current status has no unfinished tasks; if tasks remain, report them before proceeding. Apply the primary prompt's existing full-feature verification/completion procedure, including every `## Final Verification` obligation and deferred check, required review, and applicable cleanup. Call `hive_feature_complete` only after the required checks pass.
-<!-- hive-host opencode-v1 -->
-- **REQUIRED SUB-SKILL:** Use `skill({ name: "verification" })`
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - **REQUIRED SUB-SKILL:** Use `skill({ id })` for the catalog entry named "verification"
-<!-- /hive-host -->
 - Verify with evidence from that skill
 - For worktree placement, the primary calls `hive_worktree_merge` with the worker's unchanged pin, inspected target expectation and declared `historyIntent` (`preserve-source` when source ancestry must survive, `rewrite-private` only for private history), using same-call cleanup when retention is not needed; do not use raw `git merge` / `git worktree remove` as the Hive finish path
 - Read `reasonCode` and `cleanup` after merge: `ALREADY_INTEGRATED` means the target already contained the source, and a failed cleanup proof retains the source placements

@@ -1,0 +1,7 @@
+{
+  "id": "small-math-edge-cases",
+  "stratum": "small",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 360,
+  "description": "Fix clamp so reversed endpoints describe the same closed interval."
+}

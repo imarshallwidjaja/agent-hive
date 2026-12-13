@@ -26,7 +26,6 @@ import {
   nativeCallNeedsAncestry,
   nativeSubagentBoundary,
   resolveCallerAuthority,
-  toV2PermissionRules,
   type BuiltInRole,
   type CallDecision,
   type CallerAuthority,
@@ -64,8 +63,8 @@ export interface HiveAuthority {
   resolve(agent: string): CallerAuthority;
   /** Whether the session has a native parent, read from the host. Fails when the session cannot be read. */
   isChild(sessionID: string): Effect.Effect<boolean, Tool.Error>;
-  /** Guards a Hive tool call; used by every Hive executor and by the `execute.before` hook. */
-  guardHive(tool: string, caller: HiveCaller): Effect.Effect<void, Tool.Error>;
+  /** Guards a Hive tool call; used by every Hive executor and by the `execute.before` hook. Succeeds with the caller's authority. */
+  guardHive(tool: string, caller: HiveCaller): Effect.Effect<CallerAuthority, Tool.Error>;
   /** Guards a native tool call, including Code Mode inner calls, by the host's tool name. */
   guardNative(tool: string, toolInput: unknown, caller: HiveCaller): Effect.Effect<void, Tool.Error>;
 }
@@ -82,9 +81,9 @@ export function registerCatalog(input: { context: Plugin.Context; identity: Iden
     const services = createHiveServices({ projectRoot, detectedFeature: detected.feature, nativeObservationOwner: 'opencode-v2' });
     const { configService } = services;
     if (services.configFallbackWarning) console.warn(`[hive:config] ${services.configFallbackWarning}`);
-    const host = createHostProfile('opencode-v2', { readTransport: options.readTransport });
+    const host = createHostProfile(options.readTransport);
     // The live catalog read by `effectiveSkills` settles user shadows, so no bundled skill is withheld on a disk guess.
-    const prepared = yield* Effect.promise(() => prepareNativeHiveSkills({ host, directory: projectRoot, worktree: workTarget, disableSkills: configService.getDisabledSkills(), hostResolvesShadows: true }));
+    const prepared = yield* Effect.promise(() => prepareNativeHiveSkills({ disableSkills: configService.getDisabledSkills() }));
     const roles = buildRoleCatalog(host, configService);
     const authority = createHiveAuthority(context, roles.customAgents);
     const registrar = createHiveToolRegistrar({ context, readTransport: host.readTransport, guard: authority.guardHive });
@@ -102,7 +101,7 @@ export function registerCatalog(input: { context: Plugin.Context; identity: Iden
     yield* context.tool.hook('execute.before', (event) => {
       const tool = canonicalToolName(event.tool);
       return tool.startsWith('hive_')
-        ? authority.guardHive(tool, { sessionID: event.sessionID, agent: event.agent })
+        ? authority.guardHive(tool, { sessionID: event.sessionID, agent: event.agent }).pipe(Effect.asVoid)
         : authority.guardNative(tool, event.input, { sessionID: event.sessionID, agent: event.agent });
     });
     yield* registerRequestPolicy(context, { host, roles, authority, skills });
@@ -128,7 +127,10 @@ export function createHiveAuthority(context: Pick<Plugin.Context, 'session'>, cu
     guardHive: (tool, caller) => {
       const authorityOf = resolve(caller.agent);
       const ancestry = PRIMARY_ONLY_TOOLS.includes(canonicalToolName(tool)) && authorityOf.kind !== 'native-subagent' ? isChild(caller.sessionID) : Effect.succeed(false);
-      return ancestry.pipe(Effect.flatMap((child) => enforce(authorizeHiveCall(policy, { tool, caller: authorityOf, isChild: child }))));
+      return ancestry.pipe(
+        Effect.flatMap((child) => enforce(authorizeHiveCall(policy, { tool, caller: authorityOf, isChild: child }))),
+        Effect.as(authorityOf),
+      );
     },
     guardNative: (tool, toolInput, caller) => {
       const authorityOf = resolve(caller.agent);
@@ -164,12 +166,12 @@ function registerAgents(context: Plugin.Context, roles: RoleCatalog, authority: 
         if (entry.description !== undefined) agent.description = entry.description;
         if (entry.prompt !== undefined) agent.system = entry.prompt;
         if (entry.model !== undefined) agent.model = toModelRef(entry.model, entry.variant);
-        agent.permissions.push(...toV2PermissionRules(entry.permission), ...bypassDeny(id));
+        agent.permissions.push(...entry.permission, ...bypassDeny(id));
       });
     }
     for (const name of ['general', 'explore'] as const) {
       editor.update(name, (agent) => {
-        agent.permissions.push(...toV2PermissionRules(nativeSubagentBoundary(name, undefined).permission), ...bypassDeny(name));
+        agent.permissions.push(...nativeSubagentBoundary(name), ...bypassDeny(name));
       });
     }
     editor.default(roles.defaultAgent);
@@ -197,7 +199,7 @@ function effectiveSkills(context: Plugin.Context, prepared: PreparedNativeHiveSk
         if (preferred.length === 1) byName.set(name, preferred[0]!);
         else ambiguousNames.set(name, preferred.map((skill) => skill.id));
       }
-      return { nativeSkillsByName: byName, nativeSkillsById: new Map(data.map((skill) => [skill.id, skill])), ambiguousNames, skillsByName: new Map(), skipped: prepared.skipped };
+      return { nativeSkillsByName: byName, nativeSkillsById: new Map(data.map((skill) => [skill.id, skill])), ambiguousNames, skipped: prepared.skipped };
     }),
     Effect.orDie,
   );

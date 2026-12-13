@@ -4,6 +4,7 @@ import { Tool } from '@opencode/plugin/effect';
 import type { Plugin } from '@opencode/plugin/effect';
 import { serializeHiveJson, type HiveOperation } from '../runtime/hive-tools.js';
 import { CODEMODE_NAMESPACE, CODEMODE_READ_TOOLS, codemodeLocalName, type CodemodeRead, type ReadTransport } from '../runtime/host-profile.js';
+import type { CallerAuthority } from '../runtime/role-policy.js';
 import { z } from '../runtime/schema.js';
 
 /**
@@ -14,8 +15,11 @@ import { z } from '../runtime/schema.js';
 /** The caller of one tool execution, as the v2 host reports it. */
 export type HiveCaller = { sessionID: string; agent: string };
 
-/** Decides whether a caller may run a Hive tool. Fails with the reason when it may not. */
-export type HiveToolGuard = (tool: string, caller: HiveCaller) => Effect.Effect<void, Tool.Error>;
+/**
+ * Decides whether a caller may run a Hive tool. Fails with the reason when it may not; otherwise succeeds with the
+ * caller's resolved authority, whose built-in role reaches the operation as `HiveInvocation.role`.
+ */
+export type HiveToolGuard = (tool: string, caller: HiveCaller) => Effect.Effect<CallerAuthority, Tool.Error>;
 
 /**
  * A Standard Schema view of an existing Zod schema, with the JSON Schema export the v2 host needs. The host only
@@ -40,7 +44,7 @@ export function standardSchema<Schema extends z.ZodType>(schema: Schema): Standa
   };
 }
 
-/** The structured result a `json` operation declares: any JSON value, as its v1 JSON presentation encodes it. */
+/** The structured result a `json` operation declares: any JSON value, as its JSON text presentation encodes it. */
 const jsonResult = standardSchema(z.json());
 
 /**
@@ -84,14 +88,19 @@ export function createHiveToolRegistrar(input: { context: Plugin.Context; readTr
 /** The v2 tool definition for one Hive operation. Exported for registration tests. */
 export function toToolInfo(name: string, operation: HiveOperation, readTransport: ReadTransport, guard: HiveToolGuard): Tool.Info {
   const execute = (args: unknown, context: Tool.Context) => guard(name, { sessionID: context.sessionID, agent: context.agent }).pipe(
-    Effect.andThen(Effect.tryPromise({
+    Effect.flatMap((authority) => Effect.tryPromise({
       // The signal aborts when the host interrupts the call, so operations with long stages can stop with it.
-      try: async (signal) => operation.execute(args, { sessionID: context.sessionID, agent: context.agent, signal }),
+      try: async (signal) => operation.execute(args, {
+        sessionID: context.sessionID,
+        agent: context.agent,
+        ...(authority.kind === 'role' ? { role: authority.role } : {}),
+        signal,
+      }),
       catch: (error) => new Tool.Error({ message: error instanceof Error ? error.message : String(error) }),
     })),
     Effect.map((result) => {
       if (operation.output === 'text') return { content: String(result) };
-      // The v1 presentation is the JSON text; the structured output is that same JSON, so both hosts agree.
+      // The text presentation is the JSON text; the structured output is that same JSON, so the two agree.
       const text = serializeHiveJson(result) ?? 'null';
       return { output: JSON.parse(text) as z.core.util.JSONType, content: text };
     }),

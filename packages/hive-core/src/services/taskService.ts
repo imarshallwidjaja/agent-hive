@@ -39,6 +39,7 @@ import {
 import { getPlanContentHash, readPlanApprovalMarker } from './planService.js';
 import { RepositoryService } from './repositoryService.js';
 import { parseRetainedCheckoutId } from './retainedCheckout.js';
+import { matchesCheckoutRepository, projectRepositories } from './repositoryName.js';
 import { resolveWorkerTaskStatusPath } from './workspaceManifest.js';
 import {
   findUnfinishedDependencyViolation,
@@ -1904,8 +1905,9 @@ export class TaskService {
   }
 
   /**
-   * A task target is one retained checkout ID; with repositories, they are exactly the target's repository. Whether
-   * the checkout exists is checked when its worker is created.
+   * A task target is one retained checkout ID; with repositories, they are exactly the target's repository, named by
+   * the target's namespace or by the ID of the repository that owns it, such as `<dirname>` for a saved `root/<slug>`.
+   * Whether the checkout exists is checked when its worker is created.
    */
   private validateTarget(target: string | undefined, repoIds: string[] | undefined, context: string): void {
     if (target === undefined) return;
@@ -1915,8 +1917,17 @@ export class TaskService {
     } catch (error) {
       throw new Error(`Invalid target in ${context}: ${(error as Error).message}`);
     }
-    if (repoIds !== undefined && (repoIds.length !== 1 || repoIds[0] !== repoId)) {
-      throw new Error(`Invalid target in ${context}: target ${target} works only in repository ${repoId}, but Repos lists ${repoIds.join(', ')}`);
+    if (repoIds === undefined || (repoIds.length === 1 && (repoIds[0] === repoId || this.ownsCheckoutNamespace(repoIds[0]!, repoId)))) return;
+    throw new Error(`Invalid target in ${context}: target ${target} works only in repository ${repoId}, but Repos lists ${repoIds.join(', ')}`);
+  }
+
+  /** Whether configured repository `repositoryId` owns checkout namespace `namespace`; an unreadable topology owns none. */
+  private ownsCheckoutNamespace(repositoryId: string, namespace: string): boolean {
+    try {
+      return projectRepositories(this.projectRoot, new RepositoryService(this.projectRoot).resolveRepositories())
+        .some((repository) => repository.id === repositoryId && matchesCheckoutRepository(repository, namespace));
+    } catch {
+      return false;
     }
   }
 

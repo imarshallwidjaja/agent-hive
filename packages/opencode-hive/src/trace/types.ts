@@ -2,9 +2,9 @@ import type { TaskTraceSummarizerConfig } from 'hive-core';
 import type { SummarizerReply } from '../task-trace-contract.js';
 
 /**
- * Host-neutral contracts between the shared forensic/recovery engine and each OpenCode generation. A source reads one
- * native session and maps what it recorded into these records; it never fakes the other generation's message shape.
- * Raw values (tool input/output/error, IDs) are passed through unchanged so guards and digests hash recorded data.
+ * Contracts between the forensic/recovery engine and the host. A source reads one native session and maps what it
+ * recorded into these records. Raw values (tool input/output/error, IDs) are passed through unchanged so guards and
+ * digests hash recorded data.
  */
 
 export const TASK_TRACE_SUMMARIZER_AGENT = '__hive_task_trace_summarizer';
@@ -19,12 +19,11 @@ export interface RecordedChild {
 }
 
 /**
- * One recorded part. `index` is the part's position in the host's own record (counting reasoning and structural
- * parts) and addresses it on reread; -1 marks a value the host records on the message itself rather than as a part.
- * `id` is the host's raw part ID, validated by the engine before it can become native identity.
+ * One recorded part. `index` is the part's position in the host's own record (counting reasoning parts) and
+ * addresses it on reread; -1 marks a value the host records on the message itself rather than as a part. `id` is the
+ * host's raw part ID, validated by the engine before it can become native identity.
  */
 export type SourcePart =
-  | { kind: 'step'; boundary: 'start' | 'finish' }
   | { kind: 'reasoning'; plaintext?: string; tokens?: number }
   | { kind: 'text'; index: number; id?: unknown; text: string; synthetic: boolean }
   | {
@@ -33,11 +32,10 @@ export type SourcePart =
     id?: unknown;
     name: string;
     status: string;
-    /** Recorded as not yet finished (v1 pending/running, v2 streaming/running). */
+    /** Recorded as not yet finished (streaming or running). */
     unresolved: boolean;
     callID?: string;
     title?: string;
-    compacted: boolean;
     input?: unknown;
     output?: unknown;
     error?: unknown;
@@ -48,16 +46,13 @@ export type SourcePart =
   | { kind: 'compaction'; index: number; id?: unknown }
   | { kind: 'unsupported'; index: number; id?: unknown; type: string };
 
+/** One recorded message: one step of the session. */
 export interface SourceMessage {
   /** Raw native message ID. */
   id?: unknown;
-  /** Raw native ID of the message this one answers, where the host records it (v1 assistant messages). */
-  parentID?: unknown;
   role?: string;
   /** The host recorded this message as finished (completed or failed). User input is recorded whole, so it is closed. */
   closed: boolean;
-  /** The host marks the message itself as a compaction summary. */
-  summary: boolean;
   /** Message-level failure; reported for assistant messages. */
   error?: unknown;
   parts: SourcePart[];
@@ -69,7 +64,7 @@ export interface SourceSnapshot {
   /** Digest of the raw records read, so any recorded change, interpreted or not, changes it. */
   digest: string;
   /** Structural records the host keeps as whole messages (turn markers, switches); counted, never indexed. */
-  structuralRecords?: number;
+  structuralRecords: number;
 }
 
 export interface TraceTarget {
@@ -157,24 +152,23 @@ export interface SummarizerHost {
   /** Metadata of the selected model. Undefined means the model is not found; throws when the lookup fails. */
   modelMetadata(model: ModelSelection, signal: AbortSignal): Promise<ModelMetadata | undefined>;
   /**
-   * Names, before `create` runs, the session the next `create` will make. A host whose create can persist the session
-   * before it returns the ID (so an interruption in between loses the ID) provides this; the engine owns the named
-   * session from then on and removes it whatever happens to the create. Other hosts omit it.
+   * Names, before `create` runs, the session the next `create` will make. The host can persist a session before its
+   * create returns the ID, so the engine owns the named session from then on and removes it whatever happens to the
+   * create.
    */
-  allocateSessionID?(): string;
-  /** Creates an ephemeral session and returns its ID; throws when no session was created. `id` is the allocated ID. */
-  create(title: string, selection: SummarizerSelection, signal: AbortSignal, id?: string): Promise<string>;
+  allocateSessionID(): string;
+  /** Creates the ephemeral session `id` names and returns its ID; throws when no session was created. */
+  create(title: string, selection: SummarizerSelection, signal: AbortSignal, id: string): Promise<string>;
+  /** Generates one reply. The generation stops with its request signal. */
   generate(sessionID: string, stage: SummarizerStage, selection: SummarizerSelection, signal: AbortSignal): Promise<SummarizerReply>;
-  /** Stops an interrupted generation. A host whose generation stops with its request signal omits this. */
-  abort?(sessionID: string, signal: AbortSignal): Promise<boolean>;
   /** True only when the host confirms the session is gone (removed, or never created). */
   remove(sessionID: string, signal: AbortSignal): Promise<boolean>;
 }
 
 export interface TraceCaller {
   sessionID: string;
-  /** The agent the host named for the invoking tool call; v2 supplies it, v1 does not. */
+  /** The agent the host named for the invoking tool call, when it named one. */
   agent?: string;
-  /** Ordinary v1 reads omit cancellation; v2 reads and recovery on either host supply it. */
-  abort?: AbortSignal;
+  /** Cancels the read or recovery. */
+  abort: AbortSignal;
 }

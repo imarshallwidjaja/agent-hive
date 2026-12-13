@@ -94,8 +94,7 @@ export function succeeded(result: ApiResult): boolean {
   return result.outcome === 'response' && result.status !== null && result.status >= 200 && result.status < 300;
 }
 
-/** The `data` member of a v2 envelope, or the body itself on v1; `undefined` when an envelope is expected but absent. */
+/** The `data` member of the host's response envelope; `undefined` when the envelope is absent. */
 export function payload(host: string, body: Json): Json {
-  if (host === 'v1') return body;
   return body && typeof body === 'object' && !Array.isArray(body) && 'data' in body ? body.data : undefined;
 }

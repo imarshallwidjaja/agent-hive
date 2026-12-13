@@ -121,13 +121,13 @@ export function registerBackground(input: { context: Plugin.Context; registrar: 
 
   return registrar.register({
     hive_background_status: {
-      description: 'Inspect the calling session\'s direct subagent children live. Without sessionID it lists the children that still have work running (a job of the child or its descendants, or an active execution); includeSettled also lists the rest. With sessionID it reads whether that child\'s whole session tree has settled: no job, no queued inbox input and no active execution under it. Feature, task and run filters match the binding Hive wrote when it dispatched the child; with sessionID, a child whose binding does not match them returns reason scope_mismatch. Each answer is a sample at the time of the call; when the live reads are unavailable, the children are still listed and the result says what could not be checked. Call it when a child\'s liveness is uncertain, for example after an interrupted run, a timeout or a restart.',
+      description: 'Sample direct children in this location when liveness is uncertain. Settlement requires no jobs, queued input or active execution throughout the subtree. Inspect unavailable reads; binding filter mismatch returns scope_mismatch.',
       args: {
-        sessionID: z.string().optional().describe('One direct child to read in full. Omitted, every direct child of the calling session in this location is considered.'),
+        sessionID: z.string().optional().describe('Direct child ID; omit to list active children.'),
         feature: z.string().optional().describe('Only children Hive bound to this feature.'),
         task: z.string().optional().describe('Only children Hive bound to this task folder.'),
         adHocRunId: z.string().optional().describe('Only children Hive bound to this ad-hoc run.'),
-        includeSettled: z.boolean().optional().describe('Without sessionID, also list the children with no observed work.'),
+        includeSettled: z.boolean().optional().describe('Without sessionID, also list children with no observed work; pass sessionID to check full subtree settlement.'),
       },
       output: 'json',
       execute: async (args: { sessionID?: string } & ChildScope & { includeSettled?: boolean }, invocation) => {
@@ -173,7 +173,7 @@ export function registerBackground(input: { context: Plugin.Context; registrar: 
       },
     },
     hive_background_cancel: {
-      description: `Interrupt one direct subagent child of the calling session in this location, with resume disabled. ${NOT_STOPPED} When the host had no active execution to interrupt, the result also reads whether the child's tree has settled.`,
+      description: 'Interrupt a direct child here without resume. Shell commands and descendant jobs can survive and wake it; confirm settlement before overlapping work.',
       args: {
         sessionID: z.string().min(1).describe('The direct child session to interrupt.'),
         reason: z.string().optional().describe('Why the child is stopped, for the record of this call.'),

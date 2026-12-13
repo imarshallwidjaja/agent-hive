@@ -1,0 +1,7 @@
+{
+  "id": "small-query-parser",
+  "stratum": "small",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 360,
+  "description": "Repair parseQuery for form-encoded query strings."
+}

@@ -302,7 +302,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Legacy field kept for config compatibility. Native skill visibility is controlled by OpenCode skills.paths registration and disableSkills, not by per-agent skills allowlists."
+          "description": "Legacy field kept for config compatibility. Hive adds its bundled skills to the native OpenCode skill catalog, minus disableSkills; per-agent skills allowlists change nothing."
         },
         "autoLoadSkills": {
           "type": "array",
@@ -336,7 +336,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Legacy field kept for config compatibility. Native skill visibility is controlled by OpenCode skills.paths registration and disableSkills, not by per-agent skills allowlists."
+          "description": "Legacy field kept for config compatibility. Hive adds its bundled skills to the native OpenCode skill catalog, minus disableSkills; per-agent skills allowlists change nothing."
         },
         "autoLoadSkills": {
           "type": "array",
@@ -372,7 +372,7 @@
             "approach-advisor",
             "vulnerability-reviewer"
           ],
-          "description": "Built-in Hive agent to inherit prompt/tools/permissions from"
+          "description": "Built-in Hive agent whose prompt and tool authority this agent inherits"
         },
         "description": {
           "type": "string",

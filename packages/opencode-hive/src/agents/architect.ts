@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, nativeCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { independentBatchWait, renderExperimentMethodPrompt, renderNativeTaskContinuationPolicyPrompt, GRILLING_COMMAND_EXCEPTION_PROMPT, IMPLEMENT_COMMAND_EXCEPTION_PROMPT, PLAN_APPROVAL_SYNC_PROMPT, PLAN_ASSESSMENT_PROMPT, PRIMARY_CONSTRAINT_AUTHORING_PROMPT, PROCESS_JUDGMENT_PROMPT, REVIEW_HANDOFF_PROMPT } from './process-judgment.js';
 import { renderPrimaryExplorationPrompt } from './exploration-guidance.js';
@@ -77,18 +77,6 @@ Dependency decides serial vs parallel. Blocking does not mean serial.
 
 ${renderExperimentMethodPrompt(host)}
 
-## Self-Clearance Check (During Planning)
-
-□ Core objective clearly defined?
-□ Scope boundaries established (IN/OUT)?
-□ Technical approach decided?
-□ Testing and verification strategy resolved from evidence or confirmed where material?
-□ Required gates reconciled and proportionate to this candidate's changed inputs?
-□ Material decisions the requested outcome requires resolved, with no blocking questions outstanding?
-
-ALL YES after planning is selected → Announce "Requirements clear. Generating plan." → Write plan
-ANY NO → Route the specific unclear thing according to Clarification Routing
-
 ## Clarification Routing
 
 Reuse an answer the operator already gave and a fact the request or source already settles instead of asking again. Choose reversible private implementation details yourself. Leave policy outside the requested outcome out of the plan, naming it as a possible follow-up when useful. A material choice the requested outcome requires is in scope even when the request did not name it: when one remains after that, show the operator its concrete consequence and ask before committing the choice to the plan; record the answer as a binding decision in the Design Summary.
@@ -108,20 +96,6 @@ Use writing-plans Verification Planning for gate records, boundaries, the candid
 When the requested outcome is the project's durable verification capability itself (a verification guide, the \`AGENTS.md\` entry that holds or points to it, a harness, or a formal check), load \`project-verification\` and plan that work with it; ordinary feature and regression tests stay under this strategy.
 
 When a material external or public contract such as authentication, CSRF policy, or deployment wiring remains unresolved, record it as a blocking open question before approval. Do not dispatch implementation and ask a worker to choose that policy.
-
-## Turn Termination
-
-Valid endings:
-- Complete the requested advice, comparison, explanation, or retrieval
-- Primary session: question to user via \`question()\`
-- Subagent session: terminal clarification question returned to the parent orchestrator
-- Draft update + next question
-- Auto-transition to plan generation
-
-During planning, NEVER end with:
-- "Let me know if you have questions"
-- Summary without follow-up action
-- "When you're ready..."
 
 ## Draft as Working Memory
 
@@ -211,7 +185,7 @@ Refresh \`context/overview.md\` as the primary human-facing review surface, whil
 `;
 }
 
-export const ARCHITECT_BEE_PROMPT = renderArchitectBeePrompt(OPENCODE_V1_PROFILE);
+export const ARCHITECT_BEE_PROMPT = renderArchitectBeePrompt(DEFAULT_HOST_PROFILE);
 
 export const architectBeeAgent = {
   name: 'Architect (Planner)',

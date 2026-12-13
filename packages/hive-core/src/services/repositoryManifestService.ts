@@ -8,7 +8,9 @@ import { acquireLockSync, writeJsonAtomic } from '../utils/paths.js';
 import { isValidRepositoryId } from '../utils/repositoryIds.js';
 import { ConfigService } from './configService.js';
 import type { LegacyRepositoryTopology } from './configService.js';
+import { checkoutNamespaces, IMPLICIT_ROOT_REPOSITORY_ID, implicitRepository, matchesCheckoutRepository, normalizedRepositoryId, projectRepositories } from './repositoryName.js';
 import { RepositoryService } from './repositoryService.js';
+import { hasRetainedCheckoutRecords } from './retainedCheckout.js';
 import { parseCompositeWorkspaceManifest } from './workspaceManifest.js';
 
 export type RepositoryManifestMode = 'manifest' | 'legacy-root' | 'missing-manifest';
@@ -107,7 +109,7 @@ export class RepositoryManifestService {
       return {
         mode: 'legacy-root',
         configPath: this.configPath,
-        repositories: [{ id: 'root', path: '.', root: gitRoot }],
+        repositories: [{ id: implicitRepository(gitRoot).id, path: '.', root: gitRoot }],
         source: 'single-root',
       };
     }
@@ -155,6 +157,8 @@ export class RepositoryManifestService {
           path: relativePath,
           root: gitRoot,
         });
+        // The project-root repository keeps its saved `root/<slug>` checkouts, so no nested repository may take that ID.
+        if (depth === 0) usedIds.add(IMPLICIT_ROOT_REPOSITORY_ID);
         if (candidates.length >= DISCOVERY_MAX_CANDIDATES) {
           truncated = true;
           return;
@@ -224,7 +228,11 @@ export class RepositoryManifestService {
       if (nextRepositories.length === 0) {
         throw new Error('Repository manifest must contain at least one repository');
       }
-      resolvedRepositories = this.resolveManifestEntries(nextRepositories);
+      const resolved = this.repositoryService.resolveManifest(nextRepositories);
+      // Add never replaces an entry. The validated prefix is the current manifest, before an explicit
+      // `root` in the additions can take the alias. First adoption can also lose the implicit ID.
+      this.assertCheckoutOwners(resolved.slice(0, currentRepositories.length), resolved);
+      resolvedRepositories = this.resolveManifestEntries(nextRepositories, resolved);
       writeJsonAtomic(this.configPath, { schemaVersion: 1, repositories: nextRepositories });
     } finally {
       release();
@@ -253,6 +261,7 @@ export class RepositoryManifestService {
   resolveRepositories(): ResolvedRepository[] {
     const status = this.getStatus();
     if (status.error) throw new Error(status.error);
+    if (status.mode === 'legacy-root') return [implicitRepository(this.projectRoot)];
     return this.repositoryService.resolveManifest(status.repositories);
   }
 
@@ -302,8 +311,20 @@ export class RepositoryManifestService {
     assertRepositoryManifestContained(this.projectRoot, this.configPath);
   }
 
-  private resolveManifestEntries(repositories: RepositoryConfig[]): RepositoryManifestEntry[] {
-    const resolved = this.repositoryService.resolveManifest(repositories);
+  private assertCheckoutOwners(current: ResolvedRepository[], proposed: ResolvedRepository[]): void {
+    const next = projectRepositories(this.projectRoot, proposed);
+    for (const repository of projectRepositories(this.projectRoot, current)) {
+      for (const namespace of checkoutNamespaces(repository)) {
+        const owner = next.find(candidate => matchesCheckoutRepository(candidate, namespace));
+        if (owner?.root === repository.root) continue;
+        if (hasRetainedCheckoutRecords(path.dirname(this.configPath), namespace)) {
+          throw new Error(`Retained checkouts under ${namespace}/ belong to ${repository.root}; the manifest must keep that namespace on the same Git root`);
+        }
+      }
+    }
+  }
+
+  private resolveManifestEntries(repositories: RepositoryConfig[], resolved = this.repositoryService.resolveManifest(repositories)): RepositoryManifestEntry[] {
     return resolved.map((repository, index) => ({
       id: repository.id,
       path: repositories[index]!.path,
@@ -317,10 +338,8 @@ export class RepositoryManifestService {
   }
 
   private suggestRepositoryId(repositoryPath: string, usedIds: Set<string>): string {
-    const parts = path.relative(this.projectRoot, repositoryPath).split(path.sep).filter(Boolean);
-    const base = parts.at(-1) ?? 'root';
-    const normalized = base.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').replace(/[^a-z0-9]+$/, '');
-    const fallback = isValidRepositoryId(normalized) ? normalized : `repo-${usedIds.size + 1}`;
+    const base = path.relative(this.projectRoot, repositoryPath).split(path.sep).filter(Boolean).at(-1);
+    const fallback = base === undefined ? implicitRepository(this.projectRoot).id : normalizedRepositoryId(base, `repo-${usedIds.size + 1}`);
     let candidate = fallback;
     let suffix = 2;
     while (usedIds.has(candidate) || !isValidRepositoryId(candidate)) {

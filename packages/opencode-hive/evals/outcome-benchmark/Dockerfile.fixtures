@@ -1,0 +1,11 @@
+FROM node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
+RUN npm install --prefix /opt/fixtures/tools bun@1.2.19 pnpm@11.5.0
+COPY prepare-fixture.sh /tmp/prepare-fixture.sh
+COPY tasks/ /tmp/task-config/
+# A seed omits the upstream entries its task.json lists under fixture.remove. Hono's list holds five test files outside
+# src/router/trie-router and src/hono.test.ts that embed sample JWTs: the credential scan that rejects a contaminated
+# seed before a trial matches those tokens, and the task's tests never read the files. YAML's list holds its three
+# submodule links, which have no content in a seed.
+RUN for config in /tmp/task-config/*/task.json; do sh /tmp/prepare-fixture.sh "$config" || exit 1; done \
+ && chmod -R a+rX /opt/fixtures /opt/fixtures-seeds

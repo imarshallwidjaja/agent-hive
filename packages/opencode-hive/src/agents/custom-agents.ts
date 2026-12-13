@@ -1,6 +1,5 @@
 import type { CustomAgentBase, ResolvedCustomAgentConfig } from 'hive-core';
-
-type PermissionAction = 'allow' | 'ask' | 'deny';
+import type { PermissionRule } from '../runtime/role-policy.js';
 
 /** A registered agent's settings. `model` and `variant` are present only when Hive configuration chose them. */
 export type RuntimeSubagentConfig = {
@@ -9,14 +8,13 @@ export type RuntimeSubagentConfig = {
   mode: 'subagent';
   description: string;
   prompt?: string;
-  permission?: Record<string, PermissionAction | Record<string, PermissionAction>>;
+  permission: PermissionRule[];
 };
 
 type BuildCustomSubagentsInput = {
   customAgents: Record<string, ResolvedCustomAgentConfig>;
   baseAgents: Partial<Record<CustomAgentBase, RuntimeSubagentConfig>>;
   baseRuntimePrompts?: Partial<Record<CustomAgentBase, string>>;
-  autoLoadSkillAppendices?: Record<string, string>;
   registerRuntimePrompt?: (agentName: string, prompt: string) => void;
 };
 
@@ -24,7 +22,6 @@ export function buildCustomSubagents({
   customAgents,
   baseAgents,
   baseRuntimePrompts = {},
-  autoLoadSkillAppendices = {},
   registerRuntimePrompt,
 }: BuildCustomSubagentsInput): Record<string, RuntimeSubagentConfig> {
   const derived: Record<string, RuntimeSubagentConfig> = {};
@@ -35,13 +32,10 @@ export function buildCustomSubagents({
       continue;
     }
 
-    const autoLoadSkillAppendix = autoLoadSkillAppendices[agentName] ?? '';
     const baseRuntimePrompt = baseRuntimePrompts[customConfig.baseAgent];
-    const prompt = baseRuntimePrompt === undefined && baseAgent.prompt !== undefined
-      ? baseAgent.prompt + autoLoadSkillAppendix
-      : undefined;
+    const prompt = baseRuntimePrompt === undefined ? baseAgent.prompt : undefined;
     if (baseRuntimePrompt !== undefined) {
-      registerRuntimePrompt?.(agentName, baseRuntimePrompt + autoLoadSkillAppendix);
+      registerRuntimePrompt?.(agentName, baseRuntimePrompt);
     }
 
     // The resolved custom configuration already carries any model and variant inherited from its Hive base role.

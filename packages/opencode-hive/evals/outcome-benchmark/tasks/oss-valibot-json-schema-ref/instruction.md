@@ -1,0 +1,1 @@
+Fix the JSON Schema converter's local `$ref` values for named definitions. Encode each literal `~` as `~0` and each `/` as `~1` in the JSON Pointer token. Encode repeated occurrences and combinations, including an original `~1`. Keep the original definition key in `$defs`, and leave simple names unchanged. Run the converter tests and commit the change on `main`.

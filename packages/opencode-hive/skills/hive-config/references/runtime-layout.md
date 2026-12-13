@@ -10,7 +10,7 @@ Everything below is relative to the project root, the directory that holds `.hiv
 ├── repositories.json          optional multi-repo manifest
 ├── checkouts/<repoId>/<slug>.json  retained checkout record
 ├── checkouts/<repoId>/<slug>/      managed retained checkout, when managed
-├── sessions.json              session bindings, selected feature route, session constraints (OpenCode v1)
+├── sessions.json              session bindings an earlier OpenCode v1 host wrote; the plugin no longer writes it
 ├── runtime/opencode-v2/       OpenCode v2 owner: sessions.json
 ├── worklogs/sessions/<owner>/<sha256(sessionId)>.json  per-session Worklog for ad-hoc work
 ├── explorations/active/<id>.json  exploration frontier still accepting updates (`hive_explore_update`)
@@ -103,26 +103,15 @@ Before its first workspace or Git mutation, a create, merge, remove or cleanup w
 
 ## Sessions and constraints
 
-Each native host owns a separate session store, so identical session IDs under different owners are different records. `.hive/sessions.json` belongs to OpenCode v1; OpenCode v2 uses the same file name under `.hive/runtime/opencode-v2/`. An absent v2 store is empty, not a lost copy of v1. Read the store of the host you are investigating.
+Each native host owns a separate session store, so identical session IDs under different owners are different records. The plugin reads and writes `.hive/runtime/opencode-v2/sessions.json`; `.hive/sessions.json` holds only what an earlier OpenCode v1 host wrote. An absent v2 store is empty, not a lost copy of the v1 one.
 
-<!-- hive-host opencode-v1 -->
-The session index is `.hive/sessions.json`.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 The session index is `.hive/runtime/opencode-v2/sessions.json`.
-<!-- /hive-host -->
 It holds canonical session bindings: selected feature route (`featureName`, where explicit `null` means featureless), parent session, task folder, and session constraints as `standingConstraintEntries` with a `standingConstraintsRevision`. A record from an earlier version may hold only a flattened `standingConstraints` string, which reads as one `legacy` entry; the next constraint write replaces it with entries. Feature constraints live in the feature's `constraints.json`. The session index is not a trace source.
 
 If the session index is not valid JSON, or its root is not an object with a `sessions` array (for example a literal `null` or `{}`), the first recovery-capable read or update of it copies the bytes to a `sessions.json.corrupt-<timestamp>` sibling in the same directory and writes `{ "sessions": [] }`; an update then writes its own change on top. That discards every saved route and standing constraint. Triggers include:
 
-<!-- hive-host opencode-v1 -->
-- The host's `chat.message` hook, which records the session whenever a message carries an agent. The file is left holding only that one session.
-- Route resolution in any feature-scoped tool called without an explicit `feature`, such as `hive_status()`, as well as feature selection, constraint tools, and native `task()` dispatch, which captures the route.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - Any host event on which the adapter records a session binding for an agent. The file is left holding only the sessions recorded since the reset.
 - Route resolution in any feature-scoped tool called without an explicit `feature`, such as `hive_status()`, as well as feature selection, constraint tools, and native `subagent()` dispatch, which captures the route.
-<!-- /hive-host -->
 
 Direct file reads, `peekGlobal`, `peekListGlobal`, and the VS Code standing-constraints inspector never reset the index; they report a malformed index as unreadable and leave it unchanged, without a lock or backup. Some runtime binding checks also use `peekGlobal` and `peekListGlobal`.
 
@@ -130,7 +119,7 @@ So read the session index directly, with a shell or file read, before any sessio
 
 ## Live subagent children
 
-Hive keeps no record of background subagent launches. On OpenCode v2, `hive_background_status` and `hive_background_cancel` read and interrupt the calling session's direct children live and write no `.hive` file; on OpenCode v1 both return `unsupported_on_host`. An interruption or an error or cancellation report does not prove a worker or its backgrounded shell commands stopped.
+Hive keeps no record of background subagent launches. `hive_background_status` and `hive_background_cancel` read and interrupt the calling session's direct children live and write no `.hive` file. An interruption or an error or cancellation report does not prove a worker or its backgrounded shell commands stopped.
 
 ## Integrity signals
 

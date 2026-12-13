@@ -1,6 +1,6 @@
 ---
 name: test-quality
-description: Use when reviewing changed assertions, test coverage claims, or duplicate tests; adding or changing a behavior test in implementation work; auditing a repository test suite; or pruning weak or redundant tests when explicitly asked.
+description: Use when reviewing weak assertions or flaky tests, or when explicitly asked to audit a suite or prune duplicate tests. Adding a straightforward regression test alone does not trigger it; a role rule that requires it for a test's author still applies.
 ---
 
 # Test quality

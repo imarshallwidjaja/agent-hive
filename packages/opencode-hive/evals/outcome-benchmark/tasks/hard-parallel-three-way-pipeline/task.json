@@ -1,0 +1,8 @@
+{
+  "id": "hard-parallel-three-way-pipeline",
+  "stratum": "hard",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 480,
+  "description": "Integrate authentication, sliding-window limits and redacted audit events.",
+  "requireAddedTests": true
+}

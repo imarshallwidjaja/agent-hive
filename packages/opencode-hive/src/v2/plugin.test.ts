@@ -66,6 +66,14 @@ async function activate(context: Plugin.Context) {
 }
 
 describe('v2 adapter activation', () => {
+  it('exports one module whose only entry is the synchronous v2 effect', () => {
+    expect(Object.keys(plugin).sort()).toEqual(['effect', 'id']);
+    expect(plugin.id).toBe('oc-arkive');
+    const effect: any = plugin.effect({ location: { directory: '/tmp/unused' } } as any);
+    expect(effect).not.toBeInstanceOf(Promise);
+    expect(typeof effect.then).toBe('undefined');
+  });
+
   it('registers the identity rpc on activation and answers with its own nonce and location', async () => {
     const directory = projectDir();
     const { context, registrations } = fakeContext(directory);

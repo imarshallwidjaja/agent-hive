@@ -1,0 +1,19 @@
+{
+  "id": "oss-valibot-json-schema-ref",
+  "stratum": "real-oss",
+  "verifyMode": "committed-main",
+  "fixture": {
+    "repository": "https://github.com/open-circle/valibot.git",
+    "parent": "15456191987609ead4944106b97a698a863ae4f4",
+    "manager": "pnpm",
+    "package": "packages/to-json-schema",
+    "vitest": { "alias": { "valibot": "library/src/index.ts" } }
+  },
+  "timeoutSeconds": 720,
+  "verifierTimeoutSeconds": 180,
+  "maxArchiveBytes": 100663296,
+  "testCommand": ["vitest", "src/functions/toJsonSchema", "src/converters/convertSchema"],
+  "hiddenCommand": ["bun"],
+  "minHiddenPassCount": 4,
+  "minPublicPassCount": 101
+}

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -231,7 +231,7 @@ describe('v2 native dispatch', () => {
     services.sessionService.addStandingConstraint('parent', 'Use blocking calls only.');
     services.featureConstraintService.add('alpha', 'Public APIs only.');
 
-    const authored = 'Hive task: 01-build\nBuild it.\n\n<!-- hive-route-snapshot:start -->\n## Hive route snapshot\nstale\n<!-- hive-route-snapshot:end -->';
+    const authored = 'Hive task: 01-build\nBuild it.';
     const exit = await host.call('parent', { agent: 'forager-worker', prompt: authored });
     expect(Exit.isSuccess(exit)).toBe(true);
 
@@ -239,11 +239,9 @@ describe('v2 native dispatch', () => {
     expect(admission.boundParent).toBe('parent');
     expect(admission.boundFeature).toBe('alpha');
     expect(admission.boundConstraints).toContain('Use blocking calls only.');
-    // Hive composed the parent's own prompt, without the stale footer, and the brief; the host prefix comes after.
+    // Hive composed the parent's own prompt and the brief; the host prefix comes after.
     expect(host.nativeInputs[0].prompt.startsWith('Hive task: 01-build\nBuild it.\n\n<!-- hive-task-brief:start -->\n## Hive task brief\n')).toBe(true);
     expect(admission.text.startsWith('You are a subagent spawned by another session.\nHive task: 01-build')).toBe(true);
-    expect(admission.text).not.toContain('\nstale\n');
-    expect(admission.text).not.toContain('hive-route-snapshot');
     expect(admission.text).not.toContain('Use blocking calls only.');
     expect(admission.text).toContain('Task: 01-build - Build (pending)');
     // The route, constraints and task reach the child as its instruction entry, written before its prompt.
@@ -473,6 +471,43 @@ describe('v2 native dispatch', () => {
     // Each child's instruction entry names the same association; an unresolved marker names none.
     const bindingLine = (n: number) => host.entries.get(`child-${n}`)!.get(HIVE_SESSION_INSTRUCTION_KEY)!.toString().split('\n')[2];
     expect([1, 3, 5].map(bindingLine)).toEqual(['Task: 01-build', 'Ad-hoc run: run-1', '']);
+  });
+
+  it('shows each dispatched child in the VS Code Repositories & Work view under the worker its marker names', async () => {
+    const { root, services, host } = await setup();
+    git(root, 'init', '-b', 'main');
+    fs.writeFileSync(path.join(root, '.gitignore'), '.hive/\n');
+    git(root, 'add', '.');
+    git(root, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-m', 'test: base');
+    // The worker is placed under the indexed directory name while the route, and so the child's binding, names the
+    // logical feature: the view must still join them.
+    await services.worktreeService.create('01_alpha', '01-build');
+    await services.adhocService().create({ runId: 'run-1' });
+    services.sessionService.setFeatureRoute('parent', 'alpha');
+    for (const [callID, input] of [
+      ['call-task', { agent: 'forager-worker', prompt: 'Hive task: 01-build\nBuild it.' }],
+      ['call-run', { agent: 'forager-worker', prompt: 'Hive run: run-1' }],
+      ['call-none', { agent: 'forager-worker', prompt: 'Continue.' }],
+    ] as const) expect(Exit.isSuccess(await host.call('parent', input, callID))).toBe(true);
+    const [taskChild, runChild] = host.admissions.map((admission) => admission.child);
+
+    // The view reads the files the plugin wrote; it shares no state with the activation above.
+    const { vscodeTestDouble } = await import('../../../vscode-hive/src/test/vscodeTestDouble.ts');
+    mock.module('vscode', () => vscodeTestDouble);
+    const { RepositoryWorkProvider } = await import('../../../vscode-hive/src/providers/repositoryWorkProvider.ts');
+    const provider = new RepositoryWorkProvider(root);
+    const activity = new Map<string, string[]>();
+    const walk = async (element?: any): Promise<void> => {
+      for (const row of await provider.getChildren(element)) {
+        if (row.id.startsWith('worker:')) activity.set(String(row.label), (await provider.getChildren(row)).map((child: any) => String(child.label)));
+        else if (row.collapsibleState !== 0 && !row.id.endsWith('/other-branches')) await walk(row);
+      }
+    };
+    await walk();
+    expect([...activity.keys()].sort()).toEqual(['01-build', 'run-1']);
+    expect(activity.get('01-build')).toContain(`Session ${taskChild}`);
+    expect(activity.get('run-1')).toContain(`Session ${runChild}`);
+    for (const [worker, rows] of activity) expect(rows.filter((label) => label.startsWith('Session ')), worker).toHaveLength(1);
   });
 
   it('keeps a continued child on its own project, feature and task or run, and refuses a follow-up for another', async () => {
@@ -1065,9 +1100,8 @@ describe('v2 native dispatch', () => {
     services.sessionService.setFeatureRoute('parent', 'alpha');
     expect(Exit.isSuccess(await host.call('parent', { agent: 'forager-worker', prompt: 'Hive task: 01-build' }))).toBe(true);
     expect(host.admissions[0]).toMatchObject({ boundParent: 'parent', boundFeature: 'alpha' });
-    // The production activation writes the child's route entry at the barrier, so the prompt carries no footer.
+    // The production activation writes the child's route entry at the barrier.
     expect(host.admissions[0].instructions).toContain('"featureRoute":{"selected":true,"feature":"alpha"}');
-    expect(host.admissions[0].text).not.toContain('hive-route-snapshot');
 
     // Another plugin's hook, registered after Hive's, injects a model into the call; the wrapper sees the final input.
     expect(host.beforeHooks.length).toBeGreaterThan(0);

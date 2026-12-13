@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { renderReviewGroundingPrompt } from './review-grounding.js';
 
@@ -80,4 +80,4 @@ State the key assumption or constraint when it affects the answer, evaluate the 
 Drop optional sections when the answer is simple; keep Review Basis. Be concise and specific. Do not return \`OKAY\` or \`REJECT\`; this is not a review gate.`;
 }
 
-export const APPROACH_ADVISOR_PROMPT = renderApproachAdvisorPrompt(OPENCODE_V1_PROFILE);
+export const APPROACH_ADVISOR_PROMPT = renderApproachAdvisorPrompt(DEFAULT_HOST_PROFILE);

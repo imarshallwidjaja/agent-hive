@@ -6,6 +6,9 @@ import { isValidRepositoryId } from '../utils/repositoryIds.js';
 import { assertRepositoryManifestContained, canonicalProjectRoot, parseProjectRepositoryManifest, projectRootsMatch } from '../utils/repositoryConfig.js';
 import { ConfigService } from './configService.js';
 
+import { implicitRepository } from './repositoryName.js';
+import type { CheckoutRepository } from './repositoryName.js';
+
 export class RepositoryService {
   private readonly projectRoot: string;
 
@@ -20,7 +23,7 @@ export class RepositoryService {
     return isValidRepositoryId(id);
   }
 
-  resolveRepositories(): ResolvedRepository[] {
+  resolveRepositories(): CheckoutRepository[] {
     const localManifestPath = path.join(this.projectRoot, '.hive', 'repositories.json');
     assertRepositoryManifestContained(this.projectRoot, localManifestPath);
     if (fs.existsSync(localManifestPath)) {
@@ -46,7 +49,7 @@ export class RepositoryService {
       throw new Error(`Repository manifest is required because project root is not a git repository: ${resolvedProjectRoot}`);
     }
 
-    return [{ id: 'root', path: resolvedProjectRoot, root: gitRoot }];
+    return [implicitRepository(resolvedProjectRoot)];
   }
 
   resolveManifest(manifest: RepositoryConfig[]): ResolvedRepository[] {

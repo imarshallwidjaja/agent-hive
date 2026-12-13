@@ -5,10 +5,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import matter from 'gray-matter';
-import type { HostProfile } from '../runtime/host-profile.js';
-import { renderHostMarkdown, renderStagedHostMarkdown } from './host-renderer.js';
-
-const DEFAULT_URL_FETCH_TIMEOUT_MS = 1500;
 
 export interface ParsedNativeSkill {
   name: string;
@@ -24,50 +20,19 @@ export interface PreparedHiveSkill {
   materializedDir: string;
 }
 
-export interface PreparedNativeSkill {
-  name: string;
-  description: string;
-  content: string;
-  source: string;
-}
-
 export interface PreparedNativeHiveSkills {
   materializedPath?: string;
   skillsByName: Map<string, PreparedHiveSkill>;
-  nativeSkillsByName: Map<string, PreparedNativeSkill>;
-  skillPaths: string[];
-  skipped: Array<{ name: string; reason: 'disabled' | 'conflict' | 'url-scan-incomplete'; source?: string }>;
-  urlScanComplete: boolean;
+  skipped: Array<{ name: string; reason: 'disabled' }>;
 }
 
 export interface PrepareNativeHiveSkillsInput {
-  /** The host the bundled skills are rendered for; its sections are kept and every other host's are removed. */
-  host: HostProfile;
-  /**
-   * The host's live skill catalog decides between a bundled skill and a user skill of the same name or id, so no
-   * bundled skill is withheld for a user skill found on disk. OpenCode v2 sets this: it applies user skill sources
-   * after plugin transforms and Hive reads its effective catalog, while a filesystem scan cannot see which sources the
-   * host actually loads (a server started without project or global configuration loads none of those found here).
-   */
-  hostResolvesShadows?: boolean;
-  directory: string;
-  worktree: string;
   packagedSkillsDir?: string;
   moduleUrl?: string | URL;
   disableSkills?: string[];
-  opencodeConfig?: {
-    skills?: {
-      paths?: string[];
-      urls?: string[];
-    };
-  };
   env?: Record<string, string | undefined>;
   homeDir?: string;
-  fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-  urlFetchTimeoutMs?: number;
-  logger?: {
-    warn: (message: string) => void;
-  };
+  logger?: Logger;
 }
 
 type Logger = {
@@ -208,91 +173,12 @@ function getHomeDir(input: PrepareNativeHiveSkillsInput): string {
   return input.homeDir ?? input.env?.HOME ?? process.env.HOME ?? os.homedir();
 }
 
-function isTruthyEnv(value: string | undefined): boolean {
-  if (value === undefined) {
-    return false;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return normalized !== '' && normalized !== '0' && normalized !== 'false' && normalized !== 'no';
-}
-
-function isHiveManagedSkillsPath(
-  candidatePath: string,
-  generatedRoot: string,
-  legacyGeneratedRoot: string,
-): boolean {
-  const resolved = path.resolve(candidatePath);
-  return [generatedRoot, legacyGeneratedRoot].some(
-    (root) => resolved === root || resolved.startsWith(`${root}${path.sep}`),
-  );
-}
-
-function resolveConfiguredSkillPath(rawPath: string, directory: string, homeDir: string): string {
-  const expanded = rawPath.startsWith('~/') ? path.join(homeDir, rawPath.slice(2)) : rawPath;
-  return path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(directory, expanded);
-}
-
-function walkUpDirectories(start: string, stop: string): string[] {
-  const directories: string[] = [];
-  let current = path.resolve(start);
-  const stopDir = path.resolve(stop);
-
-  while (true) {
-    directories.push(current);
-    if (current === stopDir) {
-      break;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-
-  return directories;
-}
-
 async function isDirectory(dirPath: string): Promise<boolean> {
   try {
     return (await fsp.stat(dirPath)).isDirectory();
   } catch {
     return false;
   }
-}
-
-async function scanSkillMarkdownFiles(rootDir: string): Promise<string[]> {
-  if (!(await isDirectory(rootDir))) {
-    return [];
-  }
-
-  const matches: string[] = [];
-  const queue = [rootDir];
-
-  while (queue.length > 0) {
-    const currentDir = queue.pop()!;
-    const entries = await fsp.readdir(currentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        queue.push(fullPath);
-        continue;
-      }
-      if (entry.isFile() && entry.name === 'SKILL.md') {
-        matches.push(fullPath);
-      }
-    }
-  }
-
-  return matches.sort(compareCodeUnits);
-}
-
-async function scanOpenCodeSkillDirs(opencodeDir: string): Promise<string[]> {
-  const matches = await Promise.all([
-    scanSkillMarkdownFiles(path.join(opencodeDir, 'skills')),
-    scanSkillMarkdownFiles(path.join(opencodeDir, 'skill')),
-  ]);
-  return matches.flat();
 }
 
 async function readBundledSkills(packagedSkillsDir: string, logger: Logger): Promise<BundledSkillSource[]> {
@@ -329,57 +215,6 @@ async function readBundledSkills(packagedSkillsDir: string, logger: Logger): Pro
   return skills.sort((left, right) => compareCodeUnits(left.directoryName, right.directoryName));
 }
 
-function setNativeSkill(
-  nativeSkillsByName: Map<string, PreparedNativeSkill>,
-  source: string,
-  parsed: ParsedNativeSkill,
-): void {
-  nativeSkillsByName.set(parsed.name, {
-    name: parsed.name,
-    description: parsed.description,
-    content: parsed.content,
-    source,
-  });
-}
-
-async function addNativeSkill(
-  skillPath: string,
-  nativeSkillsByName: Map<string, PreparedNativeSkill>,
-  logger: Logger,
-): Promise<void> {
-  try {
-    const content = await fsp.readFile(skillPath, 'utf8');
-    const parsed = parseNativeSkillMarkdown(skillPath, content, logger);
-    if (!parsed) {
-      return;
-    }
-    setNativeSkill(nativeSkillsByName, skillPath, parsed);
-  } catch (error) {
-    logger.warn(`[hive] Skipping native skill ${skillPath}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
-async function scanSkillFilesIntoNativeSkills(
-  skillFiles: string[],
-  nativeSkillsByName: Map<string, PreparedNativeSkill>,
-  logger: Logger,
-): Promise<void> {
-  for (const skillFile of skillFiles) {
-    await addNativeSkill(skillFile, nativeSkillsByName, logger);
-  }
-}
-
-function getExternalDirNames(env: Record<string, string | undefined>): string[] {
-  if (isTruthyEnv(env.OPENCODE_DISABLE_EXTERNAL_SKILLS)) {
-    return [];
-  }
-
-  const disableClaude =
-    isTruthyEnv(env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS) || isTruthyEnv(env.OPENCODE_DISABLE_CLAUDE_CODE);
-
-  return disableClaude ? ['.agents'] : ['.claude', '.agents'];
-}
-
 function getGlobalOpenCodeConfigDir(env: Record<string, string | undefined>, homeDir: string): string {
   if (env.OPENCODE_CONFIG_DIR) {
     return path.resolve(env.OPENCODE_CONFIG_DIR);
@@ -390,150 +225,6 @@ function getGlobalOpenCodeConfigDir(env: Record<string, string | undefined>, hom
   }
 
   return path.resolve(homeDir, '.config', 'opencode');
-}
-
-async function scanLocalNativeSkills(
-  input: PrepareNativeHiveSkillsInput,
-  skillPaths: string[],
-  logger: Logger,
-): Promise<Map<string, PreparedNativeSkill>> {
-  const env = { ...process.env, ...input.env };
-  const homeDir = getHomeDir(input);
-  const nativeSkillsByName = new Map<string, PreparedNativeSkill>();
-  const externalDirNames = getExternalDirNames(env);
-
-  for (const externalDirName of externalDirNames) {
-    await scanSkillFilesIntoNativeSkills(
-      await scanSkillMarkdownFiles(path.join(homeDir, externalDirName, 'skills')),
-      nativeSkillsByName,
-      logger,
-    );
-  }
-
-  for (const currentDir of walkUpDirectories(input.directory, input.worktree)) {
-    for (const externalDirName of externalDirNames) {
-      await scanSkillFilesIntoNativeSkills(
-        await scanSkillMarkdownFiles(path.join(currentDir, externalDirName, 'skills')),
-        nativeSkillsByName,
-        logger,
-      );
-    }
-  }
-
-  await scanSkillFilesIntoNativeSkills(
-    await scanOpenCodeSkillDirs(getGlobalOpenCodeConfigDir(env, homeDir)),
-    nativeSkillsByName,
-    logger,
-  );
-
-  for (const currentDir of walkUpDirectories(input.directory, input.worktree)) {
-    await scanSkillFilesIntoNativeSkills(
-      await scanOpenCodeSkillDirs(path.join(currentDir, '.opencode')),
-      nativeSkillsByName,
-      logger,
-    );
-  }
-
-  for (const configuredPath of skillPaths) {
-    if (await isDirectory(configuredPath)) {
-      await scanSkillFilesIntoNativeSkills(await scanSkillMarkdownFiles(configuredPath), nativeSkillsByName, logger);
-    }
-  }
-
-  return nativeSkillsByName;
-}
-
-type UrlScanResult = {
-  urlScanComplete: boolean;
-  nativeSkillsByName: Map<string, PreparedNativeSkill>;
-};
-
-async function fetchWithTimeout(
-  fetchImpl: (input: string | URL | Request, init?: RequestInit) => Promise<Response>,
-  input: string | URL | Request,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timeoutId = setTimeout(() => {
-      controller.abort();
-      reject(new Error(`Timed out after ${timeoutMs}ms fetching ${String(input)}`));
-    }, timeoutMs);
-  });
-
-  try {
-    return await Promise.race([fetchImpl(input, { signal: controller.signal }), timeoutPromise]);
-  } finally {
-    if (timeoutId !== undefined) {
-      clearTimeout(timeoutId);
-    }
-  }
-}
-
-async function scanUrlNativeSkills(
-  input: PrepareNativeHiveSkillsInput,
-  logger: Logger,
-): Promise<UrlScanResult> {
-  const urls = input.opencodeConfig?.skills?.urls ?? [];
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const urlFetchTimeoutMs = input.urlFetchTimeoutMs ?? DEFAULT_URL_FETCH_TIMEOUT_MS;
-  const nativeSkillsByName = new Map<string, PreparedNativeSkill>();
-
-  for (const configuredUrl of urls) {
-    const base = configuredUrl.endsWith('/') ? configuredUrl : `${configuredUrl}/`;
-    const indexUrl = new URL('index.json', base).href;
-    const host = base.slice(0, -1);
-
-    try {
-      const indexResponse = await fetchWithTimeout(fetchImpl, indexUrl, urlFetchTimeoutMs);
-      if (!indexResponse.ok) {
-        throw new Error(`HTTP ${indexResponse.status} for ${indexUrl}`);
-      }
-
-      const indexData = (await indexResponse.json()) as {
-        skills?: Array<{ name?: string; files?: string[] }>;
-      };
-
-      const skills = Array.isArray(indexData.skills) ? indexData.skills : [];
-      for (const skill of skills) {
-        if (!Array.isArray(skill.files) || !skill.files.includes('SKILL.md')) {
-          logger.warn(`[hive] Skipping native skills URL entry missing SKILL.md: ${indexUrl}`);
-          continue;
-        }
-        if (typeof skill.name !== 'string') {
-          logger.warn(`[hive] Skipping native skills URL entry missing string name: ${indexUrl}`);
-          continue;
-        }
-
-        const skillUrl = new URL('SKILL.md', `${host}/${skill.name}/`).href;
-        const skillResponse = await fetchWithTimeout(fetchImpl, skillUrl, urlFetchTimeoutMs);
-        if (!skillResponse.ok) {
-          throw new Error(`HTTP ${skillResponse.status} for ${skillUrl}`);
-        }
-
-        const content = await skillResponse.text();
-        const parsed = parseNativeSkillMarkdown(skillUrl, content, logger);
-        if (parsed) {
-          setNativeSkill(nativeSkillsByName, skillUrl, parsed);
-        }
-      }
-    } catch (error) {
-      logger.warn(
-        `[hive] Skipping Hive bundled native skill materialization because configured skills URL could not be scanned for conflicts: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return {
-        urlScanComplete: false,
-        nativeSkillsByName: new Map<string, PreparedNativeSkill>(),
-      };
-    }
-  }
-
-  return {
-    urlScanComplete: true,
-    nativeSkillsByName,
-  };
 }
 
 type HashRoot = { sourcePath: string; outputPath: string };
@@ -630,42 +321,30 @@ type PredictedMaterialization = {
   stagedSkills: Array<{ source: BundledSkillSource; parsed: ParsedNativeSkill }>;
 };
 
-/**
- * Predicts the hash the staged copy would get by reading the packaged sources directly and rendering their
- * Markdown in memory, exactly as staging renders regular `.md` files in place. Returns undefined when a
- * skill's SKILL.md is not a regular file, because staging would read it through a link whose rendered
- * target this prediction does not model; that run takes the staging path.
- */
 async function predictMaterialization(
   bundledSkills: BundledSkillSource[],
-  host: HostProfile,
   logger: Logger,
 ): Promise<PredictedMaterialization | undefined> {
-  const renderedSkillFiles = new Map<string, string>();
+  const skillFiles = new Map<string, string>();
   const hash = await hashSkillTree(
     bundledSkills.map((skill) => ({ sourcePath: skill.sourceDir, outputPath: skill.directoryName })),
     async (sourcePath, outputPath) => {
       const raw = await fsp.readFile(sourcePath);
-      if (!outputPath.endsWith('.md')) {
-        return raw;
-      }
-      const original = raw.toString('utf8');
-      const rendered = renderHostMarkdown(original, host, sourcePath);
       if (/^[^/]+\/SKILL\.md$/.test(outputPath)) {
-        renderedSkillFiles.set(outputPath, rendered);
+        skillFiles.set(outputPath, raw.toString('utf8'));
       }
-      // Staging rewrites a file only when rendering changed it, so unchanged files keep their exact bytes.
-      return rendered === original ? raw : Buffer.from(rendered, 'utf8');
+      return raw;
     },
   );
 
   const stagedSkills: PredictedMaterialization['stagedSkills'] = [];
   for (const skill of bundledSkills) {
-    const rendered = renderedSkillFiles.get(path.posix.join(skill.directoryName, 'SKILL.md'));
-    if (rendered === undefined) {
+    const content = skillFiles.get(path.posix.join(skill.directoryName, 'SKILL.md'));
+    if (content === undefined) {
+      // A symlinked SKILL.md must be read relative to the staged directory.
       return undefined;
     }
-    stagedSkills.push({ source: skill, parsed: parseStagedSkill(skill, skill.skillPath, rendered, logger) });
+    stagedSkills.push({ source: skill, parsed: parseStagedSkill(skill, skill.skillPath, content, logger) });
   }
 
   return { hash, stagedSkills };
@@ -691,13 +370,12 @@ function buildPreparedSkills(
 async function materializeSkills(
   generatedRoot: string,
   bundledSkills: BundledSkillSource[],
-  host: HostProfile,
   logger: Logger,
 ): Promise<{ materializedPath: string; skillsByName: Map<string, PreparedHiveSkill> }> {
   await fsp.mkdir(generatedRoot, { recursive: true });
 
   // A warm cache already holds a directory for this exact content, so reuse it without staging a copy.
-  const predicted = await predictMaterialization(bundledSkills, host, logger);
+  const predicted = await predictMaterialization(bundledSkills, logger);
   if (predicted) {
     const predictedMaterializedPath = path.join(generatedRoot, predicted.hash);
     if (await isDirectory(predictedMaterializedPath)) {
@@ -717,7 +395,6 @@ async function materializeSkills(
     for (const skill of bundledSkills) {
       const destinationDir = path.join(tempPath, skill.directoryName);
       await fsp.cp(skill.sourceDir, destinationDir, { recursive: true, verbatimSymlinks: true });
-      await renderStagedHostMarkdown(destinationDir, host);
     }
 
     const stagedSkills: Array<{ source: BundledSkillSource; parsed: ParsedNativeSkill }> = [];
@@ -760,36 +437,9 @@ export async function prepareNativeHiveSkills(
     'generated',
     'opencode-skills',
   );
-  const legacyGeneratedRoot = path.resolve(input.worktree, '.hive', 'generated', 'opencode-skills');
   const packagedSkillsDir = input.packagedSkillsDir ?? resolvePackagedSkillsDir(input.moduleUrl);
   const bundledSkills = await readBundledSkills(packagedSkillsDir, logger);
-  const disabledSkills = new Set(input.disableSkills ?? []);
-  const resolvedUserPaths = (input.opencodeConfig?.skills?.paths ?? [])
-    .map((skillPath) => resolveConfiguredSkillPath(skillPath, input.directory, homeDir))
-    .filter((skillPath) => !isHiveManagedSkillsPath(skillPath, generatedRoot, legacyGeneratedRoot));
-  const localNativeSkills = input.hostResolvesShadows
-    ? new Map<string, PreparedNativeSkill>()
-    : await scanLocalNativeSkills(input, resolvedUserPaths, logger);
-  const urlScan: UrlScanResult = input.hostResolvesShadows
-    ? { urlScanComplete: true, nativeSkillsByName: new Map() }
-    : await scanUrlNativeSkills(input, logger);
-
-  if (!urlScan.urlScanComplete) {
-    return {
-      materializedPath: undefined,
-      skillsByName: new Map<string, PreparedHiveSkill>(),
-      nativeSkillsByName: localNativeSkills,
-      skillPaths: resolvedUserPaths,
-      skipped: bundledSkills.map((skill) => ({
-        name: skill.parsed.name,
-        reason: 'url-scan-incomplete' as const,
-      })),
-      urlScanComplete: false,
-    };
-  }
-
-  const nativeSkillsByName = new Map([...localNativeSkills, ...urlScan.nativeSkillsByName]);
-
+  const disabledSkills = new Set(input.disableSkills);
   const eligibleSkills: BundledSkillSource[] = [];
   const skipped: PreparedNativeHiveSkills['skipped'] = [];
 
@@ -799,34 +449,8 @@ export async function prepareNativeHiveSkills(
       continue;
     }
 
-    const conflictSource = nativeSkillsByName.get(skill.parsed.name)?.source;
-    if (conflictSource !== undefined) {
-      skipped.push({ name: skill.parsed.name, reason: 'conflict', source: conflictSource });
-      continue;
-    }
-
     eligibleSkills.push(skill);
   }
-
-  if (eligibleSkills.length === 0) {
-    return {
-      materializedPath: undefined,
-      skillsByName: new Map<string, PreparedHiveSkill>(),
-      nativeSkillsByName,
-      skillPaths: resolvedUserPaths,
-      skipped,
-      urlScanComplete: true,
-    };
-  }
-
-  const { materializedPath, skillsByName } = await materializeSkills(generatedRoot, eligibleSkills, input.host, logger);
-
-  return {
-    materializedPath,
-    skillsByName,
-    nativeSkillsByName,
-    skillPaths: [materializedPath, ...resolvedUserPaths],
-    skipped,
-    urlScanComplete: true,
-  };
+  if (!eligibleSkills.length) return { skillsByName: new Map(), skipped };
+  return { ...await materializeSkills(generatedRoot, eligibleSkills, logger), skipped };
 }

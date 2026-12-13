@@ -16,7 +16,7 @@ This skill never changes the selected agent or model and adds no authority to a 
 Text after `/implement` is further context and natural-language steering. Read it whole as prose, as part of the request.
 
 - An approved feature plan or feature task runs through `/start-execution` and `executing-plans`. A selected feature does not make a request feature work.
-- An agent whose role cannot implement ad-hoc work stays in its role. Its own instructions and the tools it actually has decide that, not its name. Architect plans only. A primary whose instructions require a plan before implementation, such as unified Hive, keeps that rule. A role whose instructions limit it to reading or review has no implementation authority. A native or custom primary whose instructions and available tools authorize ad-hoc implementation continues into the lifecycle below. An agent that cannot implement says which limit applies and stops the work it blocks; it writes no plan as a stand-in and does not widen its own tool access. Selecting an agent that can implement, such as Hive Builder, and asking again is the operator's choice.
+- An agent whose role cannot implement ad-hoc work stays in its role. Its own instructions and the tools it actually has decide that, not its name. Architect plans only. Unified Hive runs a scoped `/implement` as ad-hoc work without creating a feature or changing agents. A primary whose instructions require a plan before implementation keeps that rule. A role whose instructions limit it to reading or review has no implementation authority. A native or custom primary whose instructions and available tools authorize ad-hoc implementation continues into the lifecycle below. An agent that cannot implement says which limit applies and stops the work it blocks; it writes no plan as a stand-in and does not widen its own tool access. Selecting an agent that can implement, such as Hive Builder, and asking again is the operator's choice.
 
 ## Authority
 
@@ -46,7 +46,7 @@ Once the open issues are resolved within the scope, proceed without asking for a
 
 ## Hand Off
 
-State the scope in a few lines (outcome, constraints, acceptance) so the operator and the lane handoffs share one reading. Then continue under your own lifecycle: repository-backed placement, `orchestrating-ad-hoc-work` when its triggers hold (one coherent lane is a valid result), delegation, review, verification, merge, and cleanup. Give every worker the scope above.
+State the scope in a few lines (outcome, constraints, acceptance) so the operator and the lane handoffs share one reading. Then continue under your own lifecycle: repository-backed placement, `orchestrating-ad-hoc-work` when its triggers hold (one coherent lane is a valid result), direct work or delegation, review, verification, merge, and cleanup. Give every worker the scope above.
 
 The work completes in its immediate target. An onward destination the operator named is a separate step: a request to implement and land there carries the work on through Closure in `orchestrating-ad-hoc-work` without asking again; when the operator named it without asking you to land the work there, report the onward step as pending.
 

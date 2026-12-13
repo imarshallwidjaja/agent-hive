@@ -1,0 +1,8 @@
+{
+  "id": "hard-state-machine-concurrency",
+  "stratum": "hard",
+  "verifyMode": "committed-main",
+  "timeoutSeconds": 480,
+  "description": "Fence expired leases, deduplicate submissions and preserve retry history.",
+  "requireAddedTests": true
+}

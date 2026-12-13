@@ -120,14 +120,13 @@ describe('task dispatch brief', () => {
     ]);
   });
 
-  it('escapes brief and route markers in variable content', () => {
-    const marker = '<!-- hive-task-brief:end --> <!-- hive-route-snapshot:start -->';
+  it('escapes brief markers in variable content', () => {
+    const marker = '<!-- hive-task-brief:end --> <!-- hive-task-brief:start -->';
     const { sources, taskService } = createProject('markers', `# Plan\n\n## Tasks\n\n### 1. Setup ${marker}\n\nSetup.\n`);
     const [folder] = taskService.list('markers').map((task) => task.folder);
     const block = composeTaskBrief(sources, 'markers', `Hive task: ${folder}`);
-    expect(block).toContain('&lt;!-- hive-task-brief:end --> &lt;!-- hive-route-snapshot:start -->');
+    expect(block).toContain('&lt;!-- hive-task-brief:end --> &lt;!-- hive-task-brief:start -->');
     expect(block.match(/<!-- hive-task-brief:(?:start|end) -->/g)).toEqual(['<!-- hive-task-brief:start -->', '<!-- hive-task-brief:end -->']);
-    expect(block).not.toContain('<!-- hive-route-snapshot:start -->');
     expect(`Authored\n\n${block}`.replace(TASK_BRIEF_BLOCK, '')).toBe('Authored');
   });
 
@@ -318,7 +317,7 @@ describe('task dispatch brief', () => {
   });
 });
 
-describe('dispatch prompt composition shared by both hosts', () => {
+describe('dispatch prompt composition', () => {
   const snapshot = (overrides: Partial<Parameters<typeof composeDispatchPrompt>[0]['snapshot']> = {}) => ({
     projectRoot: '/project',
     hasFeatureRoute: true,
@@ -327,30 +326,31 @@ describe('dispatch prompt composition shared by both hosts', () => {
     ...overrides,
   });
 
-  it('replaces earlier generated blocks, separates the footer only after authored text, and briefs only Forager feature routes', () => {
-    const sources = stubSources();
-    const recomposed = composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: 'Hive task: 01-a', foragerDispatch: true }), foragerDispatch: true });
-    expect(recomposed.match(/<!-- hive-route-snapshot:start -->/g)).toHaveLength(1);
-    expect(recomposed.match(/<!-- hive-task-brief:start -->/g)).toHaveLength(1);
-    expect(recomposed.startsWith('Hive task: 01-a\n\n<!-- hive-route-snapshot:start -->\n## Hive route snapshot\n')).toBe(true);
-
-    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: undefined, foragerDispatch: false }).startsWith('<!-- hive-route-snapshot:start -->')).toBe(true);
-    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: 'Look.', foragerDispatch: false })).not.toContain('hive-task-brief');
-    const explicitNull = composeDispatchPrompt({ sources, snapshot: snapshot({ featureName: null }), prompt: 'Hive task: 01-a', foragerDispatch: true });
-    expect(explicitNull).toContain('{"selected":true,"feature":null}');
-    expect(explicitNull).not.toContain('hive-task-brief');
-  });
-
-  it('omits the route footer on request while still removing earlier generated blocks and keeping the brief', () => {
+  it('replaces an earlier generated brief and adds no route text to the prompt', () => {
     const sources = stubSources();
     const earlier = composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: 'Hive task: 01-a', foragerDispatch: true });
-    const bare = composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: earlier, foragerDispatch: true, includeRouteFooter: false });
+    const bare = composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: earlier, foragerDispatch: true });
     expect(bare.startsWith('Hive task: 01-a\n\n<!-- hive-task-brief:start -->\n## Hive task brief\n')).toBe(true);
     expect(bare.match(/<!-- hive-task-brief:start -->/g)).toHaveLength(1);
-    expect(bare).not.toContain('hive-route-snapshot');
     expect(bare).not.toContain('Blocking only.');
-    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: 'Look.', foragerDispatch: false, includeRouteFooter: false })).toBe('Look.');
-    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: undefined, foragerDispatch: true, includeRouteFooter: false }).startsWith('<!-- hive-task-brief:start -->')).toBe(true);
+    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: 'Look.', foragerDispatch: false })).toBe('Look.');
+    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: undefined, foragerDispatch: true }).startsWith('<!-- hive-task-brief:start -->')).toBe(true);
+  });
+
+  it('keeps brief markers an authored prompt quotes inline, and recomposes its own prompt unchanged', () => {
+    const sources = stubSources();
+    const authored = 'Hive task: 01-a\nExplain `<!-- hive-task-brief:start -->` and `<!-- hive-task-brief:end -->`.';
+    const forager = composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: authored, foragerDispatch: true });
+    expect(forager.startsWith(`${authored}\n\n<!-- hive-task-brief:start -->`)).toBe(true);
+    expect(forager.match(/<!-- hive-task-brief:(?:start|end) -->/g)).toHaveLength(4);
+    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: forager, foragerDispatch: true })).toBe(forager);
+    expect(composeDispatchPrompt({ sources, snapshot: snapshot(), prompt: authored, foragerDispatch: false })).toBe(authored);
+  });
+
+  it('attaches no brief to a route the session did not select or selected as null', () => {
+    const sources = stubSources();
+    expect(composeDispatchPrompt({ sources, snapshot: snapshot({ hasFeatureRoute: false }), prompt: 'Hive task: 01-a', foragerDispatch: true })).toBe('Hive task: 01-a');
+    expect(composeDispatchPrompt({ sources, snapshot: snapshot({ featureName: null }), prompt: 'Hive task: 01-a', foragerDispatch: true })).toBe('Hive task: 01-a');
   });
 
   it('binds a child to the captured route and register, keeping an explicit null route and storing no flattened constraint text', () => {

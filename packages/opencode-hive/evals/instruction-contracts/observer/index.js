@@ -1,10 +1,9 @@
-// Read-only model-request observer, loaded by both stock hosts next to the plugin under test through each host's
-// supported plugin hooks. It changes nothing: it appends the selected model and a fixed allowlist of generation
+// Read-only model-request observer, loaded by the stock host next to the plugin under test through its supported
+// plugin hooks. It changes nothing: it appends the selected model and a fixed allowlist of generation
 // settings for every model request to /work/state/observer.jsonl inside the container. Headers, prompts, messages,
 // tool schemas and response bodies are never recorded. Baseline and candidate load the same committed file.
 //
-// v1 (opencode-ai 1.18.30): `chat.params` receives the resolved model and the final provider options.
-// v2 (@opencode/cli 2.4.2): `model.request` names every model call; `http.request` and `experimental.ws.send` expose
+// @opencode/cli: `model.request` names every model call; `http.request` and `experimental.ws.send` expose
 // the outbound payload for the HTTP and WebSocket transports, so a call whose payload is not observed is detectable.
 // `context` and `compaction` also record request parity: SHA-256 digests and counts of the system parts and tool
 // definitions, never their text, so a compaction request's prefix can be compared with the ordinary request's.
@@ -56,6 +55,12 @@ export function payloadFacts(text) {
     const value = primitive(source[from]);
     if (value !== undefined) settings[to] = value;
   }
+  if (Number.isSafeInteger(source.max_tokens)) settings.max_tokens = source.max_tokens;
+  if (['adaptive', 'enabled', 'disabled'].includes(source.thinking?.type)) {
+    settings.thinking = { type: source.thinking.type };
+    if (Number.isSafeInteger(source.thinking.budget_tokens)) settings.thinking.budget_tokens = source.thinking.budget_tokens;
+  }
+  if (typeof source.output_config?.effort === 'string') settings.output_config = { effort: source.output_config.effort };
   return { model: source.model, settings };
 }
 
@@ -77,6 +82,11 @@ export function requestParity(input) {
   const out = { systemCount: null, systemSha256: null, toolCount: null, toolKeysSha256: null, toolDefsSha256: null, firstMessageHasCheckpoint: null };
   try {
     if (Array.isArray(input?.system)) {
+      const texts = input.system.map((part) => part?.text);
+      if (texts.every((text) => typeof text === 'string')) {
+        out.systemBytes = texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+        if (texts.length) out.baseSystemSha256 = createHash('sha256').update(texts[0]).digest('hex');
+      }
       out.systemCount = input.system.length;
       out.systemSha256 = sha256(input.system.map((part) => (typeof part?.text === 'string' ? part.text : null)));
     }
@@ -84,7 +94,9 @@ export function requestParity(input) {
       const entries = Object.entries(input.tools);
       out.toolCount = entries.length;
       out.toolKeysSha256 = sha256(entries.map(([name]) => name));
-      out.toolDefsSha256 = sha256(entries.map(([name, def]) => [name, def?.description ?? null, def?.input ?? null]));
+      const definitions = entries.map(([name, def]) => [name, def?.description ?? null, def?.input ?? null]);
+      out.toolDefsSha256 = sha256(definitions);
+      out.toolSchemaBytes = Buffer.byteLength(JSON.stringify(definitions));
     }
     if (Array.isArray(input?.messages)) out.firstMessageHasCheckpoint = messageText(input.messages[0]).trimStart().startsWith(CHECKPOINT);
   } catch {
@@ -95,22 +107,18 @@ export function requestParity(input) {
 
 export default {
   id: 'ic-observer',
-  // v1 plugin entry.
-  server: async () => ({
-    'chat.params': async (input, output) => {
-      record({
-        host: 'v1', hook: 'chat.params', sessionID: input.sessionID, agent: input.agent,
-        providerID: input.model?.providerID, modelID: input.model?.id, apiModelID: input.model?.api?.id,
-        settings: { ...pickSettings(output.options), ...pickSettings(output) },
-      });
-    },
-  }),
-  // v2 plugin entry.
   setup: async (context) => {
     const base = (input) => ({
       host: 'v2', sessionID: input.sessionID, agent: input.agent, kind: input.kind ?? null,
       providerID: input.model?.providerID, modelID: input.model?.id, variant: input.model?.variant ?? null,
     });
+    if (process.env.OUTCOME_TOOL_OBSERVATIONS === '1') {
+      const { refusalKind } = await import('../fixture.ts');
+      await context.tool.hook('execute.after', ({ tool, sessionID, codemode, status, error }) => {
+        record({ hook: 'execute.after', tool, sessionID, codemode, status,
+          refusal: status === 'error' ? refusalKind(error?.message, tool) : null });
+      });
+    }
     await context.session.hook('model.request', (input) => record({ ...base(input), hook: 'model.request' }));
     await context.session.hook('context', (input) => record({ ...base(input), hook: 'context', settings: pickSettings(input.options), ...requestParity(input) }));
     await context.session.hook('compaction', (input) => record({ ...base(input), hook: 'compaction', settings: pickSettings(input.options), ...requestParity(input) }));

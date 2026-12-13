@@ -525,22 +525,22 @@ export const DEFAULT_HIVE_CONFIG: HiveConfig = {
   customAgents: {},
   agents: {
     'hive-master': {
-      autoLoadSkills: ['parallel-exploration'],
+      autoLoadSkills: [],
     },
     'architect-planner': {
-      autoLoadSkills: ['parallel-exploration'],
+      autoLoadSkills: [],
     },
     'swarm-orchestrator': {
-      autoLoadSkills: ['parallel-exploration'],
+      autoLoadSkills: [],
     },
     'scout-researcher': {
       autoLoadSkills: [],
     },
     'forager-worker': {
-      autoLoadSkills: ['verification'],
+      autoLoadSkills: [],
     },
     'forager-investigator': {
-      autoLoadSkills: ['verification'],
+      autoLoadSkills: [],
     },
     'hive-helper': {
       autoLoadSkills: ['hive-config'],
@@ -561,7 +561,7 @@ export const DEFAULT_HIVE_CONFIG: HiveConfig = {
       autoLoadSkills: [],
     },
     'hive-builder': {
-      autoLoadSkills: ['verification', 'parallel-exploration'],
+      autoLoadSkills: [],
     },
     'dash-reviewer': {
       autoLoadSkills: [],

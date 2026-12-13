@@ -21,16 +21,11 @@ const BRIEF_START = '<!-- hive-task-brief:start -->';
 const BRIEF_END = '<!-- hive-task-brief:end -->';
 const BRIEF_HEADING = '## Hive task brief';
 const UNAVAILABLE_LINE = `Hive task brief unavailable: locators exceed ${TASK_BRIEF_MAX_BYTES} bytes.`;
-const HIVE_BLOCK_MARKERS = [
-  BRIEF_START,
-  BRIEF_END,
-  '<!-- hive-route-snapshot:start -->',
-  '<!-- hive-route-snapshot:end -->',
-];
+const HIVE_BLOCK_MARKERS = [BRIEF_START, BRIEF_END];
 const ASSIGNMENT_MARKER = /^Hive (task|run):(.*)$/;
 
 /**
- * Matches a generated brief block and its separator, like the route snapshot block.
+ * Matches a generated brief block and its separator.
  * The start marker must open the generated heading line, so an authored prompt that quotes
  * the marker pair inline is preserved.
  */
@@ -188,19 +183,7 @@ function composeBoundLines(sources: TaskBriefSources, featureName: string, tasks
   return core;
 }
 
-/**
- * Matches a generated route snapshot block and its separator. The start marker must open the
- * generated heading line, so an authored prompt that quotes the marker pair inline is preserved.
- */
-export const ROUTE_SNAPSHOT_BLOCK = /(?:\n\n)?<!-- hive-route-snapshot:start -->\n## Hive route snapshot\n(?:(?!<!-- hive-route-snapshot:(?:start|end) -->)[\s\S])*?<!-- hive-route-snapshot:end -->/g;
-
-function escapeRouteSnapshotMarkers(text: string): string {
-  return text
-    .replaceAll('<!-- hive-route-snapshot:start -->', '&lt;!-- hive-route-snapshot:start -->')
-    .replaceAll('<!-- hive-route-snapshot:end -->', '&lt;!-- hive-route-snapshot:end -->');
-}
-
-/** The route as both deliveries show it: the project root and the feature route the session selected, as JSON. */
+/** The route as the child's instruction entry shows it: the project root and the feature route the session selected, as JSON. */
 export function routePayloadJson(snapshot: RouteSnapshot): string {
   return JSON.stringify({
     projectRoot: snapshot.projectRoot,
@@ -208,50 +191,29 @@ export function routePayloadJson(snapshot: RouteSnapshot): string {
   });
 }
 
-/** The session and feature constraint registers with their revisions, verbatim unless `escape` rewrites them. */
-export function standingConstraintsText(snapshot: RouteSnapshot, escape: (text: string) => string = (text) => text): string {
+/** The session and feature constraint registers with their revisions, verbatim. */
+export function standingConstraintsText(snapshot: RouteSnapshot): string {
   return [
-    `Session constraints (revision ${snapshot.sessionConstraints.revision}):\n${escape(snapshot.sessionConstraints.constraints || '(none)')}`,
+    `Session constraints (revision ${snapshot.sessionConstraints.revision}):\n${snapshot.sessionConstraints.constraints || '(none)'}`,
     snapshot.featureConstraints
-      ? `Feature constraints for ${JSON.stringify(snapshot.featureName)} (revision ${snapshot.featureConstraints.revision}):\n${escape(snapshot.featureConstraints.constraints || '(none)')}`
+      ? `Feature constraints for ${JSON.stringify(snapshot.featureName)} (revision ${snapshot.featureConstraints.revision}):\n${snapshot.featureConstraints.constraints || '(none)'}`
       : 'Feature constraints: (none)',
   ].join('\n\n');
 }
 
-function routeFooter(snapshot: RouteSnapshot): string {
-  return [
-    '<!-- hive-route-snapshot:start -->',
-    '## Hive route snapshot',
-    `Route snapshot (JSON): ${routePayloadJson(snapshot)}`,
-    '',
-    '## Standing Constraints',
-    standingConstraintsText(snapshot, escapeRouteSnapshotMarkers),
-    'This is a dispatch-time snapshot. If directives conflict, report the conflict; runtime routing does not decide it.',
-    '<!-- hive-route-snapshot:end -->',
-  ].join('\n');
-}
-
-/** The parent's authored prompt without the blocks an earlier dispatch generated. */
+/** The parent's authored prompt without a brief an earlier dispatch generated. */
 function authoredPrompt(prompt: unknown): string {
-  return typeof prompt === 'string' ? prompt.replace(ROUTE_SNAPSHOT_BLOCK, '').replace(TASK_BRIEF_BLOCK, '') : '';
+  return typeof prompt === 'string' ? prompt.replace(TASK_BRIEF_BLOCK, '') : '';
 }
 
-/**
- * The prompt a native subagent call delivers: the parent's authored prompt without earlier generated blocks, the
- * route snapshot footer, then, for a Forager dispatch (built-in or custom-derived) on a selected feature route, the
- * task brief. Both hosts compose it from the parent's own prompt, before the host adds its subagent prefix.
- * `fallbackTaskFolder` is the task a continued child is already bound to; its brief is attached when the follow-up
- * prompt opens with no marker. `includeRouteFooter: false` omits the footer for a host that delivers the route and
- * standing constraints to the child another way (v2 session instructions); earlier footers are still removed.
- */
-export function composeDispatchPrompt(input: { sources: TaskBriefSources; snapshot: RouteSnapshot; prompt: unknown; foragerDispatch: boolean; fallbackTaskFolder?: string; includeRouteFooter?: boolean }): string {
-  const { sources, snapshot, foragerDispatch, fallbackTaskFolder, includeRouteFooter = true } = input;
+/** Append the selected Forager task brief to the authored prompt. A continuation may reuse its existing task. */
+export function composeDispatchPrompt(input: { sources: TaskBriefSources; snapshot: RouteSnapshot; prompt: unknown; foragerDispatch: boolean; fallbackTaskFolder?: string }): string {
+  const { sources, snapshot, foragerDispatch, fallbackTaskFolder } = input;
   const authored = authoredPrompt(input.prompt);
   const brief = foragerDispatch && snapshot.hasFeatureRoute && typeof snapshot.featureName === 'string'
     ? composeTaskBrief(sources, snapshot.featureName, authored, fallbackTaskFolder)
     : undefined;
-  const footer = includeRouteFooter ? routeFooter(snapshot) : undefined;
-  return [authored, footer, brief].filter((part) => part !== undefined && part.length > 0).join('\n\n');
+  return [authored, brief].filter((part) => part !== undefined && part.length > 0).join('\n\n');
 }
 
 /**
@@ -324,7 +286,7 @@ export function childAssociation(marker: AssignmentMarker): ChildAssociation {
 
 /**
  * Builds the task brief block for an eligible Forager dispatch whose route has a selected feature.
- * `authoredPrompt` must already exclude generated route-snapshot and brief blocks. A prompt that opens with no marker
+ * `authoredPrompt` must already exclude a generated brief block. A prompt that opens with no marker
  * uses `fallbackTaskFolder` when one is given. Never throws.
  */
 export function composeTaskBrief(sources: TaskBriefSources, featureName: string, authoredPrompt: string, fallbackTaskFolder?: string): string {

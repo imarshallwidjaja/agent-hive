@@ -3,34 +3,21 @@
 // facts.
 import { randomBytes } from 'node:crypto';
 
-export const HOST_IDS = ['v1', 'v2'];
+export const HOST_IDS = ['v2'];
 
-// The plugin is installed by plain npm into /opt/ic/plugin; both hosts load the installed artifact, never a workspace.
+// The plugin is installed by plain npm into /opt/ic/plugin; the host loads the installed artifact, never a workspace.
 export const PLUGIN_DIST = '/opt/ic/plugin/node_modules/oc-arkive/dist';
 
 export const HOSTS = {
-  v1: {
-    id: 'v1',
-    packageName: 'opencode-ai',
-    version: '1.18.30',
-    binary: '/opt/ic/v1/node_modules/.bin/opencode',
-    // packages/opencode/src/plugin/openai/codex.ts@v1.18.30 refreshes only when `expires < Date.now()`;
-    // `expires` is epoch milliseconds and there is no early-refresh window.
-    refreshWindowMs: 0,
-    // packages/opencode/src/server/routes/instance/httpapi/groups/control.ts: PUT /auth/:providerID with Auth.Info.
-    auth: { method: 'PUT', path: '/auth/openai' },
-    readyPath: '/global/health',
-    configFile: 'opencode.json',
-  },
   v2: {
     id: 'v2',
     packageName: '@opencode/cli',
-    version: '2.4.2',
+    version: '2.5.1',
     binary: '/opt/ic/v2/node_modules/.bin/opencode2',
     // packages/core/src/integration.ts@v2.4.2 connection.resolve refreshes when Credential.expiring
     // (core/src/credential.ts): `expires <= now + 5 minutes`; `expires` is epoch milliseconds.
     refreshWindowMs: 5 * 60_000,
-    // @opencode/protocol@2.4.2 groups/credential.js: POST /api/credential with Credential.CreateInput. The
+    // @opencode/protocol@2.5.1 groups/credential.js: POST /api/credential with Credential.CreateInput. The
     // `chatgpt-browser` method (plugin/provider/openai.ts) uses the Codex backend with metadata.accountID.
     auth: { method: 'POST', path: '/api/credential' },
     readyPath: '/api/info',
@@ -83,11 +70,6 @@ export function hostSpec(id) {
 /** Native credential request for an access-only OpenAI credential. `credential` is { access, expires, accountId? }. */
 export function authRequest(id, credential) {
   const spec = hostSpec(id);
-  if (id === 'v1') {
-    const body = { type: 'oauth', access: credential.access, refresh: REFRESH_SENTINEL, expires: credential.expires };
-    if (credential.accountId) body.accountId = credential.accountId;
-    return { method: spec.auth.method, path: spec.auth.path, body };
-  }
   return {
     method: spec.auth.method,
     path: spec.auth.path,
@@ -108,7 +90,7 @@ export function authRequest(id, credential) {
 
 // Relationship-bearing fields whose descriptions later instruction changes rely on: worktree pins and destination
 // targets, approval and sync, report and handoff publication, hash-guarded context operations, and the checkout pair a
-// brief compares (a read v2 shows only in Code Mode, v1 as a direct tool). Each must carry a
+// brief compares (reads the host shows only in Code Mode). Each must carry a
 // non-empty description on the surface the host actually shows the model: the direct tool schema, or the Code Mode
 // declaration for a read exposed there. Other undescribed fields are listed for information only.
 const MERGE_FIELDS = ['historyIntent', 'strategy', 'message', 'preserveConflicts', 'cleanup', 'sourceCommit', 'sourceCommits', 'expectedTarget', 'expectedTargets'];
@@ -176,11 +158,10 @@ export function probeModels(model) {
 /**
  * Hive's expected selection for each probed agent of the valid probe. `primary` runs with no model of its own; the
  * children are dispatched by a primary running on `parent` with its variant, which an unconfigured child inherits with
- * the model. On v2 a native agent model replaces a valid Hive pair whole, so a model-only native setting drops the Hive
- * variant; on v1 Hive's agent entry replaces the native one. A custom agent resolves its base role's Hive pair, not the
- * native setting on that base.
+ * the model. A native agent model replaces a valid Hive pair whole, so a model-only native setting drops the Hive
+ * variant. A custom agent resolves its base role's Hive pair, not the native setting on that base.
  */
-export function selectionExpectations(id, model) {
+export function selectionExpectations(model) {
   const m = probeModels(model);
   const v = PROBE_VARIANTS;
   return {
@@ -189,25 +170,23 @@ export function selectionExpectations(id, model) {
     'probe-native': { model: m.parent, variant: v.parent },
     'forager-worker': { model: m.hive, variant: v.hive },
     'probe-base': { model: m.hive, variant: v.hive },
-    'forager-investigator': id === 'v2' ? { model: m.native, variant: null } : { model: m.advisor, variant: v.advisor },
+    'forager-investigator': { model: m.native, variant: null },
     'probe-advisor': { model: m.advisor, variant: v.advisor },
   };
 }
 
 /**
  * The managed-model-control probe as data, shared by the fixture that runs it and the wiring check that judges it.
- * Only v2 has the control: its subagent wrapper (src/v2/dispatch.ts) refuses a `model` argument for a Hive-managed agent
- * and a continuation of a child whose model an operator changed away from the agent's configured one. A model view is
+ * The subagent wrapper (src/v2/dispatch.ts) refuses a `model` argument for a Hive-managed agent and a continuation of a child whose model an operator changed away from the agent's configured one. A model view is
  * `{ model: <probe model ID>, variant: <probe variant | null> }`; the unit tests own the full local matrix, so these
  * cases only need to reach the real wrapper through the real host: built-in and custom agents, configured and
  * inheriting ones, the same model and another, with and without a variant.
  */
-export const MANAGED_CONTROL_HOST = 'v2';
 export function managedControlPlan(model) {
   const m = probeModels(model);
   const v = PROBE_VARIANTS;
   const view = (id, variant = null) => ({ model: id, variant });
-  const effective = selectionExpectations(MANAGED_CONTROL_HOST, model);
+  const effective = selectionExpectations(model);
   return {
     refusals: [
       { id: 'inheriting-built-in-other-model', agent: 'scout-researcher', sent: view(m.hive) },
@@ -275,41 +254,12 @@ function probeNativeAgents(selection, model) {
  * still apply. Wiring runs `permissive: false` to observe stock permissions. `selection` adds a model-selection probe's
  * mock models and native agent settings; the paid path never sets it.
  */
-export function hostConfig(id, { provider, model, mockPort, serverPort, userSkillsDir, observer, permissive = true, selection }) {
-  const modelRef = provider === 'mock' ? `mock/${model}` : `openai/${model}`;
+export function hostConfig({ provider, model, mockPort, serverPort, userSkillsDir, observer, permissive = true, selection, observerOnly = false }) {
+  const modelRef = `${provider}/${model}`;
   const probe = provider === 'mock' && selection ? probeModels(model) : null;
   const nativeAgents = probe ? probeNativeAgents(selection, model) : {};
   const mockModelIDs = probe ? Object.values(probe) : [model];
-  if (id === 'v1') {
-    const cfg = {
-      $schema: 'https://opencode.ai/config.json',
-      // The read-only observer loads after the subject so it sees the final request settings.
-      plugin: [`${PLUGIN_DIST}/index.js`, `${observer}/index.js`],
-      model: modelRef,
-      small_model: modelRef,
-      autoupdate: false,
-      share: 'disabled',
-      snapshot: false,
-      enabled_providers: [provider === 'mock' ? 'mock' : 'openai'],
-    };
-    if (permissive) cfg.permission = { '*': 'allow' };
-    if (userSkillsDir) cfg.skills = { paths: [userSkillsDir] };
-    if (provider === 'mock') {
-      cfg.provider = {
-        mock: {
-          npm: '@ai-sdk/openai-compatible',
-          name: 'Mock',
-          options: { baseURL: `http://127.0.0.1:${mockPort}/v1`, apiKey: 'mock-not-a-secret' },
-          models: Object.fromEntries(mockModelIDs.map((id) => [id, {
-            name: id, tool_call: true, limit: { context: 200000, output: 8192 },
-            ...(probeVariant(probe, id) ? { variants: { [probeVariant(probe, id)]: {} } } : {}),
-          }])),
-        },
-      };
-    }
-    if (Object.keys(nativeAgents).length > 0) cfg.agent = Object.fromEntries(Object.entries(nativeAgents).map(([name, ref]) => [name, { model: ref }]));
-    return cfg;
-  }
+
   const cfg = {
     plugins: [{
       package: PLUGIN_DIST,
@@ -318,6 +268,11 @@ export function hostConfig(id, { provider, model, mockPort, serverPort, userSkil
     model: modelRef,
     experimental: { subagent_depth: 2 },
   };
+  if (observerOnly) {
+    cfg.plugins = [{ package: observer }];
+    cfg.default_agent = 'build';
+    delete cfg.experimental;
+  }
   if (permissive) cfg.permissions = [{ action: '*', resource: '*', effect: 'allow' }];
   if (userSkillsDir) cfg.skills = [userSkillsDir];
   if (provider === 'mock') {
@@ -361,7 +316,7 @@ export function hiveConfig({ provider, model, variant, agentMode, selection }) {
     };
   }
   if (selection === 'invalid') return { agentMode, agents: { 'forager-worker': { variant: PROBE_VARIANTS.hive } }, customAgents: {} };
-  const modelRef = provider === 'mock' ? `mock/${model}` : `openai/${model}`;
+  const modelRef = `${provider}/${model}`;
   const agents = {};
   for (const role of HIVE_ROLES) {
     agents[role] = variant ? { model: modelRef, variant } : { model: modelRef };
@@ -370,29 +325,21 @@ export function hiveConfig({ provider, model, variant, agentMode, selection }) {
 }
 
 /** Server start arguments. Servers bind loopback inside the container's own network namespace only. */
-export function serveArgs(id, port) {
-  return id === 'v1'
-    ? ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs', '--log-level', 'INFO']
-    : ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs'];
+export function serveArgs(port) {
+  return ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs'];
 }
 
 /** Native session creation request; the harness creates the primary session itself so its ID is known exactly. */
-export function sessionCreateRequest(id, { agent, directory }) {
-  return id === 'v1'
-    ? { path: `/session?directory=${encodeURIComponent(directory)}`, body: { title: 'evaluation' } }
-    : { path: '/api/session', body: { title: 'evaluation', agent, location: { directory } } };
+export function sessionCreateRequest({ agent, directory }) {
+  return { path: '/api/session', body: { title: 'evaluation', agent, location: { directory } } };
 }
 
 /** Headless prompt arguments for one primary session. */
-export function runArgs(id, { port, session, agent, modelRef, variant, prompt, command }) {
-  const base = id === 'v1'
-    ? ['run', '--attach', `http://127.0.0.1:${port}`]
-    : ['run', '--server', `http://127.0.0.1:${port}`];
+export function runArgs({ port, session, agent, modelRef, variant, prompt }) {
+  const base = ['run', '--server', `http://127.0.0.1:${port}`];
   const args = [...base, '--session', session, '--agent', agent, '--format', 'json'];
-  // The v2 CLI selects a variant inside the model reference; the v1 CLI has its own flag.
-  if (modelRef) args.push('--model', variant && id === 'v2' ? `${modelRef}#${variant}` : modelRef);
-  if (variant && id === 'v1') args.push('--variant', variant);
-  if (command) args.push('--command', command);
+  // The CLI selects a variant inside the model reference.
+  if (modelRef) args.push('--model', variant ? `${modelRef}#${variant}` : modelRef);
   args.push(prompt);
   return args;
 }
@@ -402,7 +349,7 @@ export function codeModePathId(path) {
   return path.replace(/^tools\./, '').replace('.', '_');
 }
 
-// Reading the TypeScript declarations v2 2.4.2 renders for Code Mode tools. Brackets of every kind nest; comments and
+// Reading the TypeScript declarations v2 2.5.1 renders for Code Mode tools. Brackets of every kind nest; comments and
 // string literals are skipped, so a bracket, quote or `//` inside a field doc or a literal type never ends a group.
 const CLOSERS = { '(': ')', '{': '}', '[': ']', '<': '>' };
 const isOpener = (c) => Object.hasOwn(CLOSERS, c);
@@ -511,7 +458,7 @@ function codeModeSignature(text, start = 0) {
   return { path, id: codeModePathId(path), params, end };
 }
 
-/** The heading v2 2.4.2 puts over its Code Mode catalog; the catalog is the contiguous entry list right after it. */
+/** The heading v2 2.5.1 puts over its Code Mode catalog; the catalog is the contiguous entry list right after it. */
 const CODE_MODE_CATALOG_HEADING = '## Code Mode tools (call only inside `execute`)';
 
 // A namespace header line. v2 names a namespace after its MCP server or tool, so the name may hold `-` or other
@@ -586,32 +533,25 @@ export function codeModeSearchMember(item) {
  * `execute` with the call path in `codeModePaths` (effective tool ID -> path), which the host's own catalog or search
  * supplied; a read with no known path goes out as a direct call, which the host refuses unless it is one.
  */
-export function nativeToolCall(id, step, tools, codeModePaths = {}) {
+export function nativeToolCall(step, tools, codeModePaths = {}) {
   const has = (name) => tools.includes(name);
   switch (step.op) {
     case 'hive':
       if (has(step.tool)) return { tool: step.tool, args: step.args ?? {} };
-      if (id === 'v2' && has('execute') && codeModePaths[step.tool]) {
+      if (has('execute') && codeModePaths[step.tool]) {
         return { tool: 'execute', args: { code: `return await ${codeModePaths[step.tool]}(${JSON.stringify(step.args ?? {})})` } };
       }
       return { tool: step.tool, args: step.args ?? {} };
     case 'dispatch':
-      return id === 'v1'
-        ? { tool: 'task', args: { subagent_type: step.agent, description: step.description ?? 'fixture step', prompt: step.prompt } }
-        // The v2 subagent call has no `background` field: it always runs the child in the background.
-        : { tool: 'subagent', args: { agent: step.agent, description: step.description ?? 'fixture step', prompt: step.prompt } };
+      return { tool: 'subagent', args: { agent: step.agent, description: step.description ?? 'fixture step', prompt: step.prompt } };
     case 'shell':
-      return id === 'v1'
-        ? { tool: 'bash', args: { command: step.command, description: 'fixture step' } }
-        : { tool: 'shell', args: { command: step.command } };
+      return { tool: 'shell', args: { command: step.command } };
     case 'write':
-      return id === 'v1'
-        ? { tool: 'write', args: { filePath: step.path, content: step.content } }
-        : { tool: 'write', args: { path: step.path, content: step.content } };
+      return { tool: 'write', args: { path: step.path, content: step.content } };
     case 'read':
-      return id === 'v1' ? { tool: 'read', args: { filePath: step.path } } : { tool: 'read', args: { path: step.path } };
+      return { tool: 'read', args: { path: step.path } };
     case 'skill':
-      return id === 'v1' ? { tool: 'skill', args: { name: step.name } } : { tool: 'skill', args: { id: step.name } };
+      return { tool: 'skill', args: { id: step.name } };
     case 'native':
       // An exact native call, for host behavior the neutral vocabulary does not cover (for example `question`).
       return { tool: step.tool, args: step.args ?? {} };
@@ -621,32 +561,23 @@ export function nativeToolCall(id, step, tools, codeModePaths = {}) {
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// Supervised exercises (exercise.mjs, exercise-driver.ts). Native routes and configuration for the same two exact
-// hosts, driven only through their public server APIs; no CLI attaches to a session.
+// Supervised exercises (exercise.mjs, exercise-driver.ts). Native routes and configuration for the exact host, driven
+// only through its public server API; no CLI attaches to a session.
 //
-// v1 (opencode-ai 1.18.30, packages/opencode/src/server/routes/instance/httpapi/groups/{session,question,permission}.ts):
-//   POST /session/:id/prompt_async {messageID, agent, model, variant, parts}; GET /session/status; GET
-//   /session/:id/children; GET /session/:id/message?limit&before; GET /session/:id/message/:messageID; GET /question,
-//   POST /question/:id/reply {answers}; GET /permission, POST /permission/:id/reply {reply}; POST /session/:id/abort.
-//   GET /command lists each command with its bound `agent`; POST /session/:id/command {messageID, agent, model,
-//   variant, command, arguments} answers only when the whole turn has ended (handlers/session.ts command ->
-//   session/prompt.ts SessionPrompt.command -> prompt -> loop). The turn itself runs in the instance's session runner
-//   (effect/runner.ts startRun forks into the instance scope), so a client that disconnects once the user message exists
-//   and the session is busy leaves the turn running.
-// v2 (@opencode/cli 2.4.2; routes from @opencode/protocol@2.4.2 dist/groups/{session,permission,command,agent,model}.js):
+// v2 (@opencode/cli 2.5.1; routes from @opencode/protocol@2.5.1 dist/groups/{session,permission,command,agent,model}.js):
 //   POST /api/session {agent, model, location}; POST /api/session/:id/prompt {id, text}; POST /api/session/:id/agent at idle; GET /api/session?parentID&limit&cursor; GET /api/session/active; GET /api/session/:id/form,
 //   POST .../form/:formID/reply {answer}; GET /api/session/:id/permission, POST .../permission/:id/reply {decision};
 //   POST /api/session/:id/interrupt. The v2 question tool (packages/core/src/tool/plugin/question.ts) asks one form
 //   whose fields are `q<index>`, string or multiselect, with option labels as values. GET /api/command lists names
 //   and descriptions only; POST /api/session/:id/command {name, text} runs the plugin's command callback and answers
 //   once it returns (core/src/session/command.ts), after the callback has admitted its prompt. It takes no message ID.
-// Both hosts accept a caller-chosen message ID (`msg_` + 12 hex time digits + 14 base62 characters) on a prompt, and
-// v1 on a command, so that submission can be found again by its exact ID after a lost acknowledgement.
+// The host accepts a caller-chosen message ID (`msg_` + 12 hex time digits + 14 base62 characters) on a prompt, so that
+// submission can be found again by its exact ID after a lost acknowledgement.
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 /**
- * A message ID in the format both pinned hosts generate and accept from callers: `msg_`, the 48-bit big-endian value
+ * A message ID in the format the pinned host generates and accepts from callers: `msg_`, the 48-bit big-endian value
  * of (milliseconds * 0x1000 + counter) in 12 hex digits, then 14 base62 characters. A supervisor-chosen ID recorded
  * before submission is what lets a lost acknowledgement be resolved by exact lookup instead of by text or recency.
  */
@@ -685,25 +616,8 @@ export function splitModelRef(ref) {
  * host defaults, the installed plugin and the read-only observer. `askExternalReads` is the credential-free
  * qualification's one explicit `ask` rule, so a permission request is deterministic there; live runs never set it.
  */
-export function exerciseHostConfig(id, { modelRef, variant, provider, mockPort, serverPort, observer, askExternalReads = false }) {
+export function exerciseHostConfig({ modelRef, variant, provider, mockPort, serverPort, observer, askExternalReads = false }) {
   const mockModel = provider === 'mock' ? splitModelRef(modelRef).modelID : null;
-  if (id === 'v1') {
-    const cfg = {
-      $schema: 'https://opencode.ai/config.json',
-      plugin: [`${PLUGIN_DIST}/index.js`, `${observer}/index.js`],
-      model: modelRef,
-      small_model: modelRef,
-      autoupdate: false,
-      share: 'disabled',
-      snapshot: false,
-      enabled_providers: [provider],
-    };
-    if (askExternalReads) cfg.permission = { external_directory: 'ask' };
-    if (provider === 'mock') {
-      cfg.provider = { mock: { npm: '@ai-sdk/openai-compatible', name: 'Mock', options: { baseURL: `http://127.0.0.1:${mockPort}/v1`, apiKey: 'mock-not-a-secret' }, models: { [mockModel]: { name: mockModel, tool_call: true, limit: { context: 200000, output: 8192 } } } } };
-    }
-    return cfg;
-  }
   const cfg = {
     plugins: [{ package: PLUGIN_DIST, options: { server: { url: `http://127.0.0.1:${serverPort}`, passwordEnv: 'OPENCODE_SERVER_PASSWORD' } } }, { package: observer }],
     model: variant ? `${modelRef}#${variant}` : modelRef,
@@ -727,33 +641,7 @@ export function exerciseHiveConfig({ agentMode, agentModels = {} }) {
 }
 
 /** Native request descriptors for one host. Paths are relative to the in-container server; bodies are plain data. */
-export function exerciseRoutes(id, directory) {
-  if (id === 'v1') {
-    return {
-      createSession: () => ({ method: 'POST', path: `/session?directory=${encodeURIComponent(directory)}`, body: { title: 'exercise' } }),
-      prompt: ({ sessionId, messageId, agent, model, text }) => ({
-        method: 'POST', path: `/session/${sessionId}/prompt_async`,
-        body: { messageID: messageId, agent, model: { providerID: splitModelRef(model.ref).providerID, modelID: splitModelRef(model.ref).modelID }, ...(model.variant ? { variant: model.variant } : {}), parts: [{ type: 'text', text }] },
-      }),
-      commands: () => ({ method: 'GET', path: '/command' }),
-      command: ({ sessionId, messageId, agent, model, name, text }) => ({
-        method: 'POST', path: `/session/${sessionId}/command`,
-        body: { messageID: messageId, agent, model: model.ref, ...(model.variant ? { variant: model.variant } : {}), command: name, arguments: text },
-      }),
-      message: (sessionId, messageId) => ({ method: 'GET', path: `/session/${sessionId}/message/${messageId}` }),
-      messages: (sessionId, { limit, before }) => ({ method: 'GET', path: `/session/${sessionId}/message?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}` }),
-      session: (sessionId) => ({ method: 'GET', path: `/session/${sessionId}` }),
-      children: (sessionId) => ({ method: 'GET', path: `/session/${sessionId}/children` }),
-      status: () => ({ method: 'GET', path: '/session/status' }),
-      questions: () => ({ method: 'GET', path: '/question' }),
-      questionReply: (_sessionId, requestId, answers) => ({ method: 'POST', path: `/question/${requestId}/reply`, body: { answers } }),
-      permissions: () => ({ method: 'GET', path: '/permission' }),
-      permissionReply: (_sessionId, requestId, decision) => ({ method: 'POST', path: `/permission/${requestId}/reply`, body: { reply: decision } }),
-      interrupt: (sessionId) => ({ method: 'POST', path: `/session/${sessionId}/abort`, body: {} }),
-      agents: () => ({ method: 'GET', path: '/agent' }),
-      models: () => ({ method: 'GET', path: `/config/providers?directory=${encodeURIComponent(directory)}` }),
-    };
-  }
+export function exerciseRoutes(directory) {
   return {
     createSession: ({ agent, model }) => ({
       method: 'POST', path: '/api/session',
@@ -794,11 +682,11 @@ export function exerciseRoutes(id, directory) {
 }
 
 /**
- * The child session a dispatch call's text output names: v1's `task id="..."` or `sessionID="..."`, or the v2 launch
- * receipt's `(sessionID: ...)` (core/src/tool/plugin/subagent.ts). Null when the output names none.
+ * The child session a dispatch call's text output names: the launch receipt's `(sessionID: ...)`
+ * (core/src/tool/plugin/subagent.ts) or a `<background-result>` report's `sessionID="..."`. Null when it names none.
  */
 export function dispatchedChild(output) {
-  const found = /(?:task id|sessionID)="(ses_[A-Za-z0-9]+)"|\(sessionID: (ses_[A-Za-z0-9]+)\)/.exec(typeof output === 'string' ? output : '');
+  const found = /sessionID="(ses_[A-Za-z0-9]+)"|\(sessionID: (ses_[A-Za-z0-9]+)\)/.exec(typeof output === 'string' ? output : '');
   return found ? found[1] ?? found[2] : null;
 }
 
@@ -824,7 +712,7 @@ export function v2LocationQuery(directory) {
 
 /** Normalizes a native tool name to the host-neutral vocabulary used by scenario checks. */
 export function neutralTool(name) {
-  return { task: 'dispatch', subagent: 'dispatch', bash: 'shell', shell: 'shell' }[name] ?? name;
+  return name === 'subagent' ? 'dispatch' : name;
 }
 
 /** Host-neutral view of native tool arguments. */
@@ -832,13 +720,13 @@ export function neutralArgs(name, input) {
   const args = input && typeof input === 'object' ? input : {};
   switch (neutralTool(name)) {
     case 'dispatch':
-      return { agent: args.subagent_type ?? args.agent, description: args.description, prompt: args.prompt, background: args.background === true };
+      return { agent: args.agent, description: args.description, prompt: args.prompt, background: args.background === true };
     case 'read':
     case 'write':
     case 'edit':
-      return { path: args.filePath ?? args.path };
+      return { path: args.path };
     case 'skill':
-      return { name: args.name ?? args.id };
+      return { name: args.id };
     default:
       return args;
   }

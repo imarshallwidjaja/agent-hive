@@ -39,7 +39,7 @@ function tempDir(prefix: string): string {
 }
 
 async function createRepo(prefix = 'hive-operation-guard-'): Promise<{ repoPath: string; git: SimpleGit }> {
-  const repoPath = tempDir(prefix);
+  const repoPath = path.join(tempDir(prefix), 'root');
   await simpleGit().raw(['init', '-b', 'main', repoPath]);
   const git = simpleGit(repoPath);
   await git.raw(['config', 'user.email', 'test@example.com']);
@@ -1038,6 +1038,21 @@ describe('worktree operation finalization', () => {
     expect(withFinalizationFailure(finalized.result, finalized.finalization)).toMatchObject({ reasonCode: 'TARGET_DIRTY', mutation: 'none', retryable: true });
     expect(thrown).toBe(preflightError);
     expect(markerFiles(path.join(repoPath, '.hive'))).toEqual([]);
+  });
+
+  it('keeps the checkout and its recovery marker when the manifest lock fails to close after publication', async () => {
+    const fx = await createFixture();
+    const config = { baseDir: fx.repoPath, hiveDir: fx.hiveDir };
+    const checkouts = new RetainedCheckoutService(config);
+    const id = 'root/release';
+    const restore = failLockReleases();
+    try {
+      await expect(checkouts.create({ id, branch: 'release', baseRef: 'main' })).rejects.toThrow('lock close failed');
+    } finally {
+      restore();
+    }
+    expect(await new CheckoutInspector(config).inspectCheckout(id)).toMatchObject({ present: true, onIntendedRef: true });
+    expect(await fx.recovery.list()).toMatchObject([{ marker: { kind: 'create', subject: { type: 'checkout', id } } }]);
   });
 
   it('keeps an unknown result, including per-repository unknown, with its retained markers when lock release fails', async () => {

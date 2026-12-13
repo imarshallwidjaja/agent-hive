@@ -18,7 +18,7 @@ This document is the contract for the `hive-core` service (`packages/hive-core/s
 | Feature log | `{ kind: 'feature', featureName }` | `worklog.json` inside the resolved feature directory | Every primary session working on the feature |
 | Session log | `{ kind: 'session', owner, sessionId }` | `.hive/worklogs/sessions/<owner>/<sha256(sessionId)>.json` | One native-owner primary session, for ad-hoc work |
 
-`owner` is a `NativeObservationOwner` (`opencode-v1` or `opencode-v2`). The same session ID under two owners names two different logs, matching how session stores are already separated.
+`owner` is a `NativeObservationOwner`: the plugin records under `opencode-v2`, and logs an earlier OpenCode v1 host wrote stay readable under `opencode-v1`. The same session ID under two owners names two different logs, matching how session stores are already separated.
 
 Logs outlive the sessions and worktrees that wrote them. A session log stays readable after the session ends, after its ad-hoc worktree is cleaned up, and without any entry in the session index. A feature log stays readable after the feature is completed or archived. The service never deletes, rotates, or compacts a log.
 
@@ -368,7 +368,7 @@ Every rejection writes nothing, with one exception. `io_error` with `details.sta
       "id": 1,
       "operationId": "schema-landed",
       "requestHash": "…64 hex characters…",
-      "author": { "owner": "opencode-v1", "sessionId": "ses_a", "agent": "swarm-orchestrator" },
+      "author": { "owner": "opencode-v2", "sessionId": "ses_a", "agent": "swarm-orchestrator" },
       "recordedAt": "2026-10-17T03:00:00.000Z",
       "checkpoint": { "summary": "Schema task merged" }
     },
@@ -417,7 +417,7 @@ The OpenCode plugin (tools, the `/worklog` command, and primary prompt guidance)
 | `hive_worklog_read` | `read` | Read-only; every Hive role; default view `brief` |
 | `hive_worklog_record` | `record` | Primary sessions only. Managed grants: Hive, Swarm, Hive Builder, Architect, and the review primaries. An unmanaged root agent follows its native permission. Child sessions are always refused |
 
-OpenCode v1 and v2 register all three from one definition, and both hosts deliver the same descriptions and argument shapes. On v2, the default `codemode` read transport registers `hive_worklog_list` and `hive_worklog_read` as Code Mode reads, so an agent calls them from code passed to `execute`. When an agent's permissions deny `execute`, the host exposes the reads it may call as direct tools instead. The `/worklog` command names the active transport in its own text. `hive_worklog_record` is a direct tool under both read transports, and `readTransport: "direct"` makes the two reads direct as well. Argument and role-grant detail is in [Worklog tools](../packages/opencode-hive/docs/HIVE-TOOLS.md#worklog-3-tools).
+The plugin registers all three from one definition. The default `codemode` read transport registers `hive_worklog_list` and `hive_worklog_read` as Code Mode reads, so an agent calls them from code passed to `execute`. When an agent's permissions deny `execute`, the host exposes the reads it may call as direct tools instead. The `/worklog` command names the active transport in its own text. `hive_worklog_record` is a direct tool under both read transports, and `readTransport: "direct"` makes the two reads direct as well. Argument and role-grant detail is in [Worklog tools](../packages/opencode-hive/docs/HIVE-TOOLS.md#worklog-3-tools).
 
 - `hive_worklog_list` takes optional `kind`, `limit`, `cursor`, and `maxBytes`.
 - `hive_worklog_read` takes optional `ref`, `view`, `limit`, `cursor`, and `maxBytes`.
@@ -425,9 +425,9 @@ OpenCode v1 and v2 register all three from one definition, and both hosts delive
 
 Without `ref`, a read applies the routing rule in [Which log a call targets](#which-log-a-call-targets): the feature selected for the session, otherwise the session's own log under the host's native owner. A selected feature that no longer resolves fails with `feature_not_found`; the read does not substitute the session log. `hive_worklog_record` always takes an explicit `ref`, copied from the preceding read, so a write never depends on routing. When the host supplies no session identity, a default read fails as an ordinary tool error and asks for an explicit `ref`.
 
-The host fills `author` from the calling session, the host's native owner, and the agent name the runtime reports; arguments cannot set it. Recording is primary-only on both hosts. On v1, `hive_worklog_record` is in `experimental.primary_tools`, and its executor also checks the caller's role grant and the session's live parent, failing closed when the session cannot be read (`LIVE_PARENT_CHECKED_TOOLS` in `role-policy.ts`). On v2, the registrar guard and the `execute.before` hook apply the same role and child check to every Hive tool. Workers, reviewers, and delegated children, including delegated Architect, read only.
+The host fills `author` from the calling session, the host's native owner, and the agent name the runtime reports; arguments cannot set it. Recording is primary-only. The registrar guard and the `execute.before` hook check the caller's role grant and the session's live parent for every Hive tool, failing closed when the session cannot be read. Workers, reviewers, and delegated children, including delegated Architect, read only.
 
-Each result is the core result unchanged, serialized as compact JSON text without indentation on both hosts; the v2 structured `output` is that same JSON, and `maxBytes` bounds the text. A `WorklogError` returns as `{ success: false, reason, error, details, ref? }` with `reason` and `details` unchanged, including `response_too_large` and its `details.requiredBytes`. A client that switches on `reason` must handle `io_error` and pass its `details.stage` and `details.publication` through. After an `io_error` from `hive_worklog_record` with `details.stage: 'write'`, the agent resends the identical request rather than assuming nothing was recorded or choosing a new `operationId`. A viewer treats a list item with reason `io_error` like any other unreadable log.
+Each result is the core result unchanged, serialized as compact JSON text without indentation; the structured `output` is that same JSON, and `maxBytes` bounds the text. A `WorklogError` returns as `{ success: false, reason, error, details, ref? }` with `reason` and `details` unchanged, including `response_too_large` and its `details.requiredBytes`. A client that switches on `reason` must handle `io_error` and pass its `details.stage` and `details.publication` through. After an `io_error` from `hive_worklog_record` with `details.stage: 'write'`, the agent resends the identical request rather than assuming nothing was recorded or choosing a new `operationId`. A viewer treats a list item with reason `io_error` like any other unreadable log.
 
 ### The `/worklog` command
 
@@ -459,7 +459,7 @@ The VS Code viewer reads the files through `WorklogService` without a running Op
 
 The client suites each own one layer:
 
-- `packages/opencode-hive/src/runtime/hive-tools.test.ts` owns tool arguments, routing, authorship, compact serialization, and structured failures. `src/runtime.test.ts` and `src/v2/registration.test.ts` own registration, the tool-count pins, and the v1 and v2 primary-only guards. `src/commands/registry.test.ts` owns the `/worklog` command, and `src/agents/prompts.test.ts` and `src/skills/skill-content.test.ts` pin the primary guidance and the overview and `execution-decisions` wording.
+- `packages/opencode-hive/src/runtime/hive-tools.test.ts` owns tool arguments, routing, authorship, compact serialization, and structured failures. `src/v2/registration.test.ts` owns registration, the tool-count pin, and the primary-only guard. `src/commands/registry.test.ts` owns the `/worklog` command, and `src/agents/prompts.test.ts` and `src/skills/skill-content.test.ts` pin the primary guidance and the overview and `execution-decisions` wording.
 - `packages/vscode-hive/src/providers/worklogViewer.test.ts` owns the provider, document, preference, and link behavior; `src/__tests__/worklogCommands.test.ts` owns the registered commands; `viewerOnlyManifest.test.ts` and `distArtifactParity.test.ts` own the contributed manifest and the tracked bundle.
 - `release-docs.test.mjs` pins the published tool and command counts.
 

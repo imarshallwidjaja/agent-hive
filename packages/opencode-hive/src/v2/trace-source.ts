@@ -119,7 +119,6 @@ function contentPart(raw: unknown, index: number): SourcePart {
       status,
       unresolved: status === 'streaming' || status === 'running',
       ...(typeof item.id === 'string' ? { callID: item.id } : {}),
-      compacted: false,
       input: state.input,
       output: toolOutput(state.content),
       error: state.error,
@@ -145,7 +144,7 @@ export function v2Snapshot(raw: readonly unknown[]): SourceSnapshot {
     if (type === 'idle' || type === 'agent-switched' || type === 'model-switched' || type === 'location-switched') {
       structuralRecords += 1;
     } else if ((type === 'user' || type === 'synthetic') && typeof message.text === 'string') {
-      messages.push({ id: message.id, role: 'user', closed: true, summary: false, parts: [{ kind: 'text', index: -1, text: message.text, synthetic: type === 'synthetic' }] });
+      messages.push({ id: message.id, role: 'user', closed: true, parts: [{ kind: 'text', index: -1, text: message.text, synthetic: type === 'synthetic' }] });
     } else if (type === 'assistant') {
       const content = Array.isArray(message.content) ? message.content : [];
       const parts = content.map(contentPart);
@@ -157,7 +156,6 @@ export function v2Snapshot(raw: readonly unknown[]): SourceSnapshot {
         id: message.id,
         role: 'assistant',
         closed: time?.completed !== undefined || message.error !== undefined,
-        summary: false,
         ...(message.error === undefined ? {} : { error: message.error }),
         parts,
       });
@@ -166,12 +164,11 @@ export function v2Snapshot(raw: readonly unknown[]): SourceSnapshot {
         id: message.id,
         role: 'assistant',
         closed: message.status !== 'running',
-        summary: false,
         ...(message.error === undefined ? {} : { error: message.error }),
         parts: [{ kind: 'compaction', index: -1 }],
       });
     } else {
-      messages.push({ id: message.id, closed: true, summary: false, parts: [{ kind: 'unsupported', index: -1, type }] });
+      messages.push({ id: message.id, closed: true, parts: [{ kind: 'unsupported', index: -1, type }] });
     }
   }
   return { messages, digest: digest(stableJson(raw)), structuralRecords };
@@ -298,7 +295,7 @@ export function createV2Summarizer(context: Pick<Plugin.Context, 'session' | 'mo
   const location = { directory: context.location.directory };
   const metadataOf = (model: { limit: unknown; variants: ReadonlyArray<{ id: string }> }) => ({ limit: model.limit, variants: model.variants.map((variant) => variant.id) });
   // The catalog default is what a session without a model runs on only when it names a provider package. The native
-  // resolver (v2.4.2 `ModelResolver.fallback`) otherwise picks another packaged model, a choice Hive does not reproduce.
+  // resolver (v2.5.1 `ModelResolver.fallback`) otherwise picks another packaged model, a choice Hive does not reproduce.
   const nativeDefaultModel = async (signal: AbortSignal) => {
     const exit = await run(context.model.default({ location }), signal);
     if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
@@ -309,7 +306,7 @@ export function createV2Summarizer(context: Pick<Plugin.Context, 'session' | 'mo
   const host: SummarizerHost = {
     config,
     ephemeralSessionIDs,
-    // The caller's model as the native runner (v2.4.2 `SessionRunnerModel.select`) picks it: the session's own model;
+    // The caller's model as the native runner (v2.5.1 `SessionRunnerModel.select`) picks it: the session's own model;
     // without one, its agent's effective configured model and variant when that model is available; otherwise the
     // host default with no variant. A session that names no agent runs on the default agent, which the host resolved
     // for this tool call and named as the call's agent; without that name the agent, and so the model, is not known
@@ -345,7 +342,7 @@ export function createV2Summarizer(context: Pick<Plugin.Context, 'session' | 'mo
     allocateSessionID: () => SessionID.create(),
     async create(title, selection, signal, id) {
       const creating = run(context.session.create({
-        ...(id === undefined ? {} : { id }),
+        id,
         title,
         agent: TASK_TRACE_SUMMARIZER_AGENT,
         model: Model.Ref.make({
@@ -355,10 +352,8 @@ export function createV2Summarizer(context: Pick<Plugin.Context, 'session' | 'mo
         }),
         permissions: DENY_ALL,
       } as never), signal);
-      if (id !== undefined) {
-        inFlightCreates.set(id, creating);
-        void creating.finally(() => inFlightCreates.delete(id));
-      }
+      inFlightCreates.set(id, creating);
+      void creating.finally(() => inFlightCreates.delete(id));
       const exit = await creating;
       if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
       return exit.value.id;

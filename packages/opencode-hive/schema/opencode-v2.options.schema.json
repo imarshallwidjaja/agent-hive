@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/imarshallwidjaja/agent-hive/main/packages/opencode-hive/schema/opencode-v2.options.schema.json",
   "title": "oc-arkive OpenCode v2 Plugin Options",
-  "description": "The options object of the oc-arkive entry in an OpenCode v2 `plugins` list. OpenCode v1 ignores it; v1 configuration stays in ~/.config/opencode/agent_hive.json.",
+  "description": "The options object of the oc-arkive entry in an OpenCode v2 `plugins` list. Agent Hive configuration stays in ~/.config/opencode/agent_hive.json.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

@@ -29,7 +29,7 @@ describe('RepositoryService manifest resolution', () => {
     withTempEnvironment((projectRoot) => {
       initGitRepo(projectRoot);
       expect(new RepositoryService(projectRoot).resolveRepositories()).toEqual([
-        { id: 'root', path: projectRoot, root: projectRoot },
+        { id: path.basename(projectRoot).toLowerCase(), path: projectRoot, root: projectRoot, implicit: true },
       ]);
     });
   });

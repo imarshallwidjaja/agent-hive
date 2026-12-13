@@ -15,6 +15,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { matchesCheckoutRepository } from './repositoryName.js';
 import simpleGit from 'simple-git';
 import type { SimpleGit } from 'simple-git';
 import type { ResolvedRepository, TaskStatusType } from '../types.js';
@@ -230,15 +231,15 @@ export async function readCheckoutBrief(config: CheckoutBriefConfig, request: { 
     gaps.push(entry);
   };
 
-  const { repoId } = parseRetainedCheckoutId(request.id);
+  const gitRead = { noLazyFetch: true };
+  const sourceResolved = await resolveRetainedCheckout(context, request.id, gitRead);
+  const { repoId } = sourceResolved.record;
   if (request.against !== undefined) {
     const against = parseRetainedCheckoutId(request.against);
-    if (request.against === request.id || against.repoId !== repoId) {
+    if (request.against === request.id || !matchesCheckoutRepository(sourceResolved.repository, against.repoId)) {
       throw new RetainedCheckoutError('invalid_destination', `against must name another retained checkout in repository ${repoId}, not ${JSON.stringify(request.against)}`);
     }
   }
-  const gitRead = { noLazyFetch: true };
-  const sourceResolved = await resolveRetainedCheckout(context, request.id, gitRead);
   const destinationResolved = request.against !== undefined ? await resolveRetainedCheckout(context, request.against, gitRead) : undefined;
 
   const observe = async (resolved: ResolvedRetainedCheckout): Promise<CheckoutBriefEndpoint> => {
@@ -278,7 +279,7 @@ export async function readCheckoutBrief(config: CheckoutBriefConfig, request: { 
     destinationFrom = 'against';
   } else if (readiness?.nextTarget !== undefined) {
     try {
-      if (readiness.nextTarget === request.id || parseRetainedCheckoutId(readiness.nextTarget).repoId !== repoId) {
+      if (readiness.nextTarget === request.id || !matchesCheckoutRepository(sourceResolved.repository, parseRetainedCheckoutId(readiness.nextTarget).repoId)) {
         throw new Error('it is not another retained checkout in the same repository');
       }
       destination = await observe(await resolveRetainedCheckout(context, readiness.nextTarget, gitRead));

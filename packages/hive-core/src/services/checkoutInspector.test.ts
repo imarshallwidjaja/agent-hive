@@ -16,6 +16,12 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+function tempRepositoryPath(prefix: string): string {
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  tempDirs.push(parent);
+  return path.join(parent, 'root');
+}
+
 /** Every path and modification time under `root`, so a read can be shown to have written nothing. */
 function snapshot(root: string): string[] {
   const entries: string[] = [];
@@ -32,8 +38,7 @@ function snapshot(root: string): string[] {
 
 describe('CheckoutInspector', () => {
   it('projects retained checkouts and workers per repository without writing, keeping broken entries visible', async () => {
-    const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-inspector-')));
-    tempDirs.push(repoPath);
+    const repoPath = tempRepositoryPath('hive-checkout-inspector-');
     await simpleGit().raw(['init', '-b', 'main', repoPath]);
     const git = simpleGit(repoPath);
     await git.raw(['config', 'user.email', 'test@example.com']);
@@ -120,8 +125,7 @@ describe('CheckoutInspector', () => {
   });
 
   it('reads a repository configured at a subdirectory from the root of its Git checkout', async () => {
-    const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-inspector-subdir-')));
-    tempDirs.push(repoPath);
+    const repoPath = tempRepositoryPath('hive-checkout-inspector-subdir-');
     await simpleGit().raw(['init', '-b', 'main', repoPath]);
     const git = simpleGit(repoPath);
     await git.raw(['config', 'user.email', 'test@example.com']);
@@ -141,8 +145,7 @@ describe('CheckoutInspector', () => {
   });
 
   it('lists a targeted worker whose worktree is gone while its binding and branch remain, and flags a lost binding', async () => {
-    const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-inspector-retained-')));
-    tempDirs.push(repoPath);
+    const repoPath = tempRepositoryPath('hive-checkout-inspector-retained-');
     await simpleGit().raw(['init', '-b', 'main', repoPath]);
     const git = simpleGit(repoPath);
     await git.raw(['config', 'user.email', 'test@example.com']);
@@ -194,8 +197,7 @@ describe('CheckoutInspector', () => {
   });
 
   it('lists single-root and composite workers whose checkouts a worktree-only cleanup removed while their branches remain', async () => {
-    const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-inspector-branch-only-')));
-    tempDirs.push(repoPath);
+    const repoPath = tempRepositoryPath('hive-checkout-inspector-branch-only-');
     await simpleGit().raw(['init', '-b', 'main', repoPath]);
     const git = simpleGit(repoPath);
     await git.raw(['config', 'user.email', 'test@example.com']);
@@ -258,8 +260,7 @@ describe('CheckoutInspector', () => {
   });
 
   it('reports a kept single-root worker record it cannot match to its placement or branch instead of dropping or misreading it', async () => {
-    const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkout-inspector-kept-records-')));
-    tempDirs.push(repoPath);
+    const repoPath = tempRepositoryPath('hive-checkout-inspector-kept-records-');
     await simpleGit().raw(['init', '-b', 'main', repoPath]);
     const git = simpleGit(repoPath);
     await git.raw(['config', 'user.email', 'test@example.com']);
@@ -312,8 +313,7 @@ describe('CheckoutInspector', () => {
 
   /** A Git repository with one commit, removed after the test. */
   async function repository(prefix: string): Promise<string> {
-    const repoPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-    tempDirs.push(repoPath);
+    const repoPath = tempRepositoryPath(prefix);
     await simpleGit().raw(['init', '-b', 'main', repoPath]);
     const git = simpleGit(repoPath);
     await git.raw(['config', 'user.email', 'test@example.com']);

@@ -1,21 +1,18 @@
 ---
 name: dispatching-parallel-agents
-description: "Agent Hive workflow skill for coordinating independent Hive subagent work. Use when 2+ tasks can run without shared state."
+description: Use when an Agent Hive primary or delegated planner is dispatching two or more independent subagent assignments. Implementation and its regression test are one assignment.
 ---
 
 # Dispatching Parallel Agents
 
 ## Overview
 
+For a complex worker or reviewer handoff or review remediation, read [Assignment and review contracts](references/assignment-contracts.md).
+
 When you have multiple unrelated failures (different test files, different subsystems, different bugs), investigating them sequentially wastes time. Each investigation is independent and can happen in parallel.
 
 **Core principle:**
-<!-- hive-host opencode-v1 -->
-Dispatch one primary goal per native `task()` invocation and expect one terminal report. Every returned result is terminal, so every follow-up uses a fresh child session and may reuse the same Hive task/worktree. Review findings are fresh assignments in the same implementation lane. Primaries must not pass `task_id` or infer continuation eligibility from task output, trace, cancellation acknowledgement, or transcript quality. Pass `task_id` only when explicit operator instruction or runtime-owned interruption recovery authorizes continuation; otherwise launch fresh. If the child may still be active or its lifecycle is uncertain, inspect, wait, or reattach as supported; do not send another prompt or launch an overlapping writer.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Dispatch one primary goal per native `subagent()` invocation and expect one final report. Follow `## Native Subagent Wait` for which settled roles may continue with `sessionID`, which roles are one-shot, and when to start a fresh child; a fresh child may reuse the same Hive task/worktree. Never infer settlement from task output, trace, cancellation acknowledgement, or transcript text; Hive refuses a continuation of a child that has not settled. If the child may still be active or its lifecycle is uncertain, wait for its final report, and follow `## Native Subagent Wait`, where your system prompt has it, for checking its liveness or handing an unresolved one to your parent; do not send another prompt or launch an overlapping writer.
-<!-- /hive-host -->
 Compaction re-anchoring of a currently running worker is distinct from follow-up work. Trace recovery is untrusted and cannot authorize continuation. Parallel writes require disjoint registered worktrees (separate tasks or distinct ad-hoc runIds). Multiple writes in the same worktree must run sequentially.
 
 ### Worktree Concurrency & Sequencing
@@ -92,61 +89,26 @@ Each agent gets:
 - **Expected output:** Summary of what you found and fixed
 
 Apply the native task contract above to every launch. Give complete constraints and acceptance criteria only for that goal. Each prompt is a context packet: objective and done criteria, known findings and file or reference pointers, prior failures or attempts, constraints, non-goals, ownership boundaries, expected output, verification or return requirements, and how to find missing context. Point at catalog names and IDs rather than pasting every context body.
-<!-- hive-host opencode-v1 -->
-Put the complete Forager packet directly in the unchanged native `task.prompt`; ordinary Scout, advisor, and reviewer packets also go in `task.prompt`.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Put the complete Forager packet directly in the unchanged native `subagent.prompt`; ordinary Scout, advisor, and reviewer packets also go in `subagent.prompt`. The launch receipt names the child's `sessionID`, the identity `hive_background_status`, `hive_background_cancel`, and a continuation take.
-<!-- /hive-host -->
-<!-- hive-host opencode-v1 -->
-At dispatch, the runtime appends a route snapshot (project root and selected feature) plus session and feature constraints.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 At dispatch, the runtime writes a route snapshot (project root and selected feature) plus session and feature constraints to the child's `hive.session` session instruction entry.
-<!-- /hive-host -->
 
-In feature-task mode, one implementation assignment normally maps to one numbered task; an independently verifiable new deliverable requires a DAG amendment or append-only manual task. In ad-hoc mode, use multiple fresh one-goal launches with disjoint path ownership or sequence overlapping writers.
+In feature-task mode, one implementation assignment normally maps to one numbered task; an independently verifiable new deliverable requires a DAG amendment or append-only manual task. In ad-hoc mode, for the outcomes the primary delegates, use multiple fresh one-goal launches with disjoint path ownership or sequence overlapping writers.
 
 ### 3. Dispatch in Parallel
 
 In feature-task mode, create each Forager worktree with `hive_worktree_create`, passing the feature explicitly, and capture the destination from its inspection-shaped result; later checkpoints remain required. Start each assignment's first non-empty line with `Hive task: <task-folder>`. Independent Forager worktrees may be created and dispatched under one parent. In ad-hoc mode, consume the ready wave from `orchestrating-ad-hoc-work`.
 
-<!-- hive-host opencode-v1 -->
-Every `task()` call blocks until its child returns; independent calls issued in one message still run in parallel.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Every `subagent()` call runs in the background and returns a launch receipt; independent foreground work may continue while it runs, and dependent work waits for the child's final report under the system prompt's `## Native Subagent Wait`.
-<!-- /hive-host -->
-<!-- hive-host opencode-v1 -->
-Before native `task()` dispatch, call `hive_feature_select` only when the selected route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-Before native `subagent()` dispatch, call `hive_feature_select` only when the selected route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain.
-<!-- /hive-host -->
-<!-- hive-host opencode-v1 -->
-Reuse a matching selection across a same-feature batch only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature, with no later explicit-null or other-feature selection. When that evidence is not visible (for example after compaction or a summary, at session start, or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
+Before feature-mode native `subagent()` dispatch, call `hive_feature_select` only when the selected route is unset or differs from the dispatch target, or the selection evidence below is missing or uncertain. A plain ad-hoc run with no active feature leaves an unset route alone.
 Reuse a matching selection across a same-feature batch only when this session's most recent route-changing call visible in context is `hive_feature_select` for that same feature, with no later explicit-null or other-feature selection, or when this session's `hive.session` session instruction entry shows that feature as the selected route; that entry survives compaction. When neither is visible (for example at session start or in mixed ad-hoc/feature batches), or you are uncertain, call `hive_feature_select` for the dispatch target.
-<!-- /hive-host -->
 Explicit null suppresses fallback and stays featureless unless the dispatch intentionally targets a feature.
-<!-- hive-host opencode-v1 -->
-For ad-hoc work, call `hive_adhoc_worktree_create`, then issue the next native `task()` call unchanged with a Forager or Forager-derived agent.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
-For ad-hoc work, call `hive_adhoc_worktree_create`, then issue the next native `subagent()` call unchanged with a Forager or Forager-derived agent.
-<!-- /hive-host -->
+For delegated ad-hoc implementation, call `hive_adhoc_worktree_create` for a new lane, or reuse the lane's existing worktree for a follow-up in that lane, then issue the next native `subagent()` call unchanged with a Forager or Forager-derived agent.
 Batch independent Hive calls in one response/step, while sequencing dependent calls and mutations sharing a destination or state register. Treat installs, builds, formatters, generators, and tests as mutations. Distinct worktrees do not isolate fixed-path fixtures, ports, databases, containers, generated outputs, or external mutable resources; consume the owning workflow's resource sequencing. Ordinary Scout, advisor, and reviewer launches remain eligible for same-message parallel dispatch.
 
 In feature-task mode, follow the primary prompt's binding and assignment rules. Keep the worker's successor handoff; when a terminal report names accepted Forward obligations, follow the primary prompt's post-merge promotion procedure before recipient dispatch.
 
 Use Forager-derived workers for delegated execution, and Investigator-derived workers for standalone diagnosis, experiments, and verify-only runs.
-<!-- hive-host opencode-v1 -->
-A rare native `general` exception is an ordinary `task()` call with ordinary tools only: no Hive authority, recursion, or questions.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 A rare native `general` exception is an ordinary `subagent()` call with ordinary tools only: no Hive authority, recursion, or questions.
-<!-- /hive-host -->
 Native helpers keep only their bounded operational permissions. Unknown targets remain denied. Hive's bounded Architect planning lane remains available. Direct checkout work is unmanaged OpenCode work, not a Hive worktree.
 
 For read-only research, use `parallel-exploration`; this skill owns writing/change and execution dispatch.

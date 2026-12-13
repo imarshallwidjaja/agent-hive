@@ -40,16 +40,16 @@ describe("hive-core", () => {
     expect(CUSTOM_AGENT_BASES).toContain('simplicity-reviewer');
   });
 
-  it("includes forager-investigator as a configurable built-in and custom-agent base with verification-only defaults", () => {
+  it("includes forager-investigator as a configurable built-in and custom-agent base without upfront skill loads", () => {
     expect(BUILT_IN_AGENT_NAMES).toContain('forager-investigator');
     expect(CUSTOM_AGENT_BASES).toContain('forager-investigator');
     expect(CUSTOM_AGENT_RESERVED_NAMES).toContain('forager-investigator');
-    expect(DEFAULT_HIVE_CONFIG.agents?.['forager-investigator']).toEqual({ autoLoadSkills: ['verification'] });
+    expect(DEFAULT_HIVE_CONFIG.agents?.['forager-investigator']).toEqual({ autoLoadSkills: [] });
   });
 
-  it("includes hive-builder skill defaults, but no model, in DEFAULT_HIVE_CONFIG", () => {
+  it("leaves hive-builder without a default model or upfront skill loads", () => {
     expect(DEFAULT_HIVE_CONFIG.agents?.['hive-builder']).toEqual({
-      autoLoadSkills: ['verification', 'parallel-exploration'],
+      autoLoadSkills: [],
     });
   });
 

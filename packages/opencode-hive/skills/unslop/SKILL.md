@@ -1,13 +1,13 @@
 ---
 name: unslop
-description: Use when producing, reviewing, repairing, or handing off anything a person will read or look at, including replies, docs, plans, reports, PR text, product or UI copy, interfaces, mockups, and prose delegated to another agent.
+description: Use when writing or cleaning up operator-facing prose, docs, plans, PRs, reports or UI copy. Skip routine coding, internal worker or reviewer handoffs, and brief status replies.
 ---
 
 # Unslop
 
 Slop is output that statistical habit shaped instead of this reader, this artifact, and this product. Unslop works from the other end: name who will read or use the thing and what they need from it, then give every sentence, label, and visual choice a purpose you can state. A choice with no purpose gets replaced by something specific, or removed.
 
-This skill is the shared philosophy and the router. It applies to writing, to reviewing and cleaning up existing material, and to handoffs, in every role. It changes no role's authority, finding bar, verdict, or required output format. A read-only reviewer names the defect and the direction of the repair; the role that owns the artifact rewrites it.
+This skill is the shared philosophy and the router. It applies to the human-facing artifact, including when a worker writes it on assignment. It changes no role's authority, finding bar, verdict, or required output format. A read-only reviewer names the defect and the direction of the repair; the role that owns the artifact rewrites it.
 
 ## Baseline
 

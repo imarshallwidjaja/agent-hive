@@ -12,6 +12,8 @@
  */
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { checkoutNamespaces, matchesCheckoutRepository } from './repositoryName.js';
+import type { CheckoutRepository } from './repositoryName.js';
 import simpleGit from 'simple-git';
 import type { ResolvedRepository } from '../types.js';
 import { projectRootsMatch } from '../utils/repositoryConfig.js';
@@ -37,7 +39,7 @@ import {
   readTargetedWorkspaceMetadata,
 } from './workspaceManifest.js';
 import type { SingleWorkspaceMetadata, TargetBinding, WorkerOwner } from './workspaceManifest.js';
-import { readWorkerSidecars, targetedRunBranch, targetedSidecars, targetedTaskBranch, TARGETED_BRANCH_NAMESPACE } from './targetedPlacement.js';
+import { readWorkerSidecars, targetedRepository, targetedRunBranch, targetedSidecars, targetedTaskBranch, TARGETED_BRANCH_NAMESPACE } from './targetedPlacement.js';
 import { readBranchOid } from './worktreeOutcome.js';
 import { assertNoSymlinkComponents, trustedGitCommonDirectory, validateExactWorktreeRegistration } from './worktreeLinkage.js';
 import { readWorktreeTargetIdentity } from './worktreeTarget.js';
@@ -221,11 +223,11 @@ export class CheckoutInspector {
     return resolver ? (typeof resolver === 'function' ? resolver() : resolver.resolveRepositories()) : [];
   }
 
-  private repositories(): ResolvedRepository[] {
+  private repositories(): CheckoutRepository[] {
     return projectRepositories(this.config.baseDir, this.resolveConfigured());
   }
 
-  private context(repositories: ResolvedRepository[]): RetainedCheckoutContext {
+  private context(repositories: CheckoutRepository[]): RetainedCheckoutContext {
     return { hiveDir: this.config.hiveDir, repositories };
   }
 
@@ -266,7 +268,7 @@ export class CheckoutInspector {
 
   /** Local branches of one repository and where each is checked out, on demand. */
   async listLocalBranches(repoId: string): Promise<LocalBranchView[]> {
-    const repository = this.repositories().find((candidate) => candidate.id === repoId);
+    const repository = this.repositories().find((candidate) => matchesCheckoutRepository(candidate, repoId));
     if (!repository) throw new Error(`Repository ${repoId} is not configured`);
     const git = simpleGit(repository.path);
     const checkedOut = new Map<string, string>();
@@ -345,7 +347,7 @@ export class CheckoutInspector {
    * or whose checkout Git still registers keeps its branch tip with an error. A sidecar beside a placement directory is
    * the placement listing's to report.
    */
-  private async listRetainedRecords(repositories: ResolvedRepository[], workers: CheckoutWorkerView[], errors: Array<{ path: string; reason: string }>): Promise<void> {
+  private async listRetainedRecords(repositories: CheckoutRepository[], workers: CheckoutWorkerView[], errors: Array<{ path: string; reason: string }>): Promise<void> {
     const { records, unreadable } = await readWorkerSidecars(this.config.hiveDir);
     const targeted = targetedSidecars(records);
     const report = (entry: { path: string; reason: string }) => {
@@ -382,7 +384,7 @@ export class CheckoutInspector {
         workers.push({ ...view, error: UNDESCRIBED });
         continue;
       }
-      const repository = repositories.find((candidate) => candidate.id === metadata.repoId && projectRootsMatch(candidate.path, metadata.repositoryPath)) ?? null;
+      const repository = targetedRepository(this.context(repositories), metadata);
       workers.push(await retainedBranch(view, repository, () => singleRecordUnresolved(repository, placement, metadata.createUnconfirmed === true)));
     }
     for (const { path: sidecarPath, value } of records) {
@@ -404,7 +406,7 @@ export class CheckoutInspector {
   }
 
   /** The configured repository a single-root sidecar names, or null when it names none, such as a foreign checkout's. */
-  private singleRepository(metadata: SingleWorkspaceMetadata, repositories: ResolvedRepository[]): ResolvedRepository | null {
+  private singleRepository(metadata: SingleWorkspaceMetadata, repositories: CheckoutRepository[]): CheckoutRepository | null {
     return repositories.find((repository) => projectRootsMatch(repository.path, metadata.repositoryPath)) ?? null;
   }
 
@@ -418,7 +420,7 @@ export class CheckoutInspector {
     placement: string,
     owner: Pick<CheckoutWorkerView, 'kind' | 'feature' | 'task' | 'candidate' | 'runId'>,
     expected: { owner: WorkerOwner; single: string },
-    repositories: ResolvedRepository[],
+    repositories: CheckoutRepository[],
   ): CheckoutWorkerView {
     const view: CheckoutWorkerView = { ...owner, path: placement, repoId: this.singleRepository(metadata, repositories)?.id ?? null, branch: metadata.branch, head: null, baseCommit: metadata.baseCommit };
     const described = describesSingleWorker(metadata, {
@@ -430,7 +432,7 @@ export class CheckoutInspector {
     return described ? view : { ...view, error: UNDESCRIBED };
   }
 
-  private async readWorkerPlacement(placement: string, owned: ReturnType<typeof placementOwner>, repositories: ResolvedRepository[]): Promise<CheckoutWorkerView[]> {
+  private async readWorkerPlacement(placement: string, owned: ReturnType<typeof placementOwner>, repositories: CheckoutRepository[]): Promise<CheckoutWorkerView[]> {
     const base = { ...owned.view, path: placement, repoId: null, branch: null, head: null };
     const live = async (view: CheckoutWorkerView, repository: ResolvedRepository | null): Promise<CheckoutWorkerView> => {
       try {
@@ -454,7 +456,7 @@ export class CheckoutInspector {
       if (targeted) {
         const view: CheckoutWorkerView = { ...base, repoId: targeted.repoId, branch: targeted.branch, baseCommit: targeted.baseCommit, target: { ...targeted.target } };
         if (!describesTargetedWorker(targeted, { owner: owned.owner, worktreePath: placement, branch: owned.targeted })) return [{ ...view, error: UNDESCRIBED }];
-        return [await live(view, repositories.find((candidate) => candidate.id === targeted.repoId && projectRootsMatch(candidate.path, targeted.repositoryPath)) ?? null)];
+        return [await live(view, targetedRepository(this.context(repositories), targeted))];
       }
       const manifestPath = await safePath(path.join(placement, 'workspace.json'));
       const manifestRaw = await fs.readFile(manifestPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -506,25 +508,24 @@ export class CheckoutInspector {
   /** Every configured repository with its retained checkouts and temporary workers. */
   async inspectProject(): Promise<CheckoutProjection> {
     const projection: CheckoutProjection = { repositories: [], unassigned: { checkouts: [], workers: [] }, errors: [] };
-    let repositories: ResolvedRepository[] = [];
-    let implicit = false;
+    let repositories: CheckoutRepository[] = [];
     try {
       const configured = this.resolveConfigured();
-      implicit = configured.length === 0;
       repositories = projectRepositories(this.config.baseDir, configured);
     } catch (error) {
       projection.repositoryError = message(error);
     }
+    const byId = new Map<string, CheckoutRepositoryView>();
     for (const repository of repositories) {
-      const view: CheckoutRepositoryView = { id: repository.id, path: repository.path, root: repository.root, implicit, head: null, checkouts: [], workers: [] };
+      const view: CheckoutRepositoryView = { id: repository.id, path: repository.path, root: repository.root, implicit: repository.implicit === true, head: null, checkouts: [], workers: [] };
       try {
         view.head = await readWorktreeTargetIdentity(repository.root);
       } catch (error) {
         view.headError = message(error);
       }
       projection.repositories.push(view);
+      for (const namespace of checkoutNamespaces(repository)) byId.set(namespace, view);
     }
-    const byId = new Map(projection.repositories.map((repository) => [repository.id, repository]));
 
     try {
       const listing = await listRetainedCheckouts(this.config.hiveDir);

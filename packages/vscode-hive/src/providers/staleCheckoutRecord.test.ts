@@ -17,7 +17,8 @@ const git = (cwd: string, ...args: string[]): string => execFileSync('git', args
 
 /** A canonical Git project under TEST_ROOT_BASE with one commit and .hive ignored. */
 function createProject(prefix: string): string {
-  const project = fs.realpathSync(fs.mkdtempSync(path.join(TEST_ROOT_BASE, prefix)));
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(TEST_ROOT_BASE, prefix)));
+  const project = path.join(parent, 'Sample Project');
   git(TEST_ROOT_BASE, 'init', '-b', 'main', project);
   git(project, 'config', 'user.email', 'test@example.com');
   git(project, 'config', 'user.name', 'Test User');
@@ -58,8 +59,10 @@ describe('Remove Stale Hive Record', () => {
     fs.rmSync(TEST_ROOT_BASE, { recursive: true, force: true });
   });
 
-  it('removes only the record from the row menu after one confirmation naming the canonical project, checkout and effect', async () => {
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
+  it('removes only the legacy root record from the row menu after one confirmation naming the canonical project, checkout and effect', async () => {
+    // Seed the on-disk record and linked worktree with the repository ID used by earlier releases.
+    const previous = new RetainedCheckoutService({ baseDir: root, hiveDir, repositoryResolver: () => [{ id: 'root', path: root, root }] });
+    const feature = await previous.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
     const recordPath = `${feature.path}.json`;
     const tip = git(root, 'rev-parse', 'refs/heads/feat/x');
     fs.rmSync(feature.path, { recursive: true, force: true });
@@ -105,8 +108,8 @@ describe('Remove Stale Hive Record', () => {
   it('removes the record from the project the row was read from after the window folder alias is pointed at another project', async () => {
     const other = createProject('other-');
     const otherCheckouts = new RetainedCheckoutService({ baseDir: other, hiveDir: path.join(other, '.hive') });
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
-    const otherFeature = await otherCheckouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
+    const feature = await checkouts.create({ id: 'sample-project/feature', branch: 'feat/x', baseRef: 'main' });
+    const otherFeature = await otherCheckouts.create({ id: 'sample-project/feature', branch: 'feat/x', baseRef: 'main' });
     fs.rmSync(feature.path, { recursive: true, force: true });
     fs.rmSync(otherFeature.path, { recursive: true, force: true });
     const alias = path.join(TEST_ROOT_BASE, 'alias');
@@ -114,7 +117,7 @@ describe('Remove Stale Hive Record', () => {
     ui.workspaceFolders = [{ uri: { fsPath: alias } }];
     activate({ subscriptions: [], workspaceState: { get: () => undefined, update: async () => {} } } as never);
     const provider = ui.treeViews.find(view => view.id === 'hive.repositories').options.treeDataProvider;
-    const row = (await rows(provider)).find(candidate => candidate.id === 'checkout:root/feature');
+    const row = (await rows(provider)).find(candidate => candidate.id === 'checkout:sample-project/feature');
 
     // Same checkout ID in both projects: only the project the row was read from may lose its record.
     fs.unlinkSync(alias);
@@ -128,10 +131,10 @@ describe('Remove Stale Hive Record', () => {
   });
 
   it('does not remove or retry when the record changes or disappears after confirmation, or its directory returns', async () => {
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
+    const feature = await checkouts.create({ id: 'sample-project/feature', branch: 'feat/x', baseRef: 'main' });
     const recordPath = `${feature.path}.json`;
     fs.rmSync(feature.path, { recursive: true, force: true });
-    const row = { checkoutId: 'root/feature' };
+    const row = { checkoutId: 'sample-project/feature' };
 
     const changed = { ...JSON.parse(fs.readFileSync(recordPath, 'utf8')), purpose: 'reused by another agent' };
     ui.confirmations.push(() => {
@@ -140,7 +143,7 @@ describe('Remove Stale Hive Record', () => {
     });
     await removeStaleCheckoutRecord(root, row, refresh);
     expect(ui.warnings).toHaveLength(1);
-    expect(ui.errors).toEqual(['Hive: Could not remove the record for root/feature. Retained checkout record root/feature changed since it was inspected; inspect it again']);
+    expect(ui.errors).toEqual(['Hive: Could not remove the record for sample-project/feature. Retained checkout record sample-project/feature changed since it was inspected; inspect it again']);
     expect(JSON.parse(fs.readFileSync(recordPath, 'utf8'))).toEqual(changed);
     expect(refreshed).toBe(1);
 
@@ -152,7 +155,7 @@ describe('Remove Stale Hive Record', () => {
       return 'Remove Record';
     });
     await removeStaleCheckoutRecord(root, row, refresh);
-    expect(ui.errors.at(-1)).toBe('Hive: Could not remove the record for root/feature. Retained checkout root/feature is not recorded');
+    expect(ui.errors.at(-1)).toBe('Hive: Could not remove the record for sample-project/feature. Retained checkout sample-project/feature is not recorded');
     expect(fs.existsSync(recordPath)).toBe(false);
     expect(refreshed).toBe(2);
     fs.writeFileSync(recordPath, original);
@@ -160,7 +163,7 @@ describe('Remove Stale Hive Record', () => {
     git(root, 'worktree', 'add', '-f', feature.path, 'feat/x');
     await removeStaleCheckoutRecord(root, row, refresh);
     expect(ui.warnings).toHaveLength(2);
-    expect(ui.messages).toEqual(['Hive: root/feature is no longer a missing managed checkout, so its record was kept.']);
+    expect(ui.messages).toEqual(['Hive: sample-project/feature is no longer a missing managed checkout, so its record was kept.']);
     expect(fs.existsSync(recordPath)).toBe(true);
 
     await removeStaleCheckoutRecord(root, { location: { path: feature.path } }, refresh);
@@ -168,9 +171,9 @@ describe('Remove Stale Hive Record', () => {
   });
 
   it('lists what still names the checkout instead of offering removal, and opens only the regular project file that holds a reference', async () => {
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
-    const release = await checkouts.create({ id: 'root/release', branch: 'release', baseRef: 'main' });
-    await checkouts.setReadiness('root/release', { path: release.path, ref: release.ref, commit: git(release.path, 'rev-parse', 'HEAD') }, { state: 'ready', nextTarget: 'root/feature' });
+    const feature = await checkouts.create({ id: 'sample-project/feature', branch: 'feat/x', baseRef: 'main' });
+    const release = await checkouts.create({ id: 'sample-project/release', branch: 'release', baseRef: 'main' });
+    await checkouts.setReadiness('sample-project/release', { path: release.path, ref: release.ref, commit: git(release.path, 'rev-parse', 'HEAD') }, { state: 'ready', nextTarget: 'sample-project/feature' });
     // A targeted run whose worktree was removed while its binding stayed.
     const worker = { path: path.join(hiveDir, '.worktrees', 'adhoc', 'bound') };
     fs.mkdirSync(path.dirname(worker.path), { recursive: true });
@@ -178,20 +181,20 @@ describe('Remove Stale Hive Record', () => {
       schemaVersion: 1,
       mode: 'adhoc-targeted',
       runId: 'bound',
-      repoId: 'root',
+      repoId: 'sample-project',
       worktreePath: worker.path,
       repositoryPath: root,
       branch: 'hive-targeted/adhoc/bound',
       baseCommit: git(root, 'rev-parse', 'HEAD'),
-      target: { id: 'root/feature', path: feature.path, ref: feature.ref },
+      target: { id: 'sample-project/feature', path: feature.path, ref: feature.ref },
       createdAt: '2026-11-12T00:00:00.000Z',
     }));
     new FeatureService(root).create('demo');
-    const task = new TaskService(root).create('demo', 'Ship it', undefined, { target: 'root/feature' });
+    const task = new TaskService(root).create('demo', 'Ship it', undefined, { target: 'sample-project/feature' });
     const legacyStatus = path.join(hiveDir, 'features', 'old', 'execution', '01-legacy', 'status.json');
     fs.mkdirSync(path.dirname(legacyStatus), { recursive: true });
-    fs.writeFileSync(legacyStatus, JSON.stringify({ status: 'pending', origin: 'plan', target: 'root/feature' }));
-    fs.writeFileSync(path.join(hiveDir, 'checkouts', 'root', 'broken.json'), '{');
+    fs.writeFileSync(legacyStatus, JSON.stringify({ status: 'pending', origin: 'plan', target: 'sample-project/feature' }));
+    fs.writeFileSync(path.join(hiveDir, 'checkouts', 'sample-project', 'broken.json'), '{');
     const commonDirectory = fs.realpathSync(path.join(root, '.git'));
     const legacyLock = path.join(hiveDir, '.operation-locks', `${createHash('sha256').update(commonDirectory).digest('hex')}.lock`);
     fs.mkdirSync(path.dirname(legacyLock), { recursive: true });
@@ -202,17 +205,17 @@ describe('Remove Stale Hive Record', () => {
 
     const open = async (choose: (items: any[]) => any) => {
       ui.picks.push(choose);
-      await removeStaleCheckoutRecord(root, { checkoutId: 'root/feature' }, refresh);
+      await removeStaleCheckoutRecord(root, { checkoutId: 'sample-project/feature' }, refresh);
       return ui.executed.filter(entry => entry.id === 'vscode.open').map(entry => entry.args[0].fsPath);
     };
     expect(await open(() => undefined)).toEqual([]);
-    expect(ui.pickOptions[0]).toMatchObject({ title: 'Cannot remove the record for root/feature yet' });
+    expect(ui.pickOptions[0]).toMatchObject({ title: 'Cannot remove the record for sample-project/feature yet' });
     expect(ui.pickItems.map((item: any) => [item.label, item.description, item.detail])).toEqual([
       ['$(tasklist) Task old/01-legacy', 'pending', relative(legacyStatus)],
       ['$(tasklist) Task demo/' + task, 'pending', relative(statusPath)],
       ['$(repo-forked) Worker run bound', 'bound to this checkout', relative(`${worker.path}.json`)],
-      ['$(git-branch) Checkout root/release', 'declares this checkout as its next target', relative(`${release.path}.json`)],
-      ['$(warning) Unreadable source', '.hive/checkouts/root/broken.json', expect.stringContaining('Invalid JSON')],
+      ['$(git-branch) Checkout sample-project/release', 'declares this checkout as its next target', relative(`${release.path}.json`)],
+      ['$(warning) Unreadable source', '.hive/checkouts/sample-project/broken.json', expect.stringContaining('Invalid JSON')],
       ['$(warning) Interrupted worktree operation', expect.stringMatching(/^legacy:/), 'legacy_lock; once its processes have stopped, ask an agent to inspect this entry with Hive worktree recovery and follow what recovery reports'],
     ]);
     // Unreadable sources and interrupted operations are text; they carry no file to open.
@@ -237,7 +240,7 @@ describe('Remove Stale Hive Record', () => {
   });
 
   it('says when Hive worktree recovery cannot acknowledge an interrupted operation, and opens nothing for it', async () => {
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
+    const feature = await checkouts.create({ id: 'sample-project/feature', branch: 'feat/x', baseRef: 'main' });
     fs.rmSync(feature.path, { recursive: true, force: true });
     const reason = 'The workspace or repository this record locks cannot be identified from the current project; it is preserved for manual inspection.';
     const service = {
@@ -249,7 +252,7 @@ describe('Remove Stale Hive Record', () => {
       removeMissingRecord: async () => { throw new Error('removal must not be offered'); },
     };
     ui.picks.push((items: any[]) => items[0]);
-    await removeStaleCheckoutRecord(root, { checkoutId: 'root/feature' }, refresh, service);
+    await removeStaleCheckoutRecord(root, { checkoutId: 'sample-project/feature' }, refresh, service);
     expect(ui.pickItems.map((item: any) => [item.label, item.description, item.detail, item.file])).toEqual([
       ['$(warning) Interrupted worktree operation', 'unreadable:marker', `unreadable_marker; Hive worktree recovery cannot acknowledge it: ${reason}`, undefined],
     ]);
@@ -259,14 +262,14 @@ describe('Remove Stale Hive Record', () => {
 
   it('reports a project root that can no longer be resolved instead of inspecting anything', async () => {
     const gone = path.join(TEST_ROOT_BASE, 'removed-project');
-    await removeStaleCheckoutRecord(gone, { checkoutId: 'root/feature' }, refresh);
+    await removeStaleCheckoutRecord(gone, { checkoutId: 'sample-project/feature' }, refresh);
     expect(ui.errors).toEqual([expect.stringMatching(new RegExp(`^Hive: Could not open the Hive project at ${gone}\\. ENOENT`))]);
     expect(ui.warnings).toEqual([]);
     expect(refreshed).toBe(1);
   });
 
   it('reports a removal whose operation could not finish cleanly as a warning, not a clean success', async () => {
-    const feature = await checkouts.create({ id: 'root/feature', branch: 'feat/x', baseRef: 'main' });
+    const feature = await checkouts.create({ id: 'sample-project/feature', branch: 'feat/x', baseRef: 'main' });
     fs.rmSync(feature.path, { recursive: true, force: true });
     const service = {
       inspectCleanup: (id: string) => checkouts.inspectCleanup(id),
@@ -276,10 +279,10 @@ describe('Remove Stale Hive Record', () => {
       }),
     };
     ui.confirmations.push('Remove Record');
-    await removeStaleCheckoutRecord(root, { checkoutId: 'root/feature' }, refresh, service);
+    await removeStaleCheckoutRecord(root, { checkoutId: 'sample-project/feature' }, refresh, service);
     expect(fs.existsSync(`${feature.path}.json`)).toBe(false);
     expect(ui.messages).toEqual([]);
-    expect(ui.warnings.at(-1)).toBe("Hive: Removed the stale record for root/feature, but finishing the operation failed: EPERM: lock busy. The removal stands. An operation lock that could not be released is freed when this window's extension host exits.");
+    expect(ui.warnings.at(-1)).toBe("Hive: Removed the stale record for sample-project/feature, but finishing the operation failed: EPERM: lock busy. The removal stands. An operation lock that could not be released is freed when this window's extension host exits.");
     expect(refreshed).toBe(1);
   });
 });

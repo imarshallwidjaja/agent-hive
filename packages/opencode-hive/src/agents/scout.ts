@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, type HostProfile } from '../runtime/host-profile.js';
 
 export function renderScoutBeePrompt(host: HostProfile): string {
   const shell = host.shell;
@@ -119,4 +119,4 @@ When a task requires writing, return the relevant evidence and state that implem
 `;
 }
 
-export const SCOUT_BEE_PROMPT = renderScoutBeePrompt(OPENCODE_V1_PROFILE);
+export const SCOUT_BEE_PROMPT = renderScoutBeePrompt(DEFAULT_HOST_PROFILE);

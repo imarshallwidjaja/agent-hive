@@ -44,6 +44,7 @@ import {
   mergeTargetedPlacement,
   readTargetedPlacement,
   removeTargetedPlacement,
+  targetedCreateSelector,
   targetedRepositoryPath,
   targetedTaskBranch,
 } from './targetedPlacement.js';
@@ -587,15 +588,7 @@ export class WorktreeService {
   }
 
   private async createTargeted(feature: string, step: string, target: { target: string; repoIds?: string[]; statusPath: string }, baseRef: string | undefined, attemptSlot?: string): Promise<WorktreeInfo> {
-    const { repoId } = parseRetainedCheckoutId(target.target);
-    if (target.repoIds && (target.repoIds.length !== 1 || target.repoIds[0] !== repoId)) {
-      throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, so its Repos must be omitted or exactly ${repoId}`);
-    }
-    const select = async (): Promise<RepositorySelection> => {
-      const repository = this.checkoutContext().repositories.find((candidate) => candidate.id === repoId);
-      if (!repository) throw new WorktreeTopologyMismatchError(`Task ${step} targets ${target.target}, whose repository ${repoId} this project does not configure`);
-      return { repositoryPaths: [repository.path] };
-    };
+    const select = targetedCreateSelector(() => this.checkoutContext(), target.target, target.repoIds);
     // The binding is published under the task's status lock once the status still declares the target read before.
     const bind = (publish: () => void) => this.publishTaskPlacement(feature, step, target.statusPath, (record) => {
       const declared = record?.target ?? null;
@@ -603,8 +596,8 @@ export class WorktreeService {
         throw new WorktreeTopologyMismatchError(`Task ${feature}/${step} now declares target ${declared ?? '(none)'}, not ${target.target}; inspect the task and create its worker again`);
       }
     }, publish);
-    return this.mutate('create', { feature, step, attemptSlot }, select, async (_selection, guard) => {
-      const created = await createTargetedPlacement(guard, this.checkoutContext(), this.targetedSpec(feature, step, attemptSlot), target.target, baseRef, bind);
+    return this.mutate('create', { feature, step, attemptSlot }, select, async ({ context }, guard) => {
+      const created = await createTargetedPlacement(guard, context, this.targetedSpec(feature, step, attemptSlot), target.target, baseRef, bind);
       return this.targetedInfo(feature, step, created, created.commit, attemptSlot);
     });
   }

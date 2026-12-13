@@ -61,40 +61,20 @@ Choose the researcher only after each evidence-retrieval slice passes the one-wi
 
 Dependency decides serial vs parallel. Serialize only when a later prompt needs an earlier result.
 
-<!-- hive-host opencode-v1 -->
-Every `task()` call blocks until its child returns. Blocking does not mean serial: emit all independent `task()` calls in the same assistant message, then wait for the batch results. For a dependent question, make one `task()` call, wait for its result, then decide the next. If the only reason for serializing is that `task()` is blocking, that is incorrect.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Every `subagent()` call runs in the background and returns a launch receipt, not the result. Emit all independent `subagent()` calls in the same assistant message, keep doing independent work while they run, and wait for the relevant final report only before a step that depends on it. Launch a dependent question only after the final report it depends on has arrived.
-<!-- /hive-host -->
 
 Launch every currently known, necessary, non-duplicative independent question before waiting for any results. Defer only questions whose relevance, objective, or scope depends on earlier evidence.
 
 Each prompt needs a Context Packet: explicit objective, known facts and references, prior failures when relevant, constraints and non-goals, stop and return behavior, and expected output. Keep exact paths, IDs, errors, and provenance. Do not send a task label without the evidence already known to the primary agent. Do not mass-read every context note or treat the first catalog match as proof of sufficient evidence.
 
-<!-- hive-host opencode-v1 -->
-Each native `task()` invocation has one primary goal and one terminal report. Every returned result is terminal, so every follow-up uses a fresh child session. Pass `task_id` only when explicit operator instruction or runtime-owned interruption recovery authorizes continuation; otherwise launch fresh.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Each native `subagent()` invocation has one primary goal and one final report. Scouts are one-shot: omit `sessionID` and launch a fresh session for every follow-up. Follow `## Native Subagent Wait` for which other settled roles may continue with `sessionID`.
-<!-- /hive-host -->
 If the child may still be active or its lifecycle is uncertain, inspect, wait, or reattach as supported; do not send another prompt or launch an overlapping writer. If another investigation is needed, launch a fresh session with a concise self-contained handoff.
 
-<!-- hive-host opencode-v1 -->
-Use `subagent_type: 'scout-researcher'` for bounded exploratory discovery unless that bounded question clearly needs a matching specialist.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 Use `agent: 'scout-researcher'` for bounded exploratory discovery unless that bounded question clearly needs a matching specialist.
-<!-- /hive-host -->
 
 ### 4. Collect Results
 
-<!-- hive-host opencode-v1 -->
-After the fan-out message, collect the task results through the normal `task()` return flow.
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 After the fan-out message, collect each Scout's final report as the host delivers it; a launch receipt or a `state="running"` report is not the result.
-<!-- /hive-host -->
 Do not invent polling or a separate async workflow. A Scout that finishes needs no cancellation.
 
 ### 5. Synthesize Findings
@@ -122,12 +102,7 @@ In wide mode:
 
 After using this pattern, verify:
 - [ ] All tasks spawned before collecting any results (true fan-out)
-<!-- hive-host opencode-v1 -->
-- [ ] Verified `task()` fan-out pattern used for parallel exploration
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - [ ] Verified `subagent()` fan-out pattern used for parallel exploration
-<!-- /hive-host -->
 - [ ] Synthesized findings into coherent answer
 
 No numeric quota or artificial fan-out applies. Dispatch only independent useful retrieval slices that close real evidence gaps.

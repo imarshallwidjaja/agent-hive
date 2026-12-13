@@ -1,0 +1,22 @@
+diff --git a/packages/to-json-schema/src/converters/convertSchema/convertSchema.ts b/packages/to-json-schema/src/converters/convertSchema/convertSchema.ts
+index 6eb08bb..ae5f328 100644
+--- a/packages/to-json-schema/src/converters/convertSchema/convertSchema.ts
++++ b/packages/to-json-schema/src/converters/convertSchema/convertSchema.ts
+@@ -125,0 +126,11 @@ function flattenPipe(pipe: Pipe): Pipe {
++/**
++ * Returns the JSON Pointer reference for a definition key.
++ *
++ * @param referenceId The unescaped definition key.
++ *
++ * @returns The encoded JSON Pointer fragment.
++ */
++function getDefinitionRef(referenceId: string): string {
++  return `#/$defs/${referenceId.replaceAll('~', '~0').replaceAll('/', '~1')}`;
++}
++
+@@ -151 +162 @@ export function convertSchema(
+-      jsonSchema.$ref = `#/$defs/${referenceId}`;
++      jsonSchema.$ref = getDefinitionRef(referenceId);
+@@ -634 +645 @@ export function convertSchema(
+-      jsonSchema.$ref = `#/$defs/${referenceId}`;
++      jsonSchema.$ref = getDefinitionRef(referenceId);

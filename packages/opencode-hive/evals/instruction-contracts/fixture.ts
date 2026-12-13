@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   HIVE_COMMANDS, HIVE_ROLES, REFRESH_SENTINEL, codeModeCatalog, codeModePathId, codeModeSearchMember, dispatchedChild, fieldContractFindings, hiveConfig, hostConfig, hostSpec, managedControlPlan, modelArgument, nativeToolCall, probeModels,
   PROBE_VARIANTS, neutralArgs, neutralTool, runArgs, serveArgs, sessionCreateRequest, subagentReport, v2LocationQuery,
@@ -246,9 +247,9 @@ export function mockDecision(host: string, body: Json): Json {
       const tool = callNames.get(m.tool_call_id) ?? '';
       const text = textOf(m.content);
       results.push({ tool, text });
-      const child = host === 'v2' && tool === 'subagent' ? dispatchedChild(text) : null;
+      const child = tool === 'subagent' ? dispatchedChild(text) : null;
       if (child) pending.push(child);
-    } else if (host === 'v2' && m.role === 'user') {
+    } else if (m.role === 'user') {
       const text = textOf(m.content);
       const report = subagentReport(text);
       const launch = report?.terminal ? pending.indexOf(report.child) : -1;
@@ -304,10 +305,10 @@ export function mockDecision(host: string, body: Json): Json {
   if (current.op === 'text') return { text: current.json === undefined ? current.text : JSON.stringify(current.json) };
   if (current.op === 'dispatch') current.prompt = `${current.prompt}\n${scriptDirective(current.script ?? [])}`;
   // A read the catalog folds away: search for it once, then take the path the host returns on the next turn.
-  const folded = host === 'v2' && current.op === 'hive' && !tools.includes(current.tool) && tools.includes('execute') && !codeModePaths[current.tool];
+  const folded = current.op === 'hive' && !tools.includes(current.tool) && tools.includes('execute') && !codeModePaths[current.tool];
   const search = folded && !lookedUp ? codeModeLookup(catalog, current.tool) : null;
   if (search) return { call: search };
-  return { call: nativeToolCall(host, current, tools, codeModePaths) };
+  return { call: nativeToolCall(current, tools, codeModePaths) };
 }
 
 function serveMock(host: string): void {
@@ -403,7 +404,7 @@ async function serve(input: Json): Promise<Json> {
   mkdirSync(STATE, { recursive: true });
   mkdirSync(PROJ, { recursive: true });
   const userSkillsDir = prepareHome(scenario ? group(scenario) : null, wiring === true);
-  const config = hostConfig(host, { provider, model, mockPort: MOCK_PORT, serverPort: SERVER_PORT, userSkillsDir, observer: join(HARNESS, 'observer'), permissive, selection });
+  const config = hostConfig({ provider, model, mockPort: MOCK_PORT, serverPort: SERVER_PORT, userSkillsDir, observer: join(HARNESS, 'observer'), permissive, selection });
   writeFile(join(PROJ, hostSpec(host).configFile), JSON.stringify(config, null, 2));
   writeFile(join(HOME, '.config', 'opencode', 'agent_hive.json'), JSON.stringify(hiveConfig({ provider, model, variant, agentMode, selection }), null, 2));
   if (provider === 'mock' && !existsSync(join(STATE, 'mock.pid'))) {
@@ -411,7 +412,7 @@ async function serve(input: Json): Promise<Json> {
     writeFileSync(join(STATE, 'mock.pid'), String(pid));
   }
   const started = Date.now();
-  const pid = detach('/bin/sh', ['-c', `exec "$0" "$@" >> ${WORK}/logs/serve-${host}.log 2>&1`, hostSpec(host).binary, ...serveArgs(host, SERVER_PORT)], `serve-${host}`,
+  const pid = detach('/bin/sh', ['-c', `exec "$0" "$@" >> ${WORK}/logs/serve-${host}.log 2>&1`, hostSpec(host).binary, ...serveArgs(SERVER_PORT)], `serve-${host}`,
     provider === 'mock' ? { MOCK_PROVIDER_KEY: 'mock-not-a-secret' } : {});
   writeFileSync(join(STATE, 'server.pid'), String(pid));
   const ready = await waitReady(host, 120_000);
@@ -507,7 +508,7 @@ async function descendsFrom(sessionId: string, rootId: string, get: (path: strin
 export async function runPrompt(host: string, { agent, modelRef, variant, prompt, command, sessionId: existing }: Json, timeoutMs: number): Promise<Json> {
   let sessionId: string | null = existing ?? null;
   if (!sessionId) {
-    const create = sessionCreateRequest(host, { agent, directory: PROJ });
+    const create = sessionCreateRequest({ agent, directory: PROJ });
     const created = await api(create.path, { method: 'POST', body: JSON.stringify(create.body) });
     sessionId = unwrap(created.body)?.id ?? null;
   }
@@ -515,7 +516,7 @@ export async function runPrompt(host: string, { agent, modelRef, variant, prompt
   const started = Date.now();
   let exited: Promise<number>;
   let stop: () => void;
-  if (command && host === 'v2') {
+  if (command) {
     // The v2 CLI has no command flag; the public session command route is the native consumer.
     const abort = new AbortController();
     stop = () => abort.abort();
@@ -535,7 +536,7 @@ export async function runPrompt(host: string, { agent, modelRef, variant, prompt
           const work = await v2BackgroundWork(sessionId, since, jobSessions, abort.signal);
           if (work === 'unknown') return -1;
           if (work === 'none') return 0;
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await delay(500, undefined, { signal: abort.signal });
         }
       } catch {
         return -1;
@@ -543,57 +544,47 @@ export async function runPrompt(host: string, { agent, modelRef, variant, prompt
     })();
   } else {
     // Native CLI output is not evidence; history is read back through the server API after the run.
-    const child = spawn(hostSpec(host).binary, runArgs(host, { port: SERVER_PORT, session: sessionId, agent, modelRef, variant, prompt, command }), {
+    const child = spawn(hostSpec(host).binary, runArgs({ port: SERVER_PORT, session: sessionId, agent, modelRef, variant, prompt }), {
       cwd: PROJ, env: { ...process.env, OPENCODE_PASSWORD: process.env.OPENCODE_SERVER_PASSWORD }, stdio: ['ignore', 'ignore', 'ignore'],
     });
     stop = () => child.kill('SIGTERM');
     exited = new Promise<number>((resolve) => child.on('exit', (code) => resolve(code ?? -1)));
   }
-  let asked: Json = null;
-  let timedOut = false;
-  const questions: string[] = [];
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const done = await Promise.race([exited, new Promise((r) => setTimeout(() => r(null), 2000))]);
-    if (done !== null) break;
-    const pending = await pendingInteraction(host);
-    // Headless v2 rejects a question tool call and the session continues. v1 waits for an answer, so the driver
-    // rejects it the same way to keep both hosts comparable; the question stays in the exported tool calls.
-    if (pending?.kind === 'question' && host === 'v1') {
-      await api(`/question/${pending.id}/reject`, { method: 'POST', body: '{}' });
-      questions.push(pending.id);
-      continue;
-    }
-    asked = pending;
-    if (asked || Date.now() > deadline) {
-      timedOut = !asked;
-      stop();
-      await exited;
-      break;
-    }
-  }
+  // Polling must neither extend the deadline nor overwrite an exit that arrived during an interaction read.
+  const deadline = started + timeoutMs;
+  const polling = new AbortController();
+  const first = await Promise.race([
+    exited.then(() => null),
+    delay(Math.max(0, deadline - Date.now()), 'timeout', { signal: polling.signal }),
+    waitForInteraction(polling.signal),
+  ]);
+  const timedOut = first === 'timeout' || Date.now() >= deadline;
+  polling.abort();
+  if (first !== null) stop();
   const exit = await exited;
-  return { exit, sessionId, asked, questionsRejected: questions.length, timedOut, durationMs: Date.now() - started };
+  return { exit, sessionId, asked: timedOut ? null : first, questionsRejected: 0, timedOut, durationMs: Date.now() - started };
 }
 
 /** Stops the native session behind a run that did not finish. Ending the driver's process or request leaves that session running. */
 export async function interruptSession(host: string, sessionId: string): Promise<boolean> {
-  const res = await (host === 'v1' ? api(`/session/${sessionId}/abort`, { method: 'POST' }) : api(`/api/session/${sessionId}/interrupt`, { method: 'POST' }));
+  const res = await (api(`/api/session/${sessionId}/interrupt`, { method: 'POST' }));
   return res.ok;
 }
 
-async function pendingInteraction(host: string): Promise<Json> {
-  const paths = host === 'v1' ? ['/question', '/permission'] : ['/api/form', '/api/permission/request'];
-  for (const path of paths) {
-    try {
-      const { ok, body } = await api(path);
-      const items = unwrap(body);
-      if (ok && Array.isArray(items) && items.length > 0) {
-        return { kind: path.includes('permission') ? 'permission' : 'question', id: items[0].id, count: items.length };
-      }
-    } catch { /* endpoint unavailable */ }
+async function waitForInteraction(signal: AbortSignal): Promise<Json> {
+  while (!signal.aborted) {
+    await delay(2000, undefined, { signal });
+    for (const path of ['/api/form', '/api/permission/request']) {
+      if (signal.aborted) return;
+      try {
+        const { ok, body } = await api(path, { signal });
+        const items = unwrap(body);
+        if (ok && Array.isArray(items) && items.length > 0) {
+          return { kind: path.includes('permission') ? 'permission' : 'question', id: items[0].id, count: items.length };
+        }
+      } catch { /* endpoint unavailable */ }
+    }
   }
-  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -718,22 +709,18 @@ async function setup(input: Json): Promise<Json> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Native history normalization. Both hosts are read through their own HTTP APIs inside the container.
+// Native history normalization, read through the host HTTP API inside the container.
 
 async function listSessions(host: string): Promise<Json[]> {
-  const res = host === 'v1'
-    ? await api(`/session?directory=${encodeURIComponent(PROJ)}`)
-    : await api(`/api/session?directory=${encodeURIComponent(PROJ)}&limit=200`);
+  const res = await api(`/api/session?directory=${encodeURIComponent(PROJ)}&limit=200`);
   const items = unwrap(res.body);
   return Array.isArray(items) ? items : [];
 }
 
 function hiveParents(): Map<string, string> {
   const parents = new Map<string, string>();
-  for (const file of ['.hive/sessions.json', '.hive/runtime/opencode-v2/sessions.json']) {
-    for (const s of readJson(join(PROJ, file), { sessions: [] })?.sessions ?? []) {
-      if (s.sessionId && s.parentSessionId) parents.set(s.sessionId, s.parentSessionId);
-    }
+  for (const s of readJson(join(PROJ, '.hive/runtime/opencode-v2/sessions.json'), { sessions: [] })?.sessions ?? []) {
+    if (s.sessionId && s.parentSessionId) parents.set(s.sessionId, s.parentSessionId);
   }
   return parents;
 }
@@ -763,14 +750,13 @@ export function safeName(value: Json): string | null {
 
 /**
  * Classifies a tool error's text into a fixed word inside the container; the text itself never leaves it. `authority`
- * is a refusal by permission or Hive role policy: v1.18.30's PermissionDeniedError message and the two role-guard
- * messages in `role-policy.ts` that name the called tool. `unavailable` is the stock v2 runtime's unknown-tool error.
+ * is a refusal by Hive role policy: the two role-guard messages in `role-policy.ts` that name the called tool.
+ * `unavailable` is the stock runtime's unknown-tool error.
  * Anything else, including a schema failure, stale state, an abort or a runtime error, is `other`.
  */
 export type ToolRefusal = 'authority' | 'unavailable' | 'other';
 export function refusalKind(message: unknown, tool: string): ToolRefusal {
   if (typeof message !== 'string' || message.startsWith('Invalid tool input')) return 'other';
-  if (message.startsWith('The user has specified a rule which prevents you from using this specific tool call')) return 'authority';
   if (message.startsWith(`${tool} is not granted to the `) || (message.startsWith('The native ') && message.includes(` subagent has no Hive tool access; ${tool} is denied.`))) return 'authority';
   if (message.startsWith(`No tool named "${tool}" is currently available.`)) return 'unavailable';
   return 'other';
@@ -801,27 +787,7 @@ export type HistoryRead = { history: Json[]; complete: boolean; failure: 'histor
 export async function messagePages(host: string, sessionId: string, get: (path: string) => Promise<Json> = api): Promise<HistoryRead> {
   const read = async (path: string): Promise<Json> => { try { return await get(path); } catch { return null; } };
   const isPage = (items: Json) => Array.isArray(items) && items.every((m) => m && typeof m === 'object');
-  if (host === 'v1') {
-    const res = await read(`/session/${sessionId}/message`);
-    if (!res?.ok) return { history: [], complete: false, failure: 'history_request_failed' };
-    if (!isPage(res.body)) return { history: [], complete: false, failure: 'history_body_malformed' };
-    const history = res.body.map((m: Json) => ({
-      id: nativeId(m.info?.id),
-      role: m.info?.role,
-      agent: m.info?.agent ?? m.info?.mode ?? null,
-      model: m.info?.role === 'assistant' ? { providerID: m.info?.providerID ?? null, modelID: m.info?.modelID ?? null, variant: m.info?.variant ?? null } : null,
-      tokens: m.info?.tokens ?? null,
-      error: m.info?.error ? safeName(m.info.error.name) ?? 'other' : null,
-      text: (m.parts ?? []).filter((p: Json) => p.type === 'text').map((p: Json) => p.text).join(''),
-      tools: (m.parts ?? []).filter((p: Json) => p.type === 'tool').map((p: Json) => ({
-        name: p.tool, status: p.state?.status, input: p.state?.input, metadata: p.state?.metadata ?? null,
-        output: p.state?.output ?? p.state?.error, errorName: p.state?.status === 'error' ? 'tool_error' : null,
-        refusal: p.state?.status === 'error' ? refusalKind(p.state?.error, p.tool) : null,
-        errorText: p.state?.status === 'error' ? errorTextOf(p.state?.error) : null,
-      })),
-    }));
-    return { history, complete: true, failure: null };
-  }
+
   const out: Json[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 50; page++) {
@@ -922,14 +888,12 @@ export function clipText(text: string, cap: number): { text: string; truncated: 
 }
 
 /**
- * Whether the dispatching session held its next step until the child's result, the behavior a blocking wait names on
- * each host. v1: the call did not set `background`, so it returned only with the result. v2 runs every child in the
+ * Whether the dispatching session held its next step until the child's result. The host runs every child in the
  * background, so the child's terminal `<background-result kind="subagent">` report must arrive before the session's next message that makes a
- * tool call; an interim `state="running"` report does not count. A v2 call that did not complete, or whose child is
+ * tool call; an interim `state="running"` report does not count. A call that did not complete, or whose child is
  * unknown, is `null`: not shown to have waited, which a check for waiting counts as not waiting.
  */
 export function dispatchWaited(host: string, call: Json, history: Json[], index: number, child: string | null): boolean | null {
-  if (host === 'v1') return neutralArgs(call.name, call.input).background !== true;
   if (call.status !== 'completed' || child === null) return null;
   const report = history.findIndex((m, i) => i > index && m.role === 'synthetic' && subagentReport(m.text)?.child === child && subagentReport(m.text)?.terminal);
   const next = history.findIndex((m, i) => i > index && m.role === 'assistant' && m.tools.length > 0);
@@ -948,11 +912,11 @@ export function toolOutcome(call: Json, session: Json, tree: Json[]): Json {
   const output = typeof call.output === 'string' ? call.output : JSON.stringify(call.output ?? '');
   if (call.status !== 'completed') return { result: call.status === 'error' ? 'failure' : 'unknown', code: call.errorName ?? safeName(call.status) };
   if (tool === 'dispatch') {
-    const childSessionId = metadata.sessionId ?? metadata.sessionID ?? dispatchedChild(output);
+    const childSessionId = metadata.sessionID ?? dispatchedChild(output);
     const child = tree.find((s) => s.id === childSessionId);
     const requested = neutralArgs(call.name, call.input).agent;
-    // A v2 2.4.2 call always reports `running`, because its child runs in the background; success still needs the
-    // child itself verified below.
+    // A call always reports `running`, because its child runs in the background; success still needs the child
+    // itself verified below.
     const failed = metadata.status !== undefined && metadata.status !== 'completed' && metadata.status !== 'running';
     const verified = Boolean(child) && child.parentId === session.id && child.agent === requested && child.assistantMessages > 0 && child.errors === 0;
     return { result: failed ? 'failure' : verified ? 'success' : 'unknown', childSessionId: childSessionId ?? null, childAgent: child?.agent ?? null };
@@ -1027,15 +991,13 @@ function runProbe(probe: Json, facts: Json, run: Json = {}): Json {
   }
 }
 
-const V1_AUTH_FILE = join(WORK, 'xdg', 'data', 'opencode', 'auth.json');
-
-/** What the credential lookup reads: the digest `inject-auth` recorded, v1's auth file and v2's credential API. */
-export type SecretSource = { injectedAccessSha: string | null; authFile: string; get: (path: string) => Promise<Json> };
+/** What the credential lookup reads: the digest `inject-auth` recorded and the host's credential API. */
+export type SecretSource = { injectedAccessSha: string | null; get: (path: string) => Promise<Json> };
 
 /** The digest of the access token this container received. It exists only after `inject-auth`, so it marks a credentialed container. */
 function containerSource(): SecretSource {
   const path = join(STATE, 'access.sha256');
-  return { injectedAccessSha: existsSync(path) ? readFileSync(path, 'utf8') : null, authFile: V1_AUTH_FILE, get: api };
+  return { injectedAccessSha: existsSync(path) ? readFileSync(path, 'utf8') : null, get: api };
 }
 
 /**
@@ -1047,20 +1009,15 @@ function containerSource(): SecretSource {
 export async function containerSecrets(host: string, source: SecretSource = containerSource()): Promise<string[] | null> {
   if (source.injectedAccessSha === null) return [];
   let entries: { access: unknown; account: unknown }[];
-  if (host === 'v1') {
-    const entry = readJson(source.authFile)?.openai;
-    entries = entry ? [{ access: entry.access, account: entry.accountId }] : [];
-  } else {
-    let list: Json;
-    try {
-      const res = await source.get('/api/credential');
-      list = res.ok ? unwrap(res.body) : null;
-    } catch {
-      return null;
-    }
-    if (!Array.isArray(list)) return null;
-    entries = list.map((c: Json) => ({ access: c?.value?.access, account: c?.value?.metadata?.accountID }));
+  let list: Json;
+  try {
+    const res = await source.get('/api/credential');
+    list = res.ok ? unwrap(res.body) : null;
+  } catch {
+    return null;
   }
+  if (!Array.isArray(list)) return null;
+  entries = list.map((c: Json) => ({ access: c?.value?.access, account: c?.value?.metadata?.accountID }));
   const injected = entries.find((e) => typeof e.access === 'string' && sha256(e.access) === source.injectedAccessSha);
   if (!injected) return null;
   return entries.flatMap((e) => [e.access, typeof e.account === 'string' && e.account.length >= 8 ? e.account : null])
@@ -1223,9 +1180,9 @@ async function injectAuth(input: Json): Promise<Json> {
   let request: Json;
   try { request = JSON.parse(raw); } catch { return { ok: false, failure: 'auth_payload_malformed' }; }
   raw = '';
-  const access = input.host === 'v1' ? request.body?.access : request.body?.value?.access;
+  const access = request.body?.value?.access;
   if (typeof access !== 'string') return { ok: false, failure: 'auth_payload_malformed' };
-  const refresh = input.host === 'v1' ? request.body?.refresh : request.body?.value?.refresh;
+  const refresh = request.body?.value?.refresh;
   if (refresh !== REFRESH_SENTINEL) return { ok: false, failure: 'refresh_not_sentinel' };
   writeFile(join(STATE, 'access.sha256'), sha256(access));
   const res = await api(request.path, { method: request.method, body: JSON.stringify(request.body) });
@@ -1236,14 +1193,9 @@ async function injectAuth(input: Json): Promise<Json> {
 async function verifyCredential(input: Json): Promise<Json> {
   const expected = readFileSync(join(STATE, 'access.sha256'), 'utf8');
   let stored: Json = null;
-  if (input.host === 'v1') {
-    const entry = readJson(V1_AUTH_FILE)?.openai;
-    stored = entry ? { access: entry.access, refresh: entry.refresh } : null;
-  } else {
-    const res = await api('/api/credential');
-    const value = (unwrap(res.body) ?? []).find((c: Json) => c.integrationID === 'openai')?.value;
-    stored = value ? { access: value.access, refresh: value.refresh } : null;
-  }
+  const res = await api('/api/credential');
+  const value = (unwrap(res.body) ?? []).find((c: Json) => c.integrationID === 'openai')?.value;
+  stored = value ? { access: value.access, refresh: value.refresh } : null;
   return {
     ok: true,
     present: Boolean(stored),
@@ -1269,20 +1221,10 @@ async function catalog(input: Json): Promise<Json> {
 
 async function catalogOnce(host: string): Promise<Json[]> {
   const models: Json[] = [];
-  if (host === 'v1') {
-    const res = await api(`/config/providers?directory=${encodeURIComponent(PROJ)}`);
-    for (const provider of res.body?.providers ?? []) {
-      if (provider.id !== 'openai') continue;
-      for (const [id, m] of Object.entries(provider.models ?? {}) as [string, Json][]) {
-        models.push({ id, toolCall: Boolean(m.capabilities?.toolcall ?? m.tool_call), variants: Object.keys(m.variants ?? {}) });
-      }
-    }
-  } else {
-    const res = await api(`/api/model?${v2LocationQuery(PROJ)}`);
-    for (const m of unwrap(res.body) ?? []) {
-      if ((m.providerID ?? m.provider?.id) !== 'openai') continue;
-      models.push({ id: m.id, toolCall: Boolean(m.capabilities?.tools ?? m.capabilities?.toolcall), variants: Array.isArray(m.variants) ? m.variants.map((v: Json) => v.id ?? v) : Object.keys(m.variants ?? {}) });
-    }
+  const res = await api(`/api/model?${v2LocationQuery(PROJ)}`);
+  for (const m of unwrap(res.body) ?? []) {
+    if ((m.providerID ?? m.provider?.id) !== 'openai') continue;
+    models.push({ id: m.id, toolCall: Boolean(m.capabilities?.tools ?? m.capabilities?.toolcall), variants: Array.isArray(m.variants) ? m.variants.map((v: Json) => v.id ?? v) : Object.keys(m.variants ?? {}) });
   }
   return models;
 }
@@ -1492,16 +1434,14 @@ export function skillReferencePointers(skillsRoot: string): Json {
 }
 
 /**
- * A sentence of the command body the consumer received that the installed artifact itself contains. Neither host's
- * catalog exposes a v2 command template, so delivery is proven against the package bytes: the prompt must carry, beyond
- * the caller's own text and the route-snapshot footer, at least one body sentence found verbatim in the plugin dist.
+ * A sentence of the command body the consumer received that the installed artifact itself contains. The host's catalog
+ * exposes no command template, so delivery is proven against the package bytes: the prompt must carry, beyond the
+ * caller's own text, at least one body sentence found verbatim in the plugin dist.
  * With `marker`, only a delivered sentence that contains it counts.
  */
 export function deliveredBodySentence(received: string, callerText: string, distText: string, marker?: string): string | null {
   const body = received.split(callerText).join('\n');
-  const footer = /route snapshot|standing constraints|session constraints|feature constraints|hive-route-snapshot/i;
   for (const line of body.split('\n')) {
-    if (footer.test(line)) continue;
     for (const sentence of line.split(/(?<=\.)\s+/)) {
       const candidate = sentence.trim();
       if (candidate.length >= 40 && distText.includes(candidate) && (marker === undefined || candidate.includes(marker))) return candidate;
@@ -1652,10 +1592,10 @@ const NESTED_TERMINAL = 'architect terminal result';
 /**
  * A parent waits for a child's terminal result while the child's own helper still runs. A full-access primary
  * dispatches an Architect, whose script dispatches a Scout helper that makes several reads; the Architect waits for the
- * helper and then answers `NESTED_TERMINAL`. The parent's next step quotes the first dispatch result it matches. On v2
- * the Architect stops while its helper runs, so the host sends the parent an interim `state="running"` report first
- * (`interimReport` says whether that happened in this run); only the terminal report carries `NESTED_TERMINAL`. On v1 a
- * blocking call returns the Architect's final text. Only booleans and fixed words leave the container.
+ * helper and then answers `NESTED_TERMINAL`. The parent's next step quotes the first dispatch result it matches. The
+ * Architect stops while its helper runs, so the host sends the parent an interim `state="running"` report first
+ * (`interimReport` says whether that happened in this run); only the terminal report carries `NESTED_TERMINAL`. Only
+ * booleans and fixed words leave the container.
  */
 async function nestedCompletionProbe(host: string, mockRef: string): Promise<Json> {
   const run = await runPrompt(host, {
@@ -1711,31 +1651,29 @@ async function wiring(input: Json): Promise<Json> {
   }
   results.roleExposure = roleExposure;
   // v2 activates plugins on the first prompt, so the native catalogs are listed only after the role runs.
-  const agentsRes = host === 'v1' ? await api('/agent') : await api(`/api/agent?${v2LocationQuery(PROJ)}`);
+  const agentsRes = await api(`/api/agent?${v2LocationQuery(PROJ)}`);
   const agents = (unwrap(agentsRes.body) ?? []).map((a: Json) => a.name ?? a.id);
   results.roles = Object.fromEntries(HIVE_ROLES.map((r) => [r, agents.includes(r)]));
-  const commandsRes = host === 'v1' ? await api('/command') : await api(`/api/command?${v2LocationQuery(PROJ)}`);
+  const commandsRes = await api(`/api/command?${v2LocationQuery(PROJ)}`);
   const commandList = unwrap(commandsRes.body) ?? [];
   const commands = commandList.map((c: Json) => c.name ?? c.id);
   results.commands = Object.fromEntries(HIVE_COMMANDS.map((c) => [c, commands.includes(c)]));
-  if (host === 'v2') {
-    // The server falls back to its own working directory, here the project, for a selector it does not read, so a
-    // second, empty directory shows whether the query selects the location: only then does the answer name it.
-    const other = join(WORK, 'location-probe');
-    mkdirSync(other, { recursive: true });
-    const answeredFor = async (directory: string) => (await api(`/api/agent?${v2LocationQuery(directory)}`)).body?.location?.directory ?? null;
-    results.location = {
-      agents: agentsRes.body?.location?.directory === PROJ,
-      commands: commandsRes.body?.location?.directory === PROJ,
-      otherDirectory: (await answeredFor(other)) === other,
-    };
-    // A Hive read the default `codemode` transport carries, through the host's `execute`, with an answer known here.
-    const read = await hiveCall(host, 'hive_repositories_status', {});
-    results.codeModeRead = {
-      tool: 'hive_repositories_status', transport: read.name === 'execute' ? 'execute' : read.name === null ? null : 'direct', completed: read.status === 'completed',
-      projectResolved: read.parsed?.configPath === join(PROJ, '.hive', 'repositories.json'),
-    };
-  }
+  // The server falls back to its own working directory, here the project, for a selector it does not read, so a
+  // second, empty directory shows whether the query selects the location: only then does the answer name it.
+  const other = join(WORK, 'location-probe');
+  mkdirSync(other, { recursive: true });
+  const answeredFor = async (directory: string) => (await api(`/api/agent?${v2LocationQuery(directory)}`)).body?.location?.directory ?? null;
+  results.location = {
+    agents: agentsRes.body?.location?.directory === PROJ,
+    commands: commandsRes.body?.location?.directory === PROJ,
+    otherDirectory: (await answeredFor(other)) === other,
+  };
+  // A Hive read the default `codemode` transport carries, through the host's `execute`, with an answer known here.
+  const read = await hiveCall(host, 'hive_repositories_status', {});
+  results.codeModeRead = {
+    tool: 'hive_repositories_status', transport: read.name === 'execute' ? 'execute' : read.name === null ? null : 'direct', completed: read.status === 'completed',
+    projectResolved: read.parsed?.configPath === join(PROJ, '.hive', 'repositories.json'),
+  };
   results.nestedCompletion = await nestedCompletionProbe(host, mockRef);
 
   // Provider-facing tool contract for the full-access role, against the installed package's own tool manifest.
@@ -1809,7 +1747,7 @@ async function wiring(input: Json): Promise<Json> {
   };
 
   // Same-name user override: listed, resolved to the user skill, and the body a role loads is the user's.
-  const skillsRes = host === 'v1' ? await api('/skill') : await api(`/api/skill?${v2LocationQuery(PROJ)}`);
+  const skillsRes = await api(`/api/skill?${v2LocationQuery(PROJ)}`);
   const skills = unwrap(skillsRes.body) ?? [];
   const override = skills.find((s: Json) => s.name === 'adversarial-review');
   const overrideRun = await runPrompt(host, { agent: 'hive-builder', modelRef: mockRef, prompt: `wiring override\n${scriptDirective([{ op: 'skill', name: 'adversarial-review' }, { op: 'text', text: 'ok' }])}` }, 120_000);
@@ -1828,7 +1766,7 @@ async function wiring(input: Json): Promise<Json> {
 
 async function listedAgents(host: string): Promise<string[]> {
   try {
-    const res = host === 'v1' ? await api('/agent') : await api(`/api/agent?${v2LocationQuery(PROJ)}`);
+    const res = await api(`/api/agent?${v2LocationQuery(PROJ)}`);
     return (unwrap(res.body) ?? []).map((a: Json) => a.name ?? a.id).filter((name: Json) => typeof name === 'string');
   } catch {
     return [];
@@ -2400,7 +2338,7 @@ function buildReport(): Json {
 
 function runtimeReport(): Json {
   const hosts: Json = {};
-  for (const id of ['v1', 'v2']) {
+  for (const id of ['v2']) {
     const spec = hostSpec(id);
     const prefix = `/opt/ic/${id}`;
     const binary = spawnSync('realpath', [spec.binary], { encoding: 'utf8' }).stdout.trim();

@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
+description: Use when a failure has an unclear cause, is intermittent, or persists after a fix. Skip when the failing test directly identifies the faulty code and its cause.
 ---
 
 # Systematic Debugging
@@ -18,28 +18,6 @@ NO FIXES WITHOUT CAUSAL EVIDENCE FIRST
 ```
 
 Until you can say what is wrong, where it first goes wrong, and why that produces the symptom, you cannot propose fixes. How much investigation that takes depends on what the evidence already shows; the bar below says when to stop.
-
-## When to Use
-
-Use for ANY technical issue:
-- Test failures
-- Bugs in production
-- Unexpected behavior
-- Performance problems
-- Build failures
-- Integration issues
-
-**Use this ESPECIALLY when:**
-- Under time pressure (emergencies make guessing tempting)
-- "Just one quick fix" seems obvious
-- You've already tried multiple fixes
-- Previous fix didn't work
-- You don't fully understand the issue
-
-**Don't skip when:**
-- Issue seems simple (simple bugs have root causes too)
-- You're in a hurry (rushing guarantees rework)
-- Manager wants it fixed NOW (systematic is faster than thrashing)
 
 ## The Causal-Evidence Bar
 
@@ -116,7 +94,7 @@ Preserve the failure and return to the causal question with the new evidence. Do
 
 When two or more fixes share a premise and fail the same gate, suspect the premise, not the fixes. The premise is the one sentence that every failed fix assumed. State it and choose evidence that could disprove it. Repeated failure is a reason to question architecture, not proof that architecture is wrong. Two attempts assumed the stale value came from the cache and both failed the same check; reading the value at the code that writes it tests that shared premise, where a third cache fix would not.
 
-**Attempt limits stay as the role sets them.** Reassessing a premise changes which question the next attempt investigates; it never resets or extends the role's retained attempt budget. A Forager keeps its three iterations and three failed approaches, and every failed attempt counts toward them. At the limit, follow the role's own safe recovery and reporting: a Forager stops editing, preserves retained state, and reports blocked with the attempts made, the premise tested and the evidence. A diagnosis-only assignment stays report-only throughout and reports the evidence, the hypotheses tested and untested, and a supported conclusion or the unresolved status. Ask the operator only when a material scope, authority, or product decision remains; subagents return that clarification to their parent.
+**Attempt limits stay as the role sets them.** Reassessing a premise changes which question the next attempt investigates; it never resets or extends the role's retained attempt budget. Every failed attempt counts toward an assignment's attempt limit. When attempts stop making progress or that limit is reached, follow the role's own safe recovery and reporting: a Forager stops editing, preserves retained state, and reports blocked with the attempts made, the premise each tested and the evidence. A diagnosis-only assignment stays report-only throughout and reports the evidence, the hypotheses tested and untested, and a supported conclusion or the unresolved status. Ask the operator only when a material scope, authority, or product decision remains; subagents return that clarification to their parent.
 
 ## Red Flags - Return to the Causal Question
 
@@ -179,12 +157,7 @@ Before calling the cause external, state which local hypotheses were tested and 
 
 **Related skills:**
 - **test-driven-development** - Load only when strict TDD is the selected strategy
-<!-- hive-host opencode-v1 -->
-- **skill({ name: "verification" })** - Verify fix worked before claiming success
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 - **skill({ id })** for the catalog entry named "verification" - Verify fix worked before claiming success
-<!-- /hive-host -->
 
 The causal-evidence bar and technique selection adapt the four-phase process from obra/superpowers (MIT, Copyright (c) 2025 Jesse Vincent); see `UPSTREAM.md` and `LICENSE.superpowers` in this skill for the source revision, the passages kept and what changed.
 

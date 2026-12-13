@@ -39,22 +39,12 @@ Each brief carries the same directive and evidence pointers, the seat's `baseAge
 
 The convenor is read-only too until the synthesis is delivered: no file edits, patches, commits, or mutating shell commands, and no Hive context, plan, feature, task, or worktree writes.
 
-<!-- hive-host opencode-v1 -->
-OpenCode v1, two returned members launched as one blocking batch in the same message:
-
-```typescript
-task({ subagent_type: "design-scout", description: "Council seat: design-scout", prompt: "<directive>\n\nEvidence: <pointers>\nBase role: scout-researcher. Lens: evidence, unknowns, contradictions only.\nRead-only council seat: no edits, patches, commits, mutating shell, Hive writes, or delegation." })
-task({ subagent_type: "design-critic", description: "Council seat: design-critic", prompt: "<directive>\n\nEvidence: <pointers>\nBase role: approach-advisor.\nRead-only council seat: no edits, patches, commits, mutating shell, Hive writes, or delegation." })
-```
-<!-- /hive-host -->
-<!-- hive-host opencode-v2 -->
 OpenCode v2, two returned members launched as one blocking batch in the same message:
 
 ```typescript
 subagent({ agent: "design-scout", description: "Council seat: design-scout", prompt: "<directive>\n\nEvidence: <pointers>\nBase role: scout-researcher. Lens: evidence, unknowns, contradictions only.\nRead-only council seat: no edits, patches, commits, mutating shell, Hive writes, or delegation." })
 subagent({ agent: "design-critic", description: "Council seat: design-critic", prompt: "<directive>\n\nEvidence: <pointers>\nBase role: approach-advisor.\nRead-only council seat: no edits, patches, commits, mutating shell, Hive writes, or delegation." })
 ```
-<!-- /hive-host -->
 
 ## 5. Seat lenses
 

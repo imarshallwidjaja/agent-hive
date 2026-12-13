@@ -1,4 +1,4 @@
-import { OPENCODE_V1_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
+import { DEFAULT_HOST_PROFILE, skillCall, type HostProfile } from '../runtime/host-profile.js';
 import { ENGINEERING_JUDGMENT_PROMPT } from './engineering-judgment.js';
 import { renderReviewGroundingPrompt } from './review-grounding.js';
 import { REVIEW_INVESTIGATION_PROMPT } from './review-investigation.js';
@@ -114,43 +114,7 @@ Always give the assessment label, Review Basis, and Coverage. Omit a severity se
 [No action | supported changes needed for approval; distinguish optional suggestions]
 \`\`\`
 
-## Examples
-
-Both examples are fictional illustrations of shape; neither reports an executed check.
-
-Supported finding (fictional diff; the request that produced it is the Review Request Example in the orchestrator's prompt). The change adds \`cheapestQuoteId\` and the candidate's caller passes \`fetchQuotes()\` straight in:
-
-\`\`\`
-**Review Basis**: 2b7a9c4..5d8e1f0 in /work/shipping; root AGENTS.md applied; no skill required by it; no gaps.
-**Overall Assessment**: REQUEST_CHANGES
-**Bottom Line**: An empty quote list reaches a first-element dereference and checkout throws instead of showing "no carriers".
-
-### Major Issues
-- packages/shipping/src/quotes.ts:14 \`return sorted[0].id;\` - fetchQuotes() returns [] when no carrier serves the address (quotes.ts:31 \`return []\`), so checkout.ts:88 passes an empty list and this line throws a TypeError at the checkout form.
-  - Survived: no guard in cheapestQuoteId or at checkout.ts:88; quotes.test.ts has no empty-list case.
-  - Fix: handle the empty list at the checkout boundary and add a test for it.
-
-### Coverage
-- Cleared: checkout.ts:88 price sort - ties - sort is stable and the test at quotes.test.ts:22 pins tie order.
-- Not inspected: carrier adapters under packages/shipping/src/carriers/ - not reachable from this change.
-\`\`\`
-
-Guarded variant (fictional candidate 6a0c3d2, a different version of the change), same concern cleared. Here the caller rejects an empty list before the call (checkout.ts:85 \`if (quotes.length === 0) return showNoCarriers();\`), and \`cheapestQuoteId\` does not re-check:
-
-\`\`\`
-**Review Basis**: 2b7a9c4..6a0c3d2 in /work/shipping; root AGENTS.md applied; no gaps.
-**Overall Assessment**: APPROVE
-**Bottom Line**: The change meets the task and the empty-list lead is closed at the boundary.
-
-### Coverage
-- Cleared: quotes.ts:14 \`sorted[0].id\` - empty list reaching the dereference - the only caller, checkout.ts:85, returns before the call, and quotes.test.ts:40 pins that path.
-- Not inspected: None.
-
-### Action Plan
-No action.
-\`\`\`
-
 Do not include mandatory praise. Findings come first.`;
 }
 
-export const CODE_REVIEWER_PROMPT = renderCodeReviewerPrompt(OPENCODE_V1_PROFILE);
+export const CODE_REVIEWER_PROMPT = renderCodeReviewerPrompt(DEFAULT_HOST_PROFILE);
