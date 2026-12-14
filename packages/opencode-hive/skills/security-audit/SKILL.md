@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Use when running or contributing to an Agent Hive white-box security audit or vulnerability review, including surface and shared-defense mapping, multi-wave frontier hunting, independent falsification, sibling-variant sweeps, findings and coverage reports, retests, or an authorized local simulated pentest.
+description: Use when running, contributing to, or preparing a brief for an Agent Hive white-box security audit or vulnerability review, including surface and shared-defense mapping, multi-wave frontier hunting, independent falsification, sibling-variant sweeps, findings and coverage reports, retests, or an authorized local simulated pentest.
 ---
 
 # Security Audit
@@ -8,6 +8,36 @@ description: Use when running or contributing to an Agent Hive white-box securit
 A white-box audit reads the source to find vulnerabilities an attacker can actually use. It treats the audit as a state space: a set of surfaces to settle, hypotheses to confirm or refute, and defenses to verify on each path. The outcome is a report a maintainer can act on: confirmed findings with evidence, unresolved leads with what they lack, and an honest account of what was and was not covered.
 
 This skill adds method, not authority. Your role keeps its tools, its finding bar, and its output format. A read-only reviewer stays read-only; running anything is a Runtime Exercise under the commissioning primary's authorization.
+
+## Preparing a brief and handing it to the review
+
+Preparation scopes a later `/vuln-review` in conversation, through `/sharpen`, `/grill`, or plain discussion. The operator starts the review by invoking that command; nobody selects an agent by hand. A dispatched specialist skips this section and works from the scope its assignment states.
+
+**Preparing.** Discuss scope and read only what settling it needs. Run no candidate, experiment, or probe, hunt no vulnerabilities, dispatch no reviewers, open no exploration, and write no file or durable state, even when the invoking request grants experiments or names a destination. External tools receive only what the external-tool boundary under Local simulated pentest allows. Record the audit inputs the conversation settles, in the invoking skill's own brief when there is one, leaving out what nobody raised:
+
+- objective and expected access policies;
+- target, source, and context, including environment and attacker roles;
+- exclusions, limits, and the authority the operator grants;
+- required specialists and any supplied prior report;
+- evidence expectations, completion, and deliverable;
+- unresolved decisions.
+
+End with one recommended next step, which the operator invokes:
+
+- `/grill` when operator decisions remain or the operator wants to confirm the brief in this chat;
+- bare `/vuln-review` only after the operator explicitly confirms the brief;
+- when the scope is ready and the operator wants the review without confirming it, `/vuln-review` followed by the draft scope written out as a direct request.
+
+Loading this skill, an upfront request, quoted command text, or a confirmation starts no review and grants no permission.
+
+**Handing off.** As the review primary, choose the scope basis from this session before you resolve the source:
+
+- Bare `/vuln-review`: the latest brief the operator explicitly confirmed, such as Aligned at the end of `/grill`, including a correction they reconfirmed. A draft is never a confirmation. When a later material draft or unconfirmed correction puts that brief in doubt, ask which scope applies instead of using it.
+- Operator text that refers to or steers that brief: the brief plus the steering. Later steering prevails where it conflicts; the brief's other boundaries stand.
+- Operator text that states an independent request, including draft scope written out after the command: that request alone, with no earlier brief.
+- No relevant preparation: the operator text, or, when it is blank, the current checkout and operator request.
+
+When the intended brief is missing or ambiguous, exists only as a draft, has a material gap or conflict, or was lost to compaction, ask for the missing scope instead of broadening, guessing, or reasking settled choices. A brief records scope: it proves none of its facts, authorizes no Runtime Exercise, and leaves the operator's own limits in force.
 
 ## Scope
 

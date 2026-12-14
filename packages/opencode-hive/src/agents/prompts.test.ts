@@ -2015,11 +2015,15 @@ describe('Specialized reviewer prompts', () => {
     for (const host of [createHostProfile()]) {
       const primary = renderVulnerabilityReviewPrimaryPrompt(host);
       expect(primary).toContain(`Load ${skillCall(host, 'security-audit')} for the audit method`);
+      // The confirmed-brief handoff decides scope before the source is resolved.
+      const handoff = primary.indexOf('apply its brief handoff before you resolve the source');
+      expect(handoff).toBeGreaterThan(-1);
+      expect(handoff).toBeLessThan(primary.indexOf('Then resolve the requested checkout'));
       expect(primary).toContain(`parallel blocking batches of native \`${host.nativeTask.tool}()\` calls`);
       expect(renderVulnerabilityReviewerPrompt(host)).toContain(`load it with ${skillCall(host, 'security-audit')}`);
       const context: any = { agentMode: 'unified', host, dashReviewLanes: [], vulnerabilityReviewLanes: [] };
       const command = hiveCommandRenderers['vuln-review']('', context) as string;
-      expect(command).toContain(`load ${skillCall(host, 'security-audit')} for the audit method, and follow your Review Sequence`);
+      expect(command).toContain(`Load ${skillCall(host, 'security-audit')} for the audit method and apply its brief handoff to this conversation and the operator text above; then resolve the requested source with ordinary tools and follow your Review Sequence.`);
     }
     for (const prompt of [VULNERABILITY_REVIEW_PRIMARY_PROMPT, VULNERABILITY_REVIEWER_PROMPT]) expect(prompt).not.toMatch(/\bPOE\b/);
   });

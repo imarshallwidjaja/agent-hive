@@ -287,11 +287,11 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
   'vuln-review'(args, context) {
     return renderSections({
       details: [
-        `Review input: ${topicOrCurrent(args, 'the current checkout and operator request')}`,
+        operatorText('vuln-review', args),
         `Configured vulnerability reviewers:\n${configuredVulnerabilityReviewCandidates(context)}`,
       ],
       doItems: [
-        `Resolve the requested source with ordinary tools, load ${skillCall(context.host, 'security-audit')} for the audit method, and follow your Review Sequence.`,
+        `Load ${skillCall(context.host, 'security-audit')} for the audit method and apply its brief handoff to this conversation and the operator text above; then resolve the requested source with ordinary tools and follow your Review Sequence.`,
         'Run every explicitly requested specialist and preserve a snapshot source fingerprint when one is used.',
         'Reproduce a lead locally, or run an active simulated pentest of a disposable local instance that the operator asked for, only as a Runtime Exercise that its Authorization covers; reviewing a lead does not by itself permit running code.',
       ],

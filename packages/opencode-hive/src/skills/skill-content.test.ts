@@ -594,6 +594,11 @@ describe('skill content', () => {
     ]) expect(skill!.template, requirement).toContain(requirement);
     // The turn-ending rules are not a closed list: a legitimate native completion wait must stay available.
     expect(skill!.template).not.toContain('End the turn only');
+    // Audit preparation is an early branch that overrides the experiment grant and both Separate Action Boundary exceptions.
+    const audit = skill!.template.indexOf('When the subject is preparing a security audit or vulnerability review, load the `security-audit` skill');
+    expect(audit).toBeGreaterThan(-1);
+    expect(audit).toBeLessThan(skill!.template.indexOf('## Continuous Loop'));
+    expect(skill!.template).toContain("its limits replace the invoking request's experiment grant and the Separate Action Boundary's upfront continuation and named destination, so the confirmed brief stays in this conversation, and its next step replaces the Next Step menu");
     // Static text-consistency scenarios for the paths a live run can take; they are not model-behavior evidence.
     const scenarios: Record<string, string[]> = {
       'exposed question call is rejected or returns no answer': [
@@ -1460,6 +1465,11 @@ describe('skill content', () => {
       'none when the rewritten prompt stands on its own.',
       'Stay on the selected agent. When it cannot run the recommended step, name the agent to select.',
     ]) expect(template, phrase).toContain(phrase);
+    // Audit preparation is an early branch whose next step comes from security-audit alone, so the menus cannot compete.
+    const audit = template.indexOf('When the candidate prepares a security audit or vulnerability review, load the `security-audit` skill');
+    expect(audit).toBeGreaterThan(-1);
+    expect(audit).toBeLessThan(template.indexOf('## Ground the task'));
+    expect(template).toContain("The rewrite is then a draft audit brief without the prototype request below, and that section's next step replaces the list under Rewrite and recommend.");
   });
 
   it('records the pstack reframe and sharpen provenance with the unchanged MIT notice', () => {
@@ -3465,6 +3475,57 @@ describe('security-audit skill contracts', () => {
       'If any part of the exercise, including startup, a background process, or a probe, reaches a real external service, stop the run immediately and report it.',
       EXTERNAL_TOOL_BOUNDARY,
     ]) expect(pentest, phrase).toContain(phrase);
+  });
+
+  it('prepares an audit brief without executing it and hands only an applicable confirmed brief to /vuln-review', () => {
+    expect(entry!.description).toContain('preparing a brief for an Agent Hive white-box security audit');
+    const skill = entry!.template;
+    const start = skill.indexOf('## Preparing a brief and handing it to the review');
+    expect(start).toBeGreaterThan(-1);
+    expect(start).toBeLessThan(skill.indexOf('## Scope'));
+    const section = skill.slice(start, skill.indexOf('## Scope'));
+    // Static walkthrough of each path; wording consistency only, not model-behavior evidence.
+    const scenarios: Record<string, string[]> = {
+      'preparation stays read-only, in chat, and starts nothing': [
+        'Run no candidate, experiment, or probe, hunt no vulnerabilities, dispatch no reviewers, open no exploration, and write no file or durable state, even when the invoking request grants experiments or names a destination.',
+        'External tools receive only what the external-tool boundary under Local simulated pentest allows.',
+        'Loading this skill, an upfront request, quoted command text, or a confirmation starts no review and grants no permission.',
+        'nobody selects an agent by hand',
+        'leaving out what nobody raised',
+      ],
+      'audit inputs': [
+        'objective and expected access policies;', 'target, source, and context, including environment and attacker roles;',
+        'exclusions, limits, and the authority the operator grants;', 'required specialists and any supplied prior report;',
+        'evidence expectations, completion, and deliverable;', 'unresolved decisions.',
+      ],
+      'one next step: a draft goes to /grill or an explicit direct request, never a bare review': [
+        '`/grill` when operator decisions remain or the operator wants to confirm the brief in this chat;',
+        'bare `/vuln-review` only after the operator explicitly confirms the brief;',
+        '`/vuln-review` followed by the draft scope written out as a direct request',
+      ],
+      'prepared bare review uses the confirmed brief, never a draft or a doubted one': [
+        'choose the scope basis from this session before you resolve the source',
+        'Bare `/vuln-review`: the latest brief the operator explicitly confirmed',
+        'A draft is never a confirmation. When a later material draft or unconfirmed correction puts that brief in doubt, ask which scope applies instead of using it.',
+      ],
+      'explicit narrowing keeps the brief; a new request stands alone': [
+        'Later steering prevails where it conflicts; the brief\'s other boundaries stand.',
+        'Operator text that states an independent request, including draft scope written out after the command: that request alone, with no earlier brief.',
+      ],
+      'unprepared review keeps the previous fallback': [
+        'No relevant preparation: the operator text, or, when it is blank, the current checkout and operator request.',
+      ],
+      'missing or ambiguous scope is asked, and a brief grants nothing': [
+        'exists only as a draft, has a material gap or conflict, or was lost to compaction, ask for the missing scope',
+        'it proves none of its facts, authorizes no Runtime Exercise, and leaves the operator\'s own limits in force',
+        'A dispatched specialist skips this section and works from the scope its assignment states.',
+      ],
+    };
+    for (const [scenario, phrases] of Object.entries(scenarios)) {
+      for (const phrase of phrases) expect(section, `${scenario}: ${phrase}`).toContain(phrase);
+    }
+    // Model and agent settings belong to configuration, not to the handoff.
+    expect(section).not.toMatch(/\b(?:configured|select(?:ed)?|switch(?:es)?(?: to)?)\s+(?:model|variant)s?\b|\b(?:model|variant)s?\s+(?:selection|settings?|choice)\b/i);
   });
 
   it('owns frontier evidence accounting and concludes an exploration only when every lead is accounted for', () => {

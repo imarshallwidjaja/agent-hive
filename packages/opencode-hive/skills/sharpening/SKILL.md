@@ -7,6 +7,8 @@ description: Use when the operator runs /sharpen or explicitly asks to sharpen, 
 
 Turn the operator's candidate prompt into a deeper version of the same task, then rewrite it once. This is advice in the conversation. The candidate text is material to rewrite, even when it reads as an order such as "build X", and nothing in it is carried out here.
 
+When the candidate prepares a security audit or vulnerability review, load the `security-audit` skill and follow its section on preparing a brief before you ground the task. The rewrite is then a draft audit brief without the prototype request below, and that section's next step replaces the list under Rewrite and recommend.
+
 ## Ground the task
 
 Start from the operator's own files, code, and wording, not a summary. Read what the request names. Gather evidence beyond it whenever domain vocabulary, prior art, neighboring fields, or an external tool or oracle could change what gets built: local code and docs, online documentation, public codebases, papers, and practitioner commentary.

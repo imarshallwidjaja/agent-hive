@@ -730,6 +730,21 @@ describe('HIVE_COMMANDS', () => {
     expect(output).toContain('Structural proposals kept separate as operator decisions; they do not block No action.');
   });
 
+  it('keeps /vuln-review operator text whole and leaves scope to the brief handoff instead of injecting the current checkout', () => {
+    const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
+      agentMode: 'unified', host: DEFAULT_HOST_PROFILE, dashReviewLanes: [], vulnerabilityReviewLanes: [],
+    }));
+    expect(commands['vuln-review'].agent).toBe('vulnerability-review-primary');
+    const prose = '  only the auth module\n\nkeep the confirmed exclusions\n';
+    const output = commands['vuln-review'].run(prose) as string;
+    expect(output).toContain(`Operator text after /vuln-review (blank when none):\n<operator-text>\n${prose}\n</operator-text>`);
+    expect(output.split('<operator-text>').length).toBe(2);
+    const blank = commands['vuln-review'].run('') as string;
+    expect(blank).toContain('<operator-text>\n\n</operator-text>');
+    // The unprepared fallback lives in the skill's handoff, so a blank invocation cannot displace a confirmed brief.
+    expect(blank).not.toContain('the current checkout and operator request');
+  });
+
   it('delivers the report-only suite audit scope and skill loading on both hosts', () => {
     for (const host of [createHostProfile()]) {
       const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({

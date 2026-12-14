@@ -9,6 +9,8 @@ Bring the operator and yourself to the same understanding: they understand what 
 
 Orient before the first question, then run the loop below until no unresolved item could materially change shared understanding, and end the whole dialogue with an explicit three-way confirmation. This skill owns the method, the alignment brief, and the next-step recommendation. The invoking request owns authority: loading this skill grants none, so without a grant from that request your evidence work stays read-only.
 
+When the subject is preparing a security audit or vulnerability review, load the `security-audit` skill and follow its section on preparing a brief before you orient. For that subject its limits replace the invoking request's experiment grant and the Separate Action Boundary's upfront continuation and named destination, so the confirmed brief stays in this conversation, and its next step replaces the Next Step menu. Questions, the alignment brief, and confirmation run as below.
+
 ## Continuous Loop
 
 One invocation is one continuing loop: ask, take in the answer, respond to it, check it, recompute the frontier, then explain and ask the next question as Question Turns describes. A question and its answer are steps inside the loop, not the end of your work.
