@@ -1205,7 +1205,7 @@ describe('Exploration operations', () => {
     }, 's1', 'hive-builder');
     expect(created).toEqual({
       id: 'slow-build', status: 'active', scopeMapped: true, stagnantRevisions: 1, lastProgressRevision: 0,
-      counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0 },
+      counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0, unlinkedHypotheses: 0 },
       committedRevision: 1, currentRevision: 1, replayed: false,
     });
     expect(await callJson('hive_explore_read', { id: 'slow-build' })).toMatchObject({

@@ -160,6 +160,8 @@ export interface ExplorationCounts {
   refuted: number;
   stale: number;
   settledWithoutBasis: number;
+  /** Hypotheses no observation supersedes and no frontier item names in `raisedBy` or `basis`. Advisory only. */
+  unlinkedHypotheses: number;
 }
 
 /** Metadata every view returns. `scopeMapped`, `counts` and `stagnantRevisions` are computed at read time. */
@@ -945,10 +947,13 @@ function deriveItems(doc: ExplorationDocument) {
   }
   const counts: ExplorationCounts = {
     frontierTotal: doc.frontier.length, open: 0, covered: 0, blocked: 0, dropped: 0,
-    stale: 0, settledWithoutBasis: 0,
+    stale: 0, settledWithoutBasis: 0, unlinkedHypotheses: 0,
     observationsTotal: doc.observations.length, confirmed: 0, hypothesis: 0, refuted: 0,
   };
+  const linked = new Set<string>();
   const frontier = doc.frontier.map((item) => {
+    if (item.raisedBy !== undefined) linked.add(item.raisedBy);
+    for (const key of item.basis ?? []) linked.add(key);
     counts[item.state]++;
     if (item.state !== 'open' && !item.basis?.length) counts.settledWithoutBasis++;
     const stale = item.basis?.some((key) => {
@@ -958,7 +963,12 @@ function deriveItems(doc: ExplorationDocument) {
     if (stale) counts.stale++;
     return { ...item, stale };
   });
-  for (const item of doc.observations) counts[item.status] += 1;
+  for (const item of doc.observations) {
+    counts[item.status] += 1;
+    if (item.status === 'hypothesis' && !linked.has(item.key) && !observations.get(item.key)!.supersededBy.length) {
+      counts.unlinkedHypotheses++;
+    }
+  }
   return { counts, frontier };
 }
 

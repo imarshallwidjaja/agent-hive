@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`/hill-climb` and the `hill-climbing` skill.** `/hill-climb [steering]` binds no agent and runs a hill climb as ad-hoc work: one change at a time toward an agreed measurable goal, kept only when the agreed check measures it better. Review Routing gains the hill-climb case, and the plan-first command exception in Architect and unified Hive now covers `/hill-climb`. See [Hill climbing](docs/OPERATOR-GUIDE.md#hill-climbing) in the Operator Guide.
+- **Unlinked hypotheses in exploration counts.** Exploration `counts` (list, brief and full views and the update receipt) gain `unlinkedHypotheses`: hypotheses that no observation supersedes and no frontier item names in `raisedBy` or `basis`. It is computed at read time, is advisory, and never blocks closing an exploration.
 
 ### Changed
 

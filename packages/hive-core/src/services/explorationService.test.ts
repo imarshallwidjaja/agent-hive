@@ -103,7 +103,7 @@ describe('ExplorationService', () => {
       // An update returns a compact receipt; the goal, gaps, observations and authors stay in the read views.
       expect(created).toEqual({
         id: 'flaky-login-test', status: 'active', scopeMapped: true, lastProgressRevision: 0, stagnantRevisions: 1,
-        counts: { frontierTotal: 3, open: 3, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0 },
+        counts: { frontierTotal: 3, open: 3, covered: 0, blocked: 0, dropped: 0, observationsTotal: 0, confirmed: 0, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0, unlinkedHypotheses: 0 },
         committedRevision: 1, currentRevision: 1, replayed: false,
       });
       expect(brief('flaky-login-test')).toMatchObject({
@@ -320,6 +320,29 @@ describe('ExplorationService', () => {
         { kind: 'superseded', by: ['n1', 'n2'] }, { kind: 'refuted' }, { kind: 'changed', revision: 4 },
       ]);
       expect(explorationStaleCauses({ status: 'hypothesis', updatedRevision: 3 }, [], { updatedRevision: 3 })).toEqual([]);
+    });
+
+    it('counts hypotheses no frontier item raised or relied on and no observation superseded, without blocking closure', () => {
+      const lead = (key: string, status: 'hypothesis' | 'confirmed' | 'refuted' = 'hypothesis') => ({ key, summary: key, status });
+      const created = create('leads', {
+        frontier: [
+          { key: 'pursue', target: 'a', state: 'open', raisedBy: 'raised' },
+          { key: 'settle', target: 'b', state: 'covered', evidence: 'ran', basis: ['relied'] },
+          { key: 'skip', target: 'c', state: 'dropped', reason: 'moot', basis: ['skipped'] },
+        ],
+        observations: [lead('raised'), lead('relied'), lead('skipped'), lead('orphan'), lead('old'), lead('done', 'confirmed'), lead('wrong', 'refuted')],
+      });
+      // Three hypotheses are linked and two (`orphan`, `old`) are not, so counting the linked ones instead would give 3.
+      expect(created.counts).toMatchObject({ hypothesis: 5, unlinkedHypotheses: 2 });
+      // A confirmed observation supersedes `old`: the superseded hypothesis stops counting, and every read and the receipt show it.
+      const superseded = service.update({ id: 'leads', expectedRevision: 1, observations: [{ ...lead('new', 'confirmed'), supersedes: 'old' }] }, PRIMARY);
+      expect(superseded.counts.unlinkedHypotheses).toBe(1);
+      expect(brief('leads').counts.unlinkedHypotheses).toBe(1);
+      expect(full('leads').counts.unlinkedHypotheses).toBe(1);
+      expect(list().explorations.find((entry) => entry.id === 'leads')!.counts.unlinkedHypotheses).toBe(1);
+      // The count is advisory: concluding with an unlinked hypothesis succeeds.
+      const concluded = service.update({ id: 'leads', expectedRevision: 2, status: 'concluded', conclusion: 'done' }, PRIMARY);
+      expect(concluded).toMatchObject({ status: 'concluded', counts: { unlinkedHypotheses: 1 } });
     });
 
     it('clears a stale settlement when the item is re-based onto the superseding observation', () => {
@@ -559,7 +582,7 @@ describe('ExplorationService', () => {
       // A replay reports the revision it committed, while status, counts and stagnation describe the exploration now.
       expect(replay).toEqual({
         id: 'retry', status: 'active', scopeMapped: true, lastProgressRevision: 2, stagnantRevisions: 0,
-        counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 1, confirmed: 1, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0 },
+        counts: { frontierTotal: 1, open: 1, covered: 0, blocked: 0, dropped: 0, observationsTotal: 1, confirmed: 1, hypothesis: 0, refuted: 0, stale: 0, settledWithoutBasis: 0, unlinkedHypotheses: 0 },
         committedRevision: first.committedRevision, currentRevision: 2, replayed: true,
       });
       expect(first.committedRevision).toBe(1);
