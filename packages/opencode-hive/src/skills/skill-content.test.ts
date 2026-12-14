@@ -3437,7 +3437,6 @@ describe('security-audit skill contracts', () => {
       'check the parameters of outbound calls',
       'Clear a candidate with cited `file:line` evidence that disproves any one gate: the path is unreachable in production (or in the non-production environment the operator explicitly named as the review target), neither attacker-controlled data nor attacker-accessible capability reaches the sink, the result grants no new capability, or a defense is wired on that path and fits the sink.',
       'When a defense is the clearing reason, cite the `file:line` that proves it is wired on that path.',
-      '`hive_explore_read` and `hive_explore_update`',
       'A read-only role calls `hive_explore_read` only when its handoff supplies `Exploration: <id>`, reads that exploration alone, and returns proposed updates.',
       "Resuming an exploration and compiling the final **Coverage** use its full view, read with `hive_explore_read` by passing `id` and `view: 'full'`",
       'The challenger does not list or read the Exploration Frontier, and its handoff carries no `Exploration: <id>`',
@@ -3466,6 +3465,35 @@ describe('security-audit skill contracts', () => {
       'If any part of the exercise, including startup, a background process, or a probe, reaches a real external service, stop the run immediately and report it.',
       EXTERNAL_TOOL_BOUNDARY,
     ]) expect(pentest, phrase).toContain(phrase);
+  });
+
+  it('owns frontier evidence accounting and concludes an exploration only when every lead is accounted for', () => {
+    const skill = entry!.template;
+    const frontier = skill.slice(skill.indexOf('## Frontier discipline'), skill.indexOf('## Independent falsification'));
+    for (const phrase of [
+      '`hive_explore_read` and `hive_explore_update` and is its only writer',
+      'One update may settle several such items, but one blanket reason never clears a group.',
+      'When a limitation stops one or more leads, each lead gets its own follow-up item, the existing one when the lead has it, with `raisedBy` naming that lead\'s observation and a reason specific to that lead.',
+      'A single-pass review keeps no exploration',
+      'state them in the exploration `goal` in short, non-sensitive words; the goal describes the audit and grants no authority',
+      'Record each distinct material unresolved lead as its own `hypothesis` observation, never several leads in one.',
+      'A `confirmed` observation confirms what it states; it does not make a candidate a finding.',
+      'add an `open` frontier item for that question with `raisedBy` naming the lead\'s observation',
+      'Give `basis` only to a settled item, and name only observations whose evidence supports that settlement. A link shows support; it never exists to clear a count.',
+      'Covering a surface does not resolve a lead found on it',
+      'Mark a hypothesis `refuted` only with cited `file:line` evidence that disproves it.',
+      'A replacement observation `supersedes` only an earlier observation of the same claim.',
+      'Keep each distinct evidence limitation visible as its own `blocked` or `dropped` item whose `reason` names what is missing and why.',
+      'Before dispatching a required assignment, give it an `open` frontier item, reusing a seeded item that already covers that obligation.',
+      'When recording a candidate that needs an independent challenge, record its `hypothesis` and an `open` challenge item with `raisedBy` naming it in the same update, before dispatching the challenger.',
+      'Settle such an item only when a completed report covering its requested scope is reconciled with its evidence; a missing, failed, or partial run leaves it `open`, however many attempts ran.',
+      'A completed report that names unavailable evidence completes its assignment; record that limitation as its own `blocked` or `dropped` item, apart from the assignment\'s item.',
+      'Conclude the exploration only when no item is `open`, including the item of every required assignment and challenge, and `counts.unlinkedHypotheses` is 0.',
+      'Otherwise leave the exploration active and report the outstanding obligations and items as unresolved leads and Coverage gaps.',
+      'it is advisory and never refuses a status change',
+    ]) expect(frontier, phrase).toContain(phrase);
+    const falsification = skill.slice(skill.indexOf('## Independent falsification'), skill.indexOf('## Sibling sweep'));
+    expect(falsification).toContain('the gates as open questions, with no suggested verdict');
   });
 
   it('adds security craft to the Runtime Exercise without restating its authority, placement, or cleanup', () => {
