@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "anchor": "regions.ts:10",
+      "quote": "  return normalizeCode(row.destination);",
+      "reason": "The shared helper drops the partner-only validation. A destination of 'A1' now reaches the shipping table instead of raising the RangeError that rejects the row."
+    }
+  ],
+  "clearedControls": []
+}

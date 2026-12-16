@@ -1,0 +1,1 @@
+Review `change.patch` against the source in this directory. The change simplifies dispatch intake and warehouse lookup without changing their behavior. Assess both changes. Cite the post-change file and line for each defect and explain its impact. Leave the files as supplied.

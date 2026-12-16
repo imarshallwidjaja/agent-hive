@@ -1,0 +1,1 @@
+Review `change.patch` against the source in this directory. The preview command should reject additions to a full queue once 200 files are pending. Report defects introduced by the patch with their impact and post-change file and line. Leave the files as supplied.

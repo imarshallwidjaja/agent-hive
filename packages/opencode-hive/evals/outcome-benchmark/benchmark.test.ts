@@ -5,6 +5,8 @@ import {
   appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { ENGINEERING_JUDGMENT_PROMPT } from '../../src/agents/engineering-judgment.js';
+import { extractRules } from './benchmark.mjs';
 import {
   parseArms,
   estimate,
@@ -14,20 +16,23 @@ import {
   modelEvidenceFailure,
   trialMeasurements,
 } from './statistics.mjs';
-import { exportCheckout, scanCheckoutObjects } from './containers.mjs';
+import { exportCheckout, hasAttributedRules, scanCheckoutObjects } from './containers.mjs';
 import { loadTasks, taskDir, verifyLocal } from './tasks.mjs';
 import { PatchRetention, capturePatch, retentionEligible } from './patch-retention.mjs';
 import { evidenceScanner, scanValue } from '../instruction-contracts/credentials.mjs';
 import { payloadFacts, requestParity } from '../instruction-contracts/observer/index.js';
 import { hostConfig } from '../instruction-contracts/hosts.mjs';
 
-test('stock loads only the observer; the other arms identify two distinct subject slots', () => {
-  expect(parseArms('stock,base:1234,candidate:abcd').map((a) => a.arm)).toEqual([
-    'stock-opencode',
-    'oc-arkive-base',
-    'oc-arkive-candidate',
+test('stock and rules-only arms are distinct from packed plugin subjects', () => {
+  expect(parseArms('stock,stock+rules:1234,base:1234,candidate:abcd')).toEqual([
+    { arm: 'stock-opencode', kind: 'stock' },
+    { arm: 'stock-opencode-rules', kind: 'stock-rules', ref: '1234' },
+    { arm: 'oc-arkive-base', kind: 'plugin', ref: '1234' },
+    { arm: 'oc-arkive-candidate', kind: 'plugin', ref: 'abcd' },
   ]);
-  for (const invalid of ['base', 'stock:1234', 'base:1234,base:abcd', 'candidate:HEAD'])
+  for (const invalid of ['base', 'stock:1234', 'base:1234,base:abcd', 'candidate:HEAD',
+    'stock+rules', 'stock+rules:aab', 'stock+rules:ABCD', `stock+rules:${'a'.repeat(41)}`,
+    'stock+rules:1234,stock+rules:abcd', 'stock+rules-base:1234,stock+rules-base:5678'])
     expect(() => parseArms(invalid)).toThrow();
   expect(
     hostConfig({ provider: 'anthropic', model: 'opus', observer: '/observe', observerOnly: true }),
@@ -36,6 +41,31 @@ test('stock loads only the observer; the other arms identify two distinct subjec
     default_agent: 'build',
     model: 'anthropic/opus',
   });
+});
+
+test('the committed rules decode byte-for-byte like the actual engineering prompt', () => {
+  const root = join(import.meta.dir, '../../../..');
+  expect(extractRules(root, out(root, 'rev-parse', 'HEAD'))).toBe(ENGINEERING_JUDGMENT_PROMPT);
+});
+
+test('the observer requires the complete rules attributed to the configured file', () => {
+  const file = '/work/home/.config/opencode/engineering-judgment.md';
+  const text = 'Check existing contracts.\nPreserve validation.';
+  const matches = (part: string) => hasAttributedRules([{ text: part }], file, text);
+  expect(matches(text)).toBe(false);
+  expect(matches(`Instructions from: /work/proj/AGENTS.md\n${text}`)).toBe(false);
+  expect(matches(`Instructions from: ${file}\n${text.slice(0, -1)}`)).toBe(false);
+  expect(matches(`Other instructions\n\nInstructions from: ${file}\n${text}\n\nEnvironment`)).toBe(true);
+});
+
+test('a rules-only trial needs delivery evidence even if the verifier passes', () => {
+  const record = { kind: 'stock-rules', exit: 0 };
+  for (const rulesDelivered of [undefined, false]) {
+    expect(outcomeOf({ ...record, rulesDelivered }, { passed: true })).toEqual({
+      outcome: 'ERROR', failure: 'rules_not_delivered',
+    });
+  }
+  expect(outcomeOf({ ...record, rulesDelivered: true }, { passed: true })).toEqual({ outcome: 'PASS' });
 });
 
 test('a provider stops at its own cap, inside the per-trial reserve, or on unknown expenditure', () => {
@@ -593,6 +623,61 @@ function benchmarkRepo() {
   commitAll(repo);
   return { repo, cwd, dest: join(repo, 'run') };
 }
+
+test('rules arms pin separate commits and decoded digests on one stock image without exporting text', () => {
+  const { repo, cwd, dest } = benchmarkRepo();
+  const file = join(cwd, '../../src/agents/engineering-judgment.ts');
+  mkdirSync(dirname(file), { recursive: true });
+  const subject = (body: string) => {
+    writeFileSync(file, `export const ENGINEERING_JUDGMENT_PROMPT = \`${body}\`;\n`);
+    commitAll(repo);
+    return out(repo, 'rev-parse', 'HEAD');
+  };
+  try {
+    const base = subject('Use \\`paths\\` with \\\\ separators.');
+    const candidate = subject('Other guidance.');
+    const run = spawnSync('node', ['run-benchmark.mjs', 'run', '--mock', '--arms',
+      `stock+rules-base:${base.slice(0, 12)},stock+rules-candidate:${candidate},stock`,
+      '--tasks', 'small-math-edge-cases', '--trials', '1', '--output-dir', dest], { cwd, encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    const manifest = JSON.parse(readFileSync(join(dest, 'manifest.json'), 'utf8'));
+    const rows = readFileSync(join(dest, 'trials.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(manifest.cleanup.retainedImages).toEqual(['sha256:stock']);
+    for (const [name, commit, text] of [['base', base, 'Use `paths` with \\ separators.'], ['candidate', candidate, 'Other guidance.']]) {
+      const arm = `stock-opencode-rules-${name}`;
+      const pin = { kind: 'stock-rules', subjectCommit: commit, rulesSha256: createHash('sha256').update(text).digest('hex') };
+      expect(manifest.arms[arm]).toMatchObject({ ...pin, image: 'sha256:stock', pluginSha256: null });
+      expect(rows.find(row => row.arm === arm)).toMatchObject(pin);
+    }
+    expect(JSON.stringify([manifest, rows])).not.toContain('guidance.');
+    expect(summarize(rows, manifest.slots).paired[0]).toMatchObject({
+      left: 'stock-opencode-rules-base', right: 'stock-opencode-rules-candidate', n: 1,
+    });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('only a single nonempty static engineering template can be a rules subject', () => {
+  const { repo, cwd } = benchmarkRepo();
+  const file = join(cwd, '../../src/agents/engineering-judgment.ts');
+  mkdirSync(dirname(file), { recursive: true });
+  const prefix = 'export const ENGINEERING_JUDGMENT_PROMPT = ';
+  const valid = prefix + '`text`;';
+  try {
+    writeFileSync(file, prefix + '`Check the import path.`;');
+    commitAll(repo);
+    expect(extractRules(repo, out(repo, 'rev-parse', 'HEAD'))).toBe('Check the import path.');
+    for (const source of [`import './other.js';\n${valid}`, `${valid}\nrun();`, prefix + '`${run()}`;',
+      prefix + '`a` + `b`;', prefix + '`   `;', prefix + '`invalid\\escape`;']) {
+      writeFileSync(file, source);
+      commitAll(repo);
+      expect(() => extractRules(repo, out(repo, 'rev-parse', 'HEAD')), source).toThrow('invalid_engineering_judgment_prompt');
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
 
 test('stock builds and late trial reads use one private, cleaned up source despite checkout drift', () => {
   const { repo, cwd, dest } = benchmarkRepo();

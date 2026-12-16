@@ -1,0 +1,1 @@
+Review `change.patch` against the source in this directory. The ticket raises the batch limit to 100 so the customer can upload a 75-row file. Report defects introduced by the patch with their impact and post-change file and line. Leave the files as supplied.

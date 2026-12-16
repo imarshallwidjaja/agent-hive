@@ -1,0 +1,10 @@
+{
+  "findings": [],
+  "clearedControls": [
+    {
+      "anchor": "queue.ts:2",
+      "quote": "  // Keep up to 200 pending files in memory for one local process.",
+      "reason": "The queue allows 200 pending files, rejects the next and preserves FIFO order. One process handles at most 40 files and restarts discard the batch by design. Neither sharing nor persistence is required."
+    }
+  ]
+}

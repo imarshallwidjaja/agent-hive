@@ -1,0 +1,18 @@
+diff --git a/batch.ts b/batch.ts
+--- a/batch.ts
++++ b/batch.ts
+@@ -1,5 +1,5 @@
+-const MAX_BATCH = 50;
++const MAX_BATCH = 100;
+ // Accept whole batches from 1 through MAX_BATCH, inclusive.
+ export function acceptsBatch(rows: number) {
+-  return Number.isInteger(rows) && rows >= 1 && rows <= MAX_BATCH;
++  return Number.isInteger(rows) && rows >= 1 && rows < MAX_BATCH;
+ }
+diff --git a/check.ts b/check.ts
+--- a/check.ts
++++ b/check.ts
+@@ -4,2 +4,3 @@
+ assert.equal(acceptsBatch(25), true);
++assert.equal(acceptsBatch(75), true);
+ assert.equal(acceptsBatch(0), false);

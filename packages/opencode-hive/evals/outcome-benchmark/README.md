@@ -1,6 +1,6 @@
 # Outcome benchmark
 
-Compare stock OpenCode 2.5.1 with two committed oc-arkive revisions on nine synthetic repositories and four public OSS checkouts. Run the commands from this directory with Node 24, Git, tar, sh and `/tmp/opencode`. Trial runs and OSS fixture controls need the local Linux Docker engine described in [the isolation procedure](../instruction-contracts/EXERCISES.md#before-you-start).
+Compare stock OpenCode 2.5.1, stock with engineering rules and packed oc-arkive revisions on nine synthetic repositories and four public OSS checkouts. Run the commands from this directory with Node 24, Git, tar, sh and `/tmp/opencode`. Trial runs and OSS fixture controls need the local Linux Docker engine described in [the isolation procedure](../instruction-contracts/EXERCISES.md#before-you-start).
 
 ```sh
 node run-benchmark.mjs check-tasks
@@ -14,6 +14,21 @@ For an authorized live comparison, omit `--mock`, supply `--arms stock,base:<sha
 `--tasks` defaults to `all`; a comma-separated list selects a subset. `--trials` defaults to two per task and arm. The runner rotates the arm order across tasks and repetitions. `--no-interleave` groups by arm. A mock answers through loopback without editing the fixture: expect `FAIL` on math and a verifier breakdown.
 
 `run` requires clean `outcome-benchmark` and `instruction-contracts` directories. It reads both from one commit for the entire run, including prompts, setup scripts, pricing, verifier and credential helper. The manifest pins that commit, both trees, subject commits, image identities and planned trials. `summarize` needs the manifest beside `trials.jsonl`. `check-tasks` uses the working copy, so you can check a change before committing it.
+
+## Engineering rules on stock OpenCode
+
+Use `--arms stock,stock+rules:<sha>` to compare native `build` with and without the engineering prompt. To compare two versions of the prompt in one run, use `--arms stock+rules-base:<old-sha>,stock+rules-candidate:<new-sha>`. Each label can appear once. Supply 4 to 40 lowercase hex digits per commit. The report names these arms `stock-opencode-rules`, `stock-opencode-rules-base` and `stock-opencode-rules-candidate`.
+
+```sh
+node run-benchmark.mjs run --mock --arms "stock,stock+rules:$(git rev-parse HEAD)" \
+  --tasks small-math-edge-cases --trials 1 --output-dir /tmp/opencode/rules-rehearsal
+```
+
+The runner reads `ENGINEERING_JUDGMENT_PROMPT` from the subject's `packages/opencode-hive/src/agents/engineering-judgment.ts` without executing that file. It accepts only one static template literal. `extractRules` supports escapes only for literal backticks and backslashes. The manifest and each rules trial record the resolved `subjectCommit` and the SHA-256 of the decoded UTF-8 text (`rulesSha256`).
+
+All stock arms share one image. A rules trial loads `/work/home/.config/opencode/engineering-judgment.md` through `instructions`, outside the task checkout. A read-only context hook checks for the `Instructions from:` line naming that file followed by the full text in each observed primary `build` request. Missing or mismatched delivery evidence yields `ERROR rules_not_delivered`. On a successful rehearsal, look for `rulesDelivered: true` and increased `systemBytes` even though the mock leaves the math task unsolved.
+
+The rules refer to `code-design-principles` and `modern-web-guidance`. Neither skill is installed in the stock container. The prompt directs the agent to install no substitute, so the comparison includes how it handles unavailable skills.
 
 ## Outcomes
 
@@ -63,7 +78,7 @@ The summaries show per-arm cost coverage for completed trials and `ERROR` rows s
 
 ## Isolation
 
-Stock loads only the observer with the native `build` agent; the two packed plugin arms use `hive-builder`. Each trial runs under a deadline guard with a read-only image, tmpfs workspace, no bind mounts or published ports. Mock and verifier containers use `--network none`. Only the seed and instruction enter the agent workspace.
+Stock loads only observation hooks with the native `build` agent. The packed `base` and `candidate` arms use `hive-builder`. Each trial runs under a deadline guard with a read-only image, tmpfs workspace, no bind mounts or published ports. Mock and verifier containers use `--network none`. Only the seed and instruction enter the agent workspace.
 
 After collecting session metrics, the runner reads the checkout in the agent container once, as an uncompressed archive, and refuses the trial when it contains the credential or a credential-shaped value. It then removes the agent container and starts an offline verifier container, which unpacks that same archive and reads its Git objects back decompressed; the trial is refused on a match before the verifier runs. A snapshot whose `.git` is missing or unreadable has no objects to scan, and the verifier fails it. `resources.jsonl` records container and network removal and the IDs of locally retained images. No agent-authored test or Git configuration runs on the operator host.
 

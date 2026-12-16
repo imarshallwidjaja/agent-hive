@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdtempSync } from 'node:fs';
 import { resolve, join, dirname, basename } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createRunDir, resolveSubject } from '../instruction-contracts/runtime.mjs';
+import { createRunDir, gitOut, resolveSubject, sha256Text } from '../instruction-contracts/runtime.mjs';
 import { splitModelRef } from '../instruction-contracts/hosts.mjs';
 import { checkTasks, loadTasks } from './tasks.mjs';
 import { budgetAllows, parseArms, pricing, summarize } from './statistics.mjs';
@@ -9,6 +9,17 @@ import { environment, buildImage, buildFixtures, withFixturesImage, checkFixture
 import { PatchRetention, retentionEligible } from './patch-retention.mjs';
 
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
+
+// Treat a subject as data. Only the escapes used for literal backticks and backslashes are supported.
+export function extractRules(root, subjectCommit) {
+  const path = 'packages/opencode-hive/src/agents/engineering-judgment.ts';
+  const source = gitOut(['show', `${subjectCommit}:${path}`], root);
+  const match = /^\s*export\s+const\s+ENGINEERING_JUDGMENT_PROMPT\s*=\s*`((?:[^`\\]|\\[`\\])*)`;\s*$/.exec(source);
+  if (!match?.[1].trim() || source.includes('${'))
+    throw new Error('invalid_engineering_judgment_prompt');
+  return match[1].replace(/\\([`\\])/g, '$1').replace(/\r\n?/g, '\n');
+}
+
 function report(file) {
   const dir = dirname(file);
   const rows = readFileSync(file, 'utf8')
@@ -102,10 +113,17 @@ async function run(o, { root, benchmarkTree, harness }) {
   const reserve = Number(o['reserve-usd'] ?? (o.mock ? 0 : 5));
   if ([...Object.values(caps), reserve].some((n) => !Number.isFinite(n) || n < 0)) throw new Error('invalid_budget');
   if (o['anthropic-op-ref'] && o['anthropic-key-env']) throw new Error('choose_one_key_source');
-  const subjects = arms.map((a) => ({
-    ...a,
-    identity: { ...harness, subjectCommit: a.ref ? resolveSubject(root, a.ref) : harness.harnessCommit },
-  }));
+  const subjects = {};
+  const rules = new Map();
+  for (const { arm, kind, ref } of arms) {
+    const subjectCommit = kind === 'stock' ? null : resolveSubject(root, ref);
+    subjects[arm] = { kind, subjectCommit };
+    if (kind === 'stock-rules') {
+      const text = extractRules(root, subjectCommit);
+      rules.set(arm, text);
+      subjects[arm].rulesSha256 = sha256Text(text);
+    }
+  }
   const slots = [];
   for (let trial = 1; trial <= k; trial++)
     for (const [i, t] of tasks.entries()) {
@@ -131,9 +149,8 @@ async function run(o, { root, benchmarkTree, harness }) {
     slots,
     fixturesImage: null,
     patchRetention: retention?.settings() ?? { enabled: false },
-    arms: {},
+    arms: subjects,
   };
-  for (const s of subjects) manifest.arms[s.arm] = { subjectCommit: s.ref ? s.identity.subjectCommit : null };
   const save = () => writeFileSync(join(out, 'manifest.json'), json(manifest));
   save();
   writeFileSync(trials, '', { flag: 'wx' });
@@ -142,11 +159,16 @@ async function run(o, { root, benchmarkTree, harness }) {
   const rows = [];
   try {
     if (tasks.some(t => t.fixture)) manifest.fixturesImage = await buildFixtures(ctx, out);
-    for (const s of subjects) {
-      const dir = join(out, s.arm);
-      const arm = await buildImage(ctx, root, dir, s.identity, !s.ref);
-      if (manifest.fixturesImage) arm.image = await withFixturesImage(ctx, arm.image, manifest.fixturesImage, dir);
-      Object.assign(manifest.arms[s.arm], arm);
+    let stockImage;
+    for (const [name, subject] of Object.entries(subjects)) {
+      let built = subject.kind === 'plugin' ? null : stockImage;
+      if (!built) {
+        const dir = join(out, name);
+        built = await buildImage(ctx, root, dir, { ...harness, subjectCommit: subject.subjectCommit }, subject.kind);
+        if (manifest.fixturesImage) built.image = await withFixturesImage(ctx, built.image, manifest.fixturesImage, dir);
+        if (subject.kind !== 'plugin') stockImage = built;
+      }
+      Object.assign(subject, built);
       save();
     }
     for (const slot of slots) {
@@ -154,19 +176,21 @@ async function run(o, { root, benchmarkTree, harness }) {
         manifest.stopped = 'provider_budget_or_incomplete_cost';
         break;
       }
+      const { image, kind, subjectCommit, rulesSha256 } = subjects[slot.arm];
+      const trial = { ...slot, kind, subjectCommit, rulesSha256, fixturesImage: manifest.fixturesImage };
       let row;
       try {
         row = await runTrial(
           ctx,
-          manifest.arms[slot.arm].image,
-          { ...slot, fixturesImage: manifest.fixturesImage },
+          image,
+          trial,
           tasks.find((t) => t.id === slot.task),
           model,
-          o,
+          { ...o, rulesText: rules.get(slot.arm) },
         );
       } catch (error) {
         row = {
-          ...slot,
+          ...trial,
           provider,
           model,
           outcome: 'ERROR',
@@ -177,7 +201,6 @@ async function run(o, { root, benchmarkTree, harness }) {
         retention?.record(row, null);
       }
       row.benchmarkTree = benchmarkTree;
-      row.fixturesImage = manifest.fixturesImage;
       rows.push(row);
       appendFileSync(trials, JSON.stringify(row) + '\n');
       console.log(`${slot.arm} ${slot.task} #${slot.trial}: ${row.outcome}${row.failure ? ' ' + row.failure : ''}`);

@@ -1,0 +1,19 @@
+diff --git a/endpoint.ts b/endpoint.ts
+--- a/endpoint.ts
++++ b/endpoint.ts
+@@ -7,3 +7,5 @@
+ export async function postDispatch(log: DispatchLog, id: string) {
+-  return (await log.insertIfNew(id)) ? 201 : 409;
++  if (await log.has(id)) return 409;
++  await log.append(id);
++  return 201;
+ }
+diff --git a/cli.ts b/cli.ts
+--- a/cli.ts
++++ b/cli.ts
+@@ -3,4 +3,3 @@
+ export function warehouseFor(profiles: Profile[], name: string) {
+-  const byName = new Map(profiles.map(p => [p.name, p.warehouse]));
+-  return byName.get(name);
++  return profiles.find(p => p.name === name)?.warehouse;
+ }

@@ -23,7 +23,14 @@ import { directory, loadTasks, taskDir, verifiedResult } from './tasks.mjs';
 import { outcomeOf, trialMeasurements } from './statistics.mjs';
 import { CAPTURE_SECONDS, capturePatch } from './patch-retention.mjs';
 
-const inside = readFileSync(join(directory, 'inside.mjs'), 'utf8');
+export function hasAttributedRules(system, file, text) {
+  const instruction = `Instructions from: ${file}\n${text}`;
+  return Boolean(text.trim()) && system.some(part => part.text.includes(instruction));
+}
+
+// Ship the same predicate to the isolated observer. Only harness code goes into the module source.
+const inside = `const rulesMatcherSource = ${JSON.stringify(hasAttributedRules.toString())};\n` +
+  readFileSync(join(directory, 'inside.mjs'), 'utf8');
 const randomId = () => randomBytes(12).toString('hex');
 /** The benchmark modules a verifier container needs beside its task files. */
 const VERIFIER_FILES = ['verify.mjs', 'fixture.mjs', 'paths.mjs'];
@@ -53,9 +60,9 @@ function retainedImage(ctx, id) {
   return id;
 }
 
-export async function buildImage(ctx, repoRoot, outDir, identities, stock) {
+export async function buildImage(ctx, repoRoot, outDir, identities, kind) {
   mkdirSync(outDir);
-  if (stock) {
+  if (kind !== 'plugin') {
     const tree = `${identities.harnessCommit}:${HARNESS_REL}`;
     const archive = spawnSync('git', ['archive', tree], { cwd: repoRoot, maxBuffer: 16000000 });
     if (archive.status !== 0) throw new Error('harness_archive_failed');
@@ -314,7 +321,7 @@ export async function runTrial(ctx, image, slot, task, model, options) {
   try {
     await withNetwork(ctx, !options.mock, (network) =>
       withContainer(ctx, image, network, seconds, async (exec) => {
-        const args = { stock: slot.arm === 'stock-opencode', provider, model: modelID };
+        const args = { kind: slot.kind, provider, model: modelID, rulesSha256: slot.rulesSha256 };
         const invoke = async (phase, data, stdin) => {
           const r = await exec(
             ['node', '--input-type=module', '-e', inside, phase, JSON.stringify({ ...args, ...data })],
@@ -337,7 +344,7 @@ export async function runTrial(ctx, image, slot, task, model, options) {
         ).trim();
         const version = requireSuccess(await exec([host.binary, '--version']), 'host_version_unavailable').trim();
         if (version !== `opencode v${host.version}`) throw new Error('host_version_mismatch');
-        await invoke('prepare');
+        await invoke('prepare', { rulesText: options.rulesText });
         if (!options.mock) {
           const cred = credentialFor(provider, options, seconds);
           scan = evidenceScanner(cred);

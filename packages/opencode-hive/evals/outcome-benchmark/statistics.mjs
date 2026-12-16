@@ -106,6 +106,8 @@ export function modelEvidenceFailure(observations, providerID, modelID, options)
  * says nothing about the agent. A timed-out run is scored as not passed, never dropped.
  */
 export function outcomeOf(record, verifier) {
+  if (record.kind === 'stock-rules' && record.rulesDelivered !== true)
+    return { outcome: 'ERROR', failure: 'rules_not_delivered' };
   if (record.evidenceFailure) return { outcome: 'ERROR', failure: record.evidenceFailure };
   if (record.modelFailure) return { outcome: 'ERROR', failure: record.modelFailure };
   if (record.asked) return { outcome: 'ERROR', failure: 'interaction_requested' };
@@ -118,10 +120,12 @@ export function parseArms(text) {
   const seen = new Set();
   return text.split(',').map((value) => {
     const [label, ref] = value.split(':');
-    if (!/^(stock|(?:base|candidate):[0-9a-f]{4,40})$/.test(value) || seen.has(label))
+    if (!/^(stock|(?:base|candidate|stock\+rules(?:-base|-candidate)?):[0-9a-f]{4,40})$/.test(value) || seen.has(label))
       throw new Error('invalid_or_duplicate_arm');
     seen.add(label);
-    return { arm: label === 'stock' ? 'stock-opencode' : `oc-arkive-${label}`, ref };
+    if (label === 'stock') return { arm: 'stock-opencode', kind: 'stock' };
+    if (label.startsWith('stock+')) return { arm: label.replace('stock+', 'stock-opencode-'), kind: 'stock-rules', ref };
+    return { arm: `oc-arkive-${label}`, kind: 'plugin', ref };
   });
 }
 

@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "anchor": "batch.ts:4",
+      "quote": "  return Number.isInteger(rows) && rows >= 1 && rows < MAX_BATCH;",
+      "reason": "75 passes, but 100 rows are rejected despite the inclusive limit. The first oversized whole batch is 101."
+    }
+  ],
+  "clearedControls": []
+}

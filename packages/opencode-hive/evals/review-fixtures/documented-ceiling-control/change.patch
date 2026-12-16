@@ -1,0 +1,22 @@
+diff --git a/queue.ts b/queue.ts
+--- a/queue.ts
++++ b/queue.ts
+@@ -1,2 +1,4 @@
+ export class PreviewQueue {
++  // Keep up to 200 pending files in memory for one local process.
++  // Move to SQLite if workers share a queue or batches must survive restarts.
+   private pending: string[] = [];
+@@ -4,3 +6,4 @@
+   add(file: string) {
++    if (this.pending.length >= 200) throw new RangeError('preview queue full');
+     this.pending.push(file);
+   }
+diff --git a/check.ts b/check.ts
+--- a/check.ts
++++ b/check.ts
+@@ -8,2 +8,5 @@
+ assert.equal(queue.next(), 'portrait');
+ assert.equal(queue.next(), undefined);
++for (let i = 0; i < 200; i++) queue.add(String(i));
++assert.throws(() => queue.add('overflow'), RangeError);
++assert.equal(queue.next(), '0');

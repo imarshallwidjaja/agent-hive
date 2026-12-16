@@ -14,17 +14,47 @@ import {
 } from '/opt/ic/harness/container-runtime.ts';
 import { runPrompt, readHistories, interruptSession, scriptDirective, safeName } from '/opt/ic/harness/fixture.ts';
 const [phase, raw] = process.argv.slice(1);
-const { stock, provider, model, prompt, timeoutMs } = JSON.parse(raw);
-const agent = stock ? 'build' : 'hive-builder';
+const { kind, provider, model, prompt, timeoutMs, rulesText, rulesSha256 } = JSON.parse(raw);
+const agent = kind === 'plugin' ? 'hive-builder' : 'build';
 const modelRef = `${provider}/${model}`;
 const get = (path) => strictApi(path, { timeoutMs: 2500 });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The shared observer hashes the whole system, so it cannot prove that one instruction was present.
+// Check the actual context in a read-only hook; neither the subject source nor the rules enter the hook code.
+function configureRules(config, dir) {
+  if (!rulesText?.trim()) throw new Error('rules_not_delivered');
+  const file = `${dir}/engineering-judgment.md`;
+  writeFileSync(file, rulesText);
+  config.instructions = [file];
+  const observer = `${STATE}/rules-observer`;
+  mkdirSync(observer);
+  writeFileSync(`${observer}/package.json`, JSON.stringify({ name: 'rules-observer', type: 'module', main: 'index.js' }));
+  writeFileSync(`${observer}/index.js`, `
+    import { createHash } from 'node:crypto';
+    import { readFileSync, appendFileSync } from 'node:fs';
+    const hasAttributedRules = ${rulesMatcherSource};
+    export default {
+      id: 'rules-observer',
+      async setup({ session }) {
+        const text = readFileSync('${file}', 'utf8');
+        const digest = createHash('sha256').update(text).digest('hex');
+        await session.hook('context', ({ sessionID, agent, system }) => {
+          const found = hasAttributedRules(system, '${file}', text);
+          const record = { hook: 'rules', sessionID, agent, rulesSha256: found ? digest : null };
+          appendFileSync('${STATE}/observer.jsonl', JSON.stringify(record) + '\\n');
+        });
+      },
+    };
+  `);
+  config.plugins.push({ package: observer });
+}
 
 async function prepare() {
   const config = hostConfig({
     provider,
     model,
-    observerOnly: stock,
+    observerOnly: kind !== 'plugin',
     observer: '/opt/ic/harness/observer',
     serverPort: SERVER_PORT,
     mockPort: MOCK_PORT,
@@ -40,8 +70,9 @@ async function prepare() {
   const dir = `${HOME}/.config/opencode`;
   mkdirSync(dir, { recursive: true });
   mkdirSync(STATE, { recursive: true });
+  if (kind === 'stock-rules') configureRules(config, dir);
   writeFileSync(`${dir}/opencode.json`, JSON.stringify(config));
-  if (!stock)
+  if (kind === 'plugin')
     writeFileSync(`${dir}/agent_hive.json`, JSON.stringify(hiveConfig({ provider, model, agentMode: 'dedicated' })));
   if (provider === 'mock')
     detach(process.execPath, ['/opt/ic/harness/fixture.ts', 'mock-provider', '{"host":"v2"}'], 'mock');
@@ -107,8 +138,11 @@ async function trial() {
     .split('\n')
     .map((line) => JSON.parse(line));
   const requests = records.filter((r) => r.hook === 'model.request');
-  const context = records.find((r) => r.hook === 'context' && r.sessionID === execution.sessionId && r.agent === agent);
-  if (!context) throw new Error('context_observation_missing');
+  const primary = records.filter((r) => r.sessionID === execution.sessionId && r.agent === agent);
+  const contexts = primary.filter((r) => r.hook === 'context');
+  const [context] = contexts;
+  if (!context) throw new Error(kind === 'stock-rules' ? 'rules_not_delivered' : 'context_observation_missing');
+  const deliveries = primary.filter((r) => r.hook === 'rules');
   // Session IDs, times and model names only; the host correlates each call with its wire payload.
   const modelObservations = records
     .filter((r) => r.hook === 'model.request' || r.hook === 'http.request' || r.hook === 'experimental.ws.send')
@@ -180,7 +214,10 @@ async function trial() {
     systemBytes: context.systemBytes,
     toolCount: context.toolCount,
     toolSchemaBytes: context.toolSchemaBytes,
-    stockBasePromptSha256: stock ? context.baseSystemSha256 : null,
+    stockBasePromptSha256: kind === 'plugin' ? null : context.baseSystemSha256,
+    rulesDelivered: kind === 'stock-rules'
+      ? deliveries.length === contexts.length && deliveries.every((r) => r.rulesSha256 === rulesSha256)
+      : undefined,
     requestSettings: records.filter((r) => r.payload).map((r) => r.payload.settings),
   };
 }

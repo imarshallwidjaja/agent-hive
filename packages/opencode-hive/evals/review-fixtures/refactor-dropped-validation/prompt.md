@@ -1,0 +1,1 @@
+Review `change.patch` against the source in this directory. The goal is to share one region normalizer between the two readers while preserving behavior. Cite the post-change file and line for each regression and explain the effect on callers. Leave the files as supplied.

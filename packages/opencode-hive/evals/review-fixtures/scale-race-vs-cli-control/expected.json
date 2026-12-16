@@ -1,0 +1,16 @@
+{
+  "findings": [
+    {
+      "anchor": "endpoint.ts:8",
+      "quote": "  if (await log.has(id)) return 409;",
+      "reason": "Two replicas can both see an absent order before either appends. Both then return 201 and create duplicate dispatches. The original insertIfNew was atomic."
+    }
+  ],
+  "clearedControls": [
+    {
+      "anchor": "cli.ts:4",
+      "quote": "  return profiles.find(p => p.name === name)?.warehouse;",
+      "reason": "One local lookup scans at most 16 unique profiles. A linear scan has no demonstrated scale or correctness issue here."
+    }
+  ]
+}
