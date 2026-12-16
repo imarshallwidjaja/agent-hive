@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`/hill-climb` and the `hill-climbing` skill.** `/hill-climb [steering]` binds no agent and runs a hill climb as ad-hoc work: one change at a time toward an agreed measurable goal, kept only when the agreed check measures it better. Review Routing gains the hill-climb case, and the plan-first command exception in Architect and unified Hive now covers `/hill-climb`. See [Hill climbing](docs/OPERATOR-GUIDE.md#hill-climbing) in the Operator Guide.
+- **`/complexity-audit`.** `/complexity-audit [paths or natural-language scope]` binds `dash-reviewer`, loads `complexity-review` in its codebase audit mode (`references/codebase-audit.md`), and lists only `simplicity-reviewer` candidates. The audit maps entry points and high-consequence flows, uses current behavior as its baseline, reports numbered findings with separate unnumbered Structural Proposals and sampled or uninspected areas, and edits nothing.
 - **Unlinked hypotheses in exploration counts.** Exploration `counts` (list, brief and full views and the update receipt) gain `unlinkedHypotheses`: hypotheses that no observation supersedes and no frontier item names in `raisedBy` or `basis`. It is computed at read time, is advisory, and never blocks closing an exploration.
 
 ### Changed
@@ -29,9 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OpenCode v2 guidance tells primaries to wait before following up.** `## Native Subagent Wait` says to hold new evidence or scope until the child's final report. Refusals that suggest a fresh call now condition it on that report, so the replacement does not run beside the original.
 - **Experiments keep only the controls they name, and v2 primaries report only what changed.** An assignment that points at an earlier run keeps only the gates, waits, or repeats it names. Experiments overlap unless they conflict on shared state, host capacity, or a timing comparison, and an overlapped timing is labelled not comparable. Experiment reports separate waiting and retry time from execution. On OpenCode v2 a primary sends unprompted updates only for changes the operator would act on, and checks current state before answering about running work.
 
+- **Engineering and review guidance is distilled into role prompts.** Forager, code, simplicity and review primaries gain outcome-oriented checks: surface and user-impact accounting, preserved platform shape and guards on moves and merges, edge-case tiebreaking, threshold and operating-scale concurrency probes, split-by-job and documented-ceiling rules, balanced finding triage, and flat finding numbering. `complexity-review` gains the split-by-job and documented-ceiling rules and flat numbering with separate Structural Proposals; the code reviewer's duplicate Simplicity Rules are removed.
+
 ### Removed
 
-- **`/interview`.** `/grill` now covers ideas as well as supplied context, so `/interview` is removed with no alias. Each host registers 18 commands.
+- **`/interview`.** `/grill` now covers ideas as well as supplied context, so `/interview` is removed with no alias. With `/complexity-audit` added, each host registers 19 commands.
+- **The `complexity-audit` skill.** Its audit method is now the codebase audit mode of `complexity-review`. Run `/complexity-audit` or ask for a complexity audit by name instead of `@complexity-audit`, and remove `complexity-audit` from `autoLoadSkills` and `disableSkills` in `agent_hive.json`.
 
 ## [7.0.0] - 2026-11-27
 

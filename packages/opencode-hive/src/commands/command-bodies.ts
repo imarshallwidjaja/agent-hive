@@ -4,7 +4,7 @@ import { IMPLEMENTATION_REVIEW_FLOOR, PLAN_ASSESSMENT_REQUIREMENT, PLAN_SYNC_RET
 import { COUNCIL_READ_ONLY_CONTRACT } from '../runtime/councils.js';
 
 /** Commands whose wrapper appends a static body; review commands run their agent's own method. */
-export type CommandBodyKey = Exclude<HiveCommandKey, 'dash-review' | 'test-audit' | 'vuln-review'>;
+export type CommandBodyKey = Exclude<HiveCommandKey, 'dash-review' | 'test-audit' | 'complexity-audit' | 'vuln-review'>;
 
 /** The static obligations of each command, stated once. The wrapper in renderers.ts owns invocation context, rosters and mechanics. */
 export function renderCommandBehavior(host: HostProfile): Record<CommandBodyKey, string> {

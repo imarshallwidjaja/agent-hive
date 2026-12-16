@@ -2008,7 +2008,7 @@ describe('v2 skills, commands and models', () => {
     const host = await activate();
     host.sessions.set('s1', { id: 's1', agent: 'swarm-orchestrator' });
     host.useAgentConfig({ agents: { 'dash-reviewer': { disabled: true } } });
-    for (const name of ['dash-review', 'test-audit']) {
+    for (const name of ['dash-review', 'test-audit', 'complexity-audit']) {
       const exit = await Effect.runPromiseExit(host.commands().get(name).execute({ sessionID: 's1', prompt: { text: 'HEAD' }, delivery: 'steer' }));
       expect(denied(exit)).toContain('needs the dash-reviewer agent');
     }
@@ -2025,12 +2025,16 @@ describe('v2 skills, commands and models', () => {
     expect(host.switches).toEqual([{ sessionID: 's1', agent: 'dash-reviewer' }]);
     expect(host.prompts[0]).toMatchObject({ sessionID: 's1', delivery: 'steer' });
     expect(host.prompts[0].text).toContain('Test audit scope: packages/api retry tests');
+    host.sessions.set('s2', { id: 's2', agent: 'hive-builder' });
+    await Effect.runPromise(commands.get('complexity-audit').execute({ sessionID: 's2', prompt: { text: 'packages/hive-core' }, delivery: 'steer' }));
+    expect(host.switches.at(-1)).toEqual({ sessionID: 's2', agent: 'dash-reviewer' });
+    expect(host.prompts[1].text).toContain('Complexity audit scope: packages/hive-core');
     // /grill is unbound and delivers its own command name, so the primary's grilling exception sees /grill.
     await Effect.runPromise(commands.get('grill').execute({ sessionID: 's1', prompt: { text: 'a migration proposal' }, delivery: 'queue' }));
-    expect(host.switches).toHaveLength(1);
-    expect(host.prompts[1]).toMatchObject({ sessionID: 's1', delivery: 'queue' });
-    expect(host.prompts[1].text).toContain('Operator text after /grill (blank when none):\n<operator-text>\na migration proposal\n</operator-text>');
-    expect(host.prompts[1].text).not.toContain('subagent(');
+    expect(host.switches).toHaveLength(2);
+    expect(host.prompts[2]).toMatchObject({ sessionID: 's1', delivery: 'queue' });
+    expect(host.prompts[2].text).toContain('Operator text after /grill (blank when none):\n<operator-text>\na migration proposal\n</operator-text>');
+    expect(host.prompts[2].text).not.toContain('subagent(');
     // /implement binds no agent: the session keeps the agent and model it has, whichever agent it is and whatever model
     // Hive Builder is configured with, and the prompt carries the operator's prose exactly as typed.
     host.useAgentConfig({ agents: { 'hive-builder': { model: { providerID: 'user', id: 'builder', variant: 'high' } }, 'team-custom': {} } });

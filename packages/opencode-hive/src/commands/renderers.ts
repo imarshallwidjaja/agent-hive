@@ -57,9 +57,10 @@ function operatorText(command: string, args: string): string {
   return `Operator text after /${command} (blank when none):\n<operator-text>\n${args}\n</operator-text>`;
 }
 
-function configuredDashReviewCandidates(context: HiveCommandContext, suiteAudit = false): string {
+/** Lists configured review lanes; `baseAgents` limits an audit to the reviewer roles that own its lens. */
+function configuredDashReviewCandidates(context: HiveCommandContext, baseAgents?: readonly string[]): string {
   const candidates = context.dashReviewLanes
-    .filter((lane) => !suiteAudit || lane.baseAgent === 'code-reviewer' || lane.baseAgent === 'simplicity-reviewer')
+    .filter((lane) => !baseAgents || baseAgents.includes(lane.baseAgent))
     .map((lane) => {
       const model = lane.model ?? 'unknown';
       const variant = lane.variant ?? 'unknown';
@@ -268,7 +269,7 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
     return renderSections({
       details: [
         `Test audit scope: ${topicOrCurrent(args, 'the current repository')}`,
-        `Configured reviewer candidates:\n${configuredDashReviewCandidates(context, true)}`,
+        `Configured reviewer candidates:\n${configuredDashReviewCandidates(context, ['code-reviewer', 'simplicity-reviewer'])}`,
       ],
       doItems: [
         `Load the effective test-quality skill with ${skillCall(context.host, 'test-quality')} and follow its audit guidance, whether inline in SKILL.md or in its own referenced material. Read the supplied audit reference when directed. If the guidance needed for the audit is unavailable, report the affected audit gap and stop; respect native overrides and disabled skills without searching generated caches.`,
@@ -280,6 +281,27 @@ export const hiveCommandRenderers: HiveCommandRenderers<HiveCommandKey> = {
       ],
       outputItems: [
         'An evidence-backed test-quality report with test/source anchors, keep/rewrite/fold/remove recommendations, preserved unique coverage, and covered/uninspected areas. Report findings first; sampling is not exhaustive coverage.',
+      ],
+    });
+  },
+
+  'complexity-audit'(args, context) {
+    return renderSections({
+      details: [
+        `Complexity audit scope: ${topicOrCurrent(args, 'the current repository')}`,
+        `Configured reviewer candidates:\n${configuredDashReviewCandidates(context, ['simplicity-reviewer'])}`,
+      ],
+      doItems: [
+        `Load the effective complexity-review skill with ${skillCall(context.host, 'complexity-review')} and follow its codebase audit mode and the audit reference it points to. If the guidance needed for the audit is unavailable, report the affected audit gap and stop; respect native overrides and disabled skills without searching generated caches.`,
+        'Audit the named roots or natural-language scope as a named-roots audit, not just the current diff. Use your existing understanding-led review and independent challenge method with simplicity reviewer roles within their permissions, and challenge material candidates with a fresh simplicity reviewer; require each selected reviewer to load complexity-review.',
+        'Keep the pass complexity-only. Put a serious non-complexity defect seen on a traced path in a separate short note instead of turning the audit into a general review.',
+      ],
+      doNotItems: [
+        'Do not edit source or start remediation. Remediation requires an explicit follow-up implementation request through an authorized implementation lifecycle.',
+        'Do not run the candidate without the authorization required by your Runtime Exercise method.',
+      ],
+      outputItems: [
+        'Complexity findings numbered in one flat sequence (1, 2, 3...) with source locations; Structural Proposals kept separate and unnumbered as operator decisions; a compact Review Basis; and covered and uninspected areas. Sampling is not exhaustive coverage.',
       ],
     });
   },

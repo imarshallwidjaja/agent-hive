@@ -84,6 +84,12 @@ const EXPECTED_COMMANDS = [
     agent: 'dash-reviewer',
   },
   {
+    key: 'complexity-audit',
+    name: '/complexity-audit',
+    description: 'Audit named roots or the repository for unjustified complexity without changing files',
+    agent: 'dash-reviewer',
+  },
+  {
     key: 'vuln-review',
     name: '/vuln-review',
     description: 'Assess a requested scope for evidenced vulnerabilities without changing files',
@@ -482,8 +488,6 @@ describe('HIVE_COMMANDS', () => {
     const implement = HIVE_COMMANDS.find((command) => command.key === 'implement');
     // No agent, model, provider, variant or subtask: the native command keeps the session's agent, model and chat.
     expect(Object.keys(implement!).sort()).toEqual(['description', 'key', 'name']);
-    // Review commands bind to their read-only primary.
-    expect(HIVE_COMMANDS.filter((command) => 'agent' in command).map((command) => command.key)).toEqual(['dash-review', 'test-audit', 'vuln-review']);
     // The renderer wraps the host-supplied text without parsing it.
     const prose = '  also keep the old "v1 shim" -- don\'t touch /grill output;\n\n  then add docs for $ARGUMENTS-style text\nand retry once.\n';
     for (const host of [createHostProfile(), createHostProfile('direct')]) {
@@ -767,6 +771,36 @@ describe('HIVE_COMMANDS', () => {
         expect(output, obligation).toContain(obligation);
       }
     }
+  });
+
+  it('delivers the report-only complexity audit scope, skill loading, and simplicity-only reviewer candidates', () => {
+    const commands = buildHiveCommandMap(hiveCommandRenderers, () => ({
+      agentMode: 'unified', host: createHostProfile(),
+      dashReviewLanes: [
+        { sourceAgent: 'contract-checker', baseAgent: 'code-reviewer', taskTarget: 'contract-checker', description: 'Outcome contracts' },
+        { sourceAgent: 'lean-checker', baseAgent: 'simplicity-reviewer', taskTarget: 'lean-checker', description: 'Unneeded layers' },
+        { sourceAgent: 'architecture-only', baseAgent: 'approach-advisor', taskTarget: 'architecture-only', description: 'Architecture advice' },
+      ], vulnerabilityReviewLanes: [],
+    }));
+    expect(commands['complexity-audit'].agent).toBe('dash-reviewer');
+    expect(commands['complexity-audit'].run('')).toContain('Complexity audit scope: the current repository');
+    const output = commands['complexity-audit'].run('packages/hive-core retry handling');
+    expect(output).toContain('Complexity audit scope: packages/hive-core retry handling');
+    expect(output).toContain('skill({ id })` for the catalog entry named "complexity-review"');
+    expect(output).toContain('lean-checker');
+    expect(output).not.toContain('contract-checker');
+    expect(output).not.toContain('architecture-only');
+    for (const obligation of [
+      'follow its codebase audit mode',
+      'report the affected audit gap and stop',
+      'as a named-roots audit, not just the current diff',
+      'challenge material candidates with a fresh simplicity reviewer',
+      'Keep the pass complexity-only',
+      'Do not edit source or start remediation',
+      'Do not run the candidate without the authorization',
+      'Structural Proposals kept separate and unnumbered',
+      'Sampling is not exhaustive coverage',
+    ]) expect(output, obligation).toContain(obligation);
   });
 
   it('renders /council as operator prose plus the council skill, with no roster in the command', () => {

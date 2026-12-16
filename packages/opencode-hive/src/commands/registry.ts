@@ -73,6 +73,12 @@ export const HIVE_COMMANDS = [
     agent: 'dash-reviewer',
   },
   {
+    key: 'complexity-audit',
+    name: '/complexity-audit',
+    description: 'Audit named roots or the repository for unjustified complexity without changing files',
+    agent: 'dash-reviewer',
+  },
+  {
     key: 'vuln-review',
     name: '/vuln-review',
     description: 'Assess a requested scope for evidenced vulnerabilities without changing files',

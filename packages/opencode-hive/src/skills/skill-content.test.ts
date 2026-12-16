@@ -3090,69 +3090,85 @@ describe('skill content', () => {
     expect(readFileSync(path.join(writingSkillDir, 'SKILL-MECHANICS.md'), 'utf8')).toContain('`disableSkills` in the global `~/.config/opencode/agent_hive.json` only');
   });
 
-  it('discovers both complexity skills with distinct scopes and one operator-request placeholder', () => {
-    const review = BUILTIN_SKILLS.find((entry) => entry.name === 'complexity-review');
-    const audit = BUILTIN_SKILLS.find((entry) => entry.name === 'complexity-audit');
+  it('keeps one complexity skill whose review and audit modes have distinct scopes and one operator-request placeholder', () => {
+    const skill = BUILTIN_SKILLS.find((entry) => entry.name === 'complexity-review');
     const conversationFallback = 'Use ordinary conversation and name the requested skill instead';
 
-    expect(review).toBeDefined();
-    expect(audit).toBeDefined();
-    expect(review!.template).toContain('diff or bounded named scope');
-    expect(review!.template).toContain('current staged, unstaged, and relevant nonignored untracked changes');
-    expect(audit!.template).toContain('named roots or codebases');
-    expect(audit!.template).toContain('current worktree');
+    expect(skill).toBeDefined();
+    // The audit is a mode of complexity-review reached through /complexity-audit, not a second skill.
+    expect(BUILTIN_SKILLS.find((entry) => entry.name === 'complexity-audit')).toBeUndefined();
+    const template = skill!.template;
+    const modes = template.slice(template.indexOf('## Modes'), template.indexOf('## Scope'));
+    expect(template.indexOf('## Modes')).toBeGreaterThan(0);
+    expect(modes).toContain('diff or bounded named scope');
+    expect(modes).toContain('current staged, unstaged, and relevant nonignored untracked changes');
+    expect(modes).toContain('If there is no relevant material, say so and stop; do not widen into an audit.');
+    expect(modes).toContain('`/complexity-audit` and explicit complexity audit requests on named roots or the current worktree');
+    expect(modes).toContain('](references/codebase-audit.md)');
+    expect(modes).toContain('A clean worktree does not end an audit');
+    expect(modes).toContain('grants no delegation or execution authority');
 
-    for (const skill of [review!, audit!]) {
-      const operatorRequest = skill.template.slice(skill.template.indexOf('## Operator request'));
+    const operatorRequest = template.slice(template.indexOf('## Operator request'));
+    expect(template).toContain('Do not apply fixes');
+    expect(operatorRequest.startsWith('## Operator request')).toBe(true);
+    expect(template.match(/\$ARGUMENTS/g)).toEqual(['$ARGUMENTS']);
+    expect(template.trimEnd().endsWith('$ARGUMENTS')).toBe(true);
+    expect(operatorRequest).toMatch(/empty or the literal placeholder/i);
+    expect(operatorRequest).toMatch(/request, conversation, or defaults/i);
+    expect(template).not.toContain(conversationFallback);
+    expect(template).toContain('judged by fit rather than presence');
+    expect(template).toContain('credit existing code for proven behavior and integration');
+    expect(template).toContain('implements a general capability (parsing, scheduling, locking, retries, dates) or accumulates its edge cases');
+    expect(template).toContain('check whether a platform feature or maintained package could take over that responsibility, counting adoption costs, and stop once fit and tradeoffs are clear');
+    expect(template).not.toContain('Compatible local reuse, stdlib, or native facilities');
+    expect(template).toContain('production shims added purely to mock internals');
+    expect(template).toContain('keeping natural seams and scoped hooks needed for deterministic failure-mode proof');
+    expect(template).toContain('rather than line count, function size, or file count');
+    expect(template).toContain('split only for that reason, never by line count, and never into pass-through helpers created only to shorten it');
+    expect(template).toContain('when its signature forces glue or flags and every affected caller is in scope');
+    expect(template).toContain('existing determinism');
+    expect(template).toContain('deletion would push concepts, invariants, ordering, or dependencies onto callers');
+    expect(template).toContain('A test or document records current behavior: a consumer that relies on it stops a finding, while a binding requirement, external constraint, or failure mode that needs the complexity defeats the alternative too.');
+    expect(template).toContain('A documented compromise that names its ceiling is a decision, not a finding, unless current requirements or operating scale already cross that ceiling.');
+    expect(template).not.toContain('justifies complexity only when');
+    expect(template).toContain('why required and pre-existing behavior stays equivalent given the evidence; removing unrequested behavior the reviewed change itself added stays a finding.');
+    expect(template).toContain('changes behavior that predates the reviewed change (for a named scope without a diff, current behavior), including behavior a test asserts, a public contract, or external dependencies');
+    expect(template).toContain('reaches callers beyond the reviewed scope, is a structural proposal, not a finding, even when a dependent relies on it');
+    expect(template).toContain('marking unverified external facts as open');
+    expect(template).toContain('Structural proposals authorize no change by themselves');
+    expect(template).toContain('Number findings in one flat sequence (1, 2, 3...)');
+    expect(template).toContain('separate Structural Proposals heading, unnumbered');
+    expect(template).toContain('Do not claim unsupported numerical savings or readiness.');
 
-      expect(skill.template).toContain('Do not apply fixes');
-      expect(operatorRequest.startsWith('## Operator request')).toBe(true);
-      expect(skill.template.match(/\$ARGUMENTS/g)).toEqual(['$ARGUMENTS']);
-      expect(skill.template.trimEnd().endsWith('$ARGUMENTS')).toBe(true);
-      expect(operatorRequest).toMatch(/empty or the literal placeholder/i);
-      expect(operatorRequest).toMatch(/request, conversation, or defaults/i);
-      expect(skill.template).not.toContain('same agent');
-      expect(skill.template).not.toContain('fan out');
-      expect(skill.template).not.toContain(conversationFallback);
-      expect(skill.template).toContain('judged by fit rather than presence');
-      expect(skill.template).toContain('credit existing code for proven behavior and integration');
-      expect(skill.template).toContain('implements a general capability (parsing, scheduling, locking, retries, dates) or accumulates its edge cases');
-      expect(skill.template).toContain('check whether a platform feature or maintained package could take over that responsibility, counting adoption costs, and stop once fit and tradeoffs are clear');
-      expect(skill.template).not.toContain('Compatible local reuse, stdlib, or native facilities');
-      expect(skill.template).toContain('production shims added purely to mock internals');
-      expect(skill.template).toContain('keeping natural seams and scoped hooks needed for deterministic failure-mode proof');
-      expect(skill.template).toContain('rather than line count, function size, or file count');
-      expect(skill.template).toContain('when its signature forces glue or flags and every affected caller is in scope');
-      expect(skill.template).toContain('existing determinism');
-      expect(skill.template).toContain('deletion would push concepts, invariants, ordering, or dependencies onto callers');
-      expect(skill.template).toContain('A test or document records current behavior: a consumer that relies on it stops a finding, while a binding requirement, external constraint, or failure mode that needs the complexity defeats the alternative too.');
-      expect(skill.template).not.toContain('justifies complexity only when');
-      expect(skill.template).toContain('A worthwhile alternative that changes ');
-      expect(skill.template).toContain('including behavior a test asserts, a public contract, or external dependencies');
-      expect(skill.template).toContain('is a structural proposal, not a finding, even when a dependent relies on it');
-      expect(skill.template).toContain('marking unverified external facts as open');
-      expect(skill.template).toContain('Structural proposals authorize no change by themselves');
+    const audit = readSkillReference('complexity-review', 'codebase-audit.md');
+    for (const required of [
+      'when none is named, audit the current worktree',
+      'The equivalence baseline is current behavior',
+      'reaches callers beyond the audited roots is a structural proposal, not a finding',
+      'Map the entry points first',
+      'untrusted input, authentication and authorization, money, persistent state writes, background jobs, and state shared across processes',
+      'Go deep where complexity costs the most',
+      'instead of scanning file by file',
+      'A sample is not exhaustive coverage, and an uninspected area gets no clean verdict.',
+      'authority limits, and finding numbering in SKILL.md still apply',
+    ]) expect(audit, required).toContain(required);
+    for (const content of [template, audit]) {
+      expect(content).not.toContain('same agent');
+      expect(content).not.toContain('fan out');
     }
-    expect(review!.template).toContain('why required and pre-existing behavior stays equivalent given the evidence; removing unrequested behavior the reviewed change itself added stays a finding.');
-    expect(audit!.template).toContain('why required and current behavior stays equivalent given the evidence.');
-    expect(review!.template).toContain('changes behavior that predates the reviewed change (for a named scope without a diff, current behavior), including behavior a test asserts');
-    expect(review!.template).toContain('reaches callers beyond the reviewed scope, is a structural proposal');
-    expect(audit!.template).toContain('changes current behavior, including behavior a test asserts');
-    expect(audit!.template).toContain('reaches callers beyond the audited roots, is a structural proposal');
 
     for (const content of [
       readRepoFile('README.md'),
       readRepoFile('packages/opencode-hive/README.md'),
       readRepoFile('docs/OPERATOR-GUIDE.md'),
     ]) {
-      // The docs request the skills by name or by TUI @-mention, never by slash command.
-      expect(content).toMatch(/Ask for `complexity-review` by name|[Aa]sk for the skill by name/);
+      // The review is requested by name or TUI @-mention; the audit runs through its command.
+      expect(content).toMatch(/Ask for `complexity-review` by name|[Aa]sk for the skill by name|name the requested skill/);
       expect(content).toContain('`@complexity-review <scope>`');
-      expect(content).toContain('`@complexity-audit <scope>`');
-      expect(content).not.toMatch(/\/complexity-(review|audit)/);
-    }
-    for (const content of [readRepoFile('packages/opencode-hive/README.md'), readRepoFile('docs/OPERATOR-GUIDE.md')]) {
-      expect(content).toContain('OpenCode v2.4.2 lists no skill among its commands');
+      expect(content).toContain('/complexity-audit [paths or natural-language scope]');
+      expect(content).not.toContain('@complexity-audit');
+      expect(content).not.toContain('/complexity-review');
+      expect(content).not.toContain('`complexity-audit` skill');
     }
 
     expect(readRepoFile('docs/OPERATOR-GUIDE.md')).toContain(conversationFallback);

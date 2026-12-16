@@ -21,9 +21,9 @@ Before upgrading, remove `disableMcps`, `sandbox`, `dockerImage`, and `persisten
 
 ### OpenCode v2
 
-The package loads through its synchronous `effect` entry. It registers every Hive tool and all **18 commands**, dedicated and unified modes, custom agents, packaged skills, native dispatch with live child status and cancellation, and the forensic and recovery tools. The qualification runs the instruction-contract harness wiring run against stock v2.5.1 with scripted model providers, which establishes wiring rather than real-model judgment, on a package installed with plain npm; host-side registry resolution at first use was not part of it.
+The package loads through its synchronous `effect` entry. It registers every Hive tool and all **19 commands**, dedicated and unified modes, custom agents, packaged skills, native dispatch with live child status and cancellation, and the forensic and recovery tools. The qualification runs the instruction-contract harness wiring run against stock v2.5.1 with scripted model providers, which establishes wiring rather than real-model judgment, on a package installed with plain npm; host-side registry resolution at first use was not part of it.
 
-The current plugin manifest declares 50 Hive tools and 18 commands. The wiring run checks registration, schemas and Code Mode discovery of the 50 tools, the listing of the 18 commands, selected context and repository operations, the `/start-execution` command, and model and skill wiring. It does not exercise every tool and command at runtime.
+The current plugin manifest declares 50 Hive tools and 19 commands. The wiring run checks registration, schemas and Code Mode discovery of the 50 tools, the listing of every registered command, selected context and repository operations, the `/start-execution` command, and model and skill wiring. It does not exercise every tool and command at runtime. The v2.5.1 qualification run predates `/complexity-audit`, so it listed 18 commands.
 
 Until the next release ships, a 2.5.1 host installs a tarball packed from this checkout, as [Contributor build](#contributor-build) describes. The registry release `oc-arkive@7.0.0` was qualified on 2.4.2 and still carries the v1 entry. Install it with npm into a dedicated directory that the host can read when the host stays on 2.4.2:
 
@@ -101,7 +101,7 @@ Use the feature flow when work needs plan review, a task DAG, and a durable audi
 
 ### Operator Commands
 
-`oc-arkive` registers these slash commands as operator entry prompts. They prepare the active agent with workflow-specific instructions; they do not replace Hive tools or make unavailable tools available to the current agent. Each command carries its own authority and stop rules, so it is safe when invoked with no arguments or under a primary that is not Hive. `/dash-review`, `/test-audit`, and `/vuln-review` are exceptions: their generated OpenCode commands bind to private review primaries. `/sharpen`, `/implement`, `/hill-climb`, `/investigate`, `/walkthrough`, `/merge-to-main`, `/handoff`, `/council` and `/worklog` bind nothing and run under the agent and model already selected.
+`oc-arkive` registers these slash commands as operator entry prompts. They prepare the active agent with workflow-specific instructions; they do not replace Hive tools or make unavailable tools available to the current agent. Each command carries its own authority and stop rules, so it is safe when invoked with no arguments or under a primary that is not Hive. `/dash-review`, `/test-audit`, `/complexity-audit`, and `/vuln-review` are exceptions: their generated OpenCode commands bind to private review primaries. `/sharpen`, `/implement`, `/hill-climb`, `/investigate`, `/walkthrough`, `/merge-to-main`, `/handoff`, `/council` and `/worklog` bind nothing and run under the agent and model already selected.
 
 | Command | Purpose |
 |---------|---------|
@@ -119,19 +119,18 @@ Use the feature flow when work needs plan review, a task DAG, and a durable audi
 | `/council` | Convene a configured council of read-only reviewers on a directive and synthesize a recommendation. |
 | `/dash-review [intent]` | Review a folder, inline text, or the current checkout without changing source. |
 | `/test-audit [paths or natural-language scope]` | Report outcome, oracle, and duplicate-coverage findings for a suite; defaults to the current repository. |
+| `/complexity-audit [paths or natural-language scope]` | Report unjustified complexity in named roots, tracing high-consequence flows first; defaults to the current repository. |
 | `/vuln-review [scope]` | Review requested source for evidenced vulnerabilities with configured specialists. |
 | `/worklog [request]` | Explain where the current work stands from its Worklog, read-only. |
 | `/handoff [next job]` | Write one copyable, self-contained assignment so another agent can pick up the next job. |
 | `/compact-summary` | Produce a compact recovery summary for the current session. |
 
-### Complexity skills
+### Complexity reviews
 
-`complexity-review` and `complexity-audit` are packaged skills, not Hive plugin commands. Both are complexity-only passes that report findings and do not apply fixes. Findings preserve required and pre-existing behavior; a worthwhile alternative that changes behavior that predates the reviewed change (in an audit or a named scope without a diff, current behavior), a public contract, or external dependencies, or that reaches callers beyond the reviewed scope, is reported separately as a structural proposal for an operator decision, naming its dependents, and authorizes no change by itself. Ordinary tooling and delegation contracts apply.
+`complexity-review` is a packaged skill with a review mode and a codebase audit mode, and `/complexity-audit` is the command for the audit mode. Both are complexity-only passes that report findings and do not apply fixes. Findings preserve required and pre-existing behavior; a worthwhile alternative that changes behavior that predates the reviewed change (in an audit or a named scope without a diff, current behavior), a public contract, or external dependencies, or that reaches callers beyond the reviewed scope, is reported separately as a structural proposal for an operator decision, naming its dependents, and authorizes no change by itself. Ordinary tooling and delegation contracts apply.
 
-- `complexity-review` reviews an explicit diff or bounded named scope, or current staged, unstaged, and relevant nonignored untracked changes when no scope is supplied. An empty review stops without becoming an audit.
-- `complexity-audit` audits named roots or codebases, or the current worktree when no roots are supplied.
-
-Ask for the skill by name with the scope and any philosophy or preferences in ordinary prose, for example "Run complexity-review on the diff against main; prefer deleting code." In the TUI you can also mention the skill directly, as in `@complexity-review <scope>` or `@complexity-audit <scope>`. OpenCode v2.4.2 lists no skill among its commands.
+- A review covers an explicit diff or bounded named scope, or current staged, unstaged, and relevant nonignored untracked changes when no scope is supplied. An empty review stops without becoming an audit. Ask for the skill by name with the scope and any philosophy or preferences in ordinary prose, for example "Run complexity-review on the diff against main; prefer deleting code." In the TUI you can also mention the skill directly, as in `@complexity-review <scope>`.
+- `/complexity-audit [paths or natural-language scope]` audits named roots, or the current repository when none are named. It binds to `dash-reviewer`, loads `complexity-review`, maps entry points, and traces high-consequence flows such as untrusted input, authentication, money, and state writes before sampling the rest. Only reviewer candidates based on `simplicity-reviewer` take part.
 
 `/hive` has been removed. Feature creation now belongs to the planning flow and the Hive tools, usually `hive_feature_create` followed by explicitly targeted plan writes, review, per-feature approval and task sync, execution, and merge.
 
@@ -159,11 +158,12 @@ Routing depends on `agentMode`:
 | `/sharpen`, `/implement`, `/hill-climb`, `/investigate`, `/walkthrough`, `/merge-to-main`, `/handoff`, `/council` | Runs under the selected agent and model; binds none. | Runs under the selected agent and model; binds none. |
 | `/dash-review` | Bound by `config.command` to a private review primary. | Bound by `config.command` to a private review primary. |
 | `/test-audit` | Bound to `dash-reviewer`; report-only suite audit. | Bound to `dash-reviewer`; report-only suite audit. |
+| `/complexity-audit` | Bound to `dash-reviewer`; report-only complexity audit. | Bound to `dash-reviewer`; report-only complexity audit. |
 | `/vuln-review` | Bound by `config.command` to a private vulnerability-review primary. | Bound by `config.command` to a private vulnerability-review primary. |
 | `/compact-summary` | Use `hive-master`. | Route or delegate to `scout-researcher`. |
 | `/worklog` | Runs under the active agent. | Runs under the active agent. |
 
-Except for `/dash-review`, `/test-audit`, and `/vuln-review`, dedicated-mode slash commands do not switch agents by themselves. If the active agent is not the route target, delegate or reroute to the target agent and stop if that is not possible.
+Except for `/dash-review`, `/test-audit`, `/complexity-audit`, and `/vuln-review`, dedicated-mode slash commands do not switch agents by themselves. If the active agent is not the route target, delegate or reroute to the target agent and stop if that is not possible.
 
 Use `/grill [idea or context]` when you want an idea or supplied context pressure-tested until you and the agent understand it the same way; the subject decides whether it ends in an answer, a decision, or work to hand on. The command loads the `grilling` skill: the agent gets its bearings from existing context, explains what it found in plain terms and says where the evidence is uncertain, skips decisions you already made, and asks one material question at a time. Before each question it explains, in ordinary chat text, why the decision matters and how it follows from what you have settled, what each option gains and costs with a concrete example where that helps, and which option it recommends and why; the question's options are only a short summary of that explanation. A confident recommendation still leaves a choice that is yours to make, and a request for a simpler explanation is answered first, with the decision asked again only if it is still open. One invocation is one continuing loop: when the `question` tool is available, each answer returns to the same run, which keeps researching, checking, and asking until you confirm alignment or stop it. Without that tool, each plain chat question waits for your reply and the next turn resumes the same loop. After each answer the agent says what it settles and which facts bear on it; a plain preference is simply noted as settled.
 
@@ -500,7 +500,7 @@ In both modes:
 }
 ```
 
-Dedicated mode does not auto-switch the live chat agent when you run a slash command. If the active agent is not the route target, delegate or reroute to that target and stop if that is not possible. `/dash-review`, `/test-audit`, and `/vuln-review` always bind to private review primaries regardless of mode.
+Dedicated mode does not auto-switch the live chat agent when you run a slash command. If the active agent is not the route target, delegate or reroute to that target and stop if that is not possible. `/dash-review`, `/test-audit`, `/complexity-audit`, and `/vuln-review` always bind to private review primaries regardless of mode.
 
 ### Task trace summarizer
 
@@ -621,8 +621,7 @@ Generated/managed shape (for inspection) at `<project>/.hive/repositories.json`:
 | `black-box-testing` | Write a black-box case through a real consumer interface, or adopt, migrate to, or audit a project's black-box test contract when asked |
 | `brainstorming` | Explore intent and design before implementation |
 | `code-design-principles` | Conditional depth for state, types, boundaries, shared writers, retries, and internal migration |
-| `complexity-audit` | Read-only complexity audit of named roots or the current worktree |
-| `complexity-review` | Read-only complexity review of an explicit diff or bounded scope |
+| `complexity-review` | Read-only complexity review of an explicit diff or bounded scope, or a codebase audit of named roots (`/complexity-audit`) |
 | `context-engineering` | Select, retrieve, and update managed context with revision and hash checks |
 | `council` | Draft a council directive, resolve a configured council, brief its read-only seats, and synthesize their answers |
 | `dispatching-parallel-agents` | Coordinate independent subagent work |
@@ -849,7 +848,7 @@ Hive ships no model for any role. A built-in role, custom agent or recovery summ
 - **Native inheritance.** A primary session uses the session model or the host default, a fresh subagent of a Hive role or custom agent uses the agent's effective model, then its parent's model (a continued child keeps its model), and an agent-bound command uses the agent's effective native model. Hive never pins an unconfigured role at startup or request time.
 - **Explicit choices.** Set `model` (`provider/model-id`) to pin a role, optionally with a `variant`. A variant needs an explicit Hive model on the same effective declaration: the role's global entry, its project override, or, for a custom agent, its Hive base role. An OpenCode agent, session or default model never completes it. If it is incomplete, or a supplied `model` or `variant` is blank or malformed, the plugin stops at startup with an error that names the file, the property path and the fix (set the model, or remove the variant), without echoing values.
 - **Project overrides and global writes.** A project override can complete a global fragment: a project `model` for a global `variant`, or the reverse. When Hive itself writes the global file (a settings update), it checks that file on its own, so the stored global configuration never depends on one project.
-- **Review primaries.** `dash-reviewer` and `vulnerability-review-primary` accept `model`, `variant` and `autoLoadSkills` under `agents` in `agent_hive.json`, and `model` and `variant` in `.hive/agent-hive.override.json`, like the other primaries. When one of them has a configured model, `/dash-review` and `/test-audit` (for `dash-reviewer`) or `/vuln-review` (for `vulnerability-review-primary`) switch the session to that model; without one, the command keeps the session's current model.
+- **Review primaries.** `dash-reviewer` and `vulnerability-review-primary` accept `model`, `variant` and `autoLoadSkills` under `agents` in `agent_hive.json`, and `model` and `variant` in `.hive/agent-hive.override.json`, like the other primaries. When one of them has a configured model, `/dash-review`, `/test-audit` and `/complexity-audit` (for `dash-reviewer`) or `/vuln-review` (for `vulnerability-review-primary`) switch the session to that model; without one, the command keeps the session's current model.
 - **Custom agents.** An omitted custom `model` inherits the base role's Hive model, including the base's project override. An omitted custom `variant` inherits the base role's variant only while no later layer changes the model, as the next item describes. A native OpenCode override of the base agent is not copied into the custom agent.
 - **Model changes clear the variant.** Hive applies `model` and `variant` in layers: for a built-in role, the global entry then its project override; for a custom agent, its base role's effective settings, then its global declaration, then its project override. At each layer a supplied `variant` wins. A supplied `model` that differs from the model so far, compared as the complete trimmed `provider/model-id` including case and every slash, clears the variant so far, because a variant belongs to one model; set a `variant` in the same layer to choose one. An omitted or identical `model`, or a first `model` for a variant-only entry, keeps it. A cleared variant stays cleared, even when a project `model` switches a custom agent back to its base model. For example, with `code-reviewer` at `openai/gpt-6.2-sol` + `xhigh`, a custom agent with `"model": "9router/ag/gemini-4-neon-high"` and no `variant` runs on that model's default variant instead of `xhigh`. An invalid variant that a model change would clear is still reported as an error.
 - **Native precedence.** Your native settings for an agent still win over a valid Hive model and replace the whole model reference, including its variant.

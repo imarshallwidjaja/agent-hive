@@ -135,7 +135,7 @@
         },
         "dash-reviewer": {
           "$ref": "#/$defs/agentConfig",
-          "description": "Dash Reviewer (hidden review primary for /dash-review and /test-audit; not a customAgents base)"
+          "description": "Dash Reviewer (hidden review primary for /dash-review, /test-audit and /complexity-audit; not a customAgents base)"
         },
         "vulnerability-review-primary": {
           "$ref": "#/$defs/agentConfig",

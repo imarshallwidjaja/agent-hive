@@ -35,7 +35,7 @@ export const HIVE_ROLES = [
 // Command keys registered by the plugin (src/commands/registry.ts HIVE_COMMANDS); harness.test.ts pins this list to it.
 export const HIVE_COMMANDS = [
   'sharpen', 'grill', 'investigate', 'walkthrough', 'implementation-brief', 'hive-plan', 'approve-sync-plan', 'start-execution',
-  'implement', 'hill-climb', 'merge-to-main', 'council', 'dash-review', 'test-audit', 'vuln-review', 'worklog', 'handoff',
+  'implement', 'hill-climb', 'merge-to-main', 'council', 'dash-review', 'test-audit', 'complexity-audit', 'vuln-review', 'worklog', 'handoff',
   'compact-summary',
 ];
 

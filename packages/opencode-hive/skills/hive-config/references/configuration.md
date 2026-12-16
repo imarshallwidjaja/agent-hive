@@ -68,7 +68,7 @@ After editing, check that the JSON parses and that every top-level key is in the
 
 Names: `hive-master`, `architect-planner`, `swarm-orchestrator`, `hive-builder`, `scout-researcher`, `forager-worker`, `forager-investigator`, `hive-helper`, `plan-reviewer`, `code-reviewer`, `simplicity-reviewer`, `approach-advisor`, `vulnerability-reviewer`, `dash-reviewer`, `vulnerability-review-primary`.
 
-The last two are the hidden review primaries that `/dash-review`, `/test-audit` and `/vuln-review` switch to. They accept `model`, `variant` and `autoLoadSkills` like the other primaries, take no `description`, and cannot be `customAgents` bases.
+The last two are the hidden review primaries that `/dash-review`, `/test-audit`, `/complexity-audit` and `/vuln-review` switch to. They accept `model`, `variant` and `autoLoadSkills` like the other primaries, take no `description`, and cannot be `customAgents` bases.
 
 | Field | Meaning |
 |---|---|

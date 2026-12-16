@@ -61,6 +61,10 @@
       "description": "Audit test outcomes and duplicate coverage without changing files"
     },
     {
+      "name": "/complexity-audit",
+      "description": "Audit named roots or the repository for unjustified complexity without changing files"
+    },
+    {
       "name": "/vuln-review",
       "description": "Assess a requested scope for evidenced vulnerabilities without changing files"
     },

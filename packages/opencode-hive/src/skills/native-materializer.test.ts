@@ -289,6 +289,7 @@ describe('prepareNativeHiveSkills - materialization behavior', () => {
       ['test-quality', 'suite-audit.md'],
       ['writing-for-humans', 'examples.md'],
       ['test-quality', 'prune.md'],
+      ['complexity-review', 'codebase-audit.md'],
       ['security-audit', 'vuln-classes.md'],
       ['security-audit', 'local-pentest.md'],
       ['black-box-testing', 'adoption.md'],
