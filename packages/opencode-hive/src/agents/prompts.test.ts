@@ -87,9 +87,9 @@ describe('role prompt size ratchet', () => {
       'hive_worktree_inspect', 'hive_adhoc_worktree_inspect', 'hive_checkout_inspect']);
     const system = renderHiveSystemPrompt(v2) + renderRequestGuidance(v2, { child: false, tools: primaryTools, reads: CODEMODE_READ_TOOLS });
     const ceilings: Array<[string, string, number]> = [
-      ['hive-master', renderQueenBeePrompt(v2), 30_750],
-      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 29_950],
-      ['hive-builder', renderHiveBuilderPrompt(v2), 25_550],
+      ['hive-master', renderQueenBeePrompt(v2), 31_450],
+      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 30_650],
+      ['hive-builder', renderHiveBuilderPrompt(v2), 26_300],
     ];
     for (const [name, body, ceiling] of ceilings) expect(Buffer.byteLength(body + system), name).toBeLessThanOrEqual(ceiling);
   });
@@ -147,7 +147,14 @@ describe('Engineering judgment prompt reach', () => {
       'Neither changes role authority', 'explicit errors, visible I/O and ownership',
       'security, accessibility, data integrity, determinism and public contracts',
       'external dependencies needs an operator decision', 'each test invariant in its canonical suite',
-      'do not defer duplication cleanup or add seams just to mock internals']) expect(ENGINEERING_JUDGMENT_PROMPT).toContain(text);
+      'do not defer duplication cleanup or add seams just to mock internals',
+      'Account for every surface the change must reach (callers, tests, fixtures, config and exports) and check what it could break, corrupt or expose',
+      'Reshaping or redesigning in-scope code is welcome when it makes the whole design simpler',
+      'Keep values in the shape the codebase or platform already gives instead of adding unrequested wrappers or conversion layers',
+      'prefer an established project component over a raw native widget',
+      'Code you move, inline or merge keeps its boundary validation and error handling',
+      'Between equally simple designs of comparable fit, pick the one that holds on edge cases']) expect(ENGINEERING_JUDGMENT_PROMPT).toContain(text);
+    expect(ENGINEERING_JUDGMENT_PROMPT).not.toContain('smallest diff');
     // A local-looking edit is not exempt from the distant-invariant trigger, and diff size is not a design measure.
     expect(ENGINEERING_JUDGMENT_PROMPT).not.toContain('local fixes and routine edits skip it');
     expect(FORAGER_BEE_PROMPT).toContain('Then remove the cause at its owning boundary.');
@@ -345,14 +352,16 @@ describe('Process judgment prompt reach', () => {
         expect(prompt).toContain('skill({ id })` for the catalog entry named "test-quality"');
         expect(prompt).toContain('report the precise affected review coverage as a gap');
         expect(prompt).toContain('not a repository-wide audit or TDD selection');
-        expect(prompt).toContain('When explicitly assigned a suite audit, the named roots are the review scope and no diff is required');
-        expect(prompt).toContain('existing tests, exercised product paths, and current contracts as evidence');
+        // test-quality's suite-audit branch applies only to test-suite audits; another audit uses a named audit skill or this role alone.
+        expect(prompt).toContain("For an explicitly assigned test-suite audit, use `test-quality`'s suite-audit branch; when another named-roots audit names an audit skill, use its audit method, otherwise apply this role's method alone — retaining this role's");
+        expect(prompt).not.toContain("Use the skill's suite-audit branch");
+        expect(prompt).toContain('existing code and tests, exercised product paths, and current contracts as evidence');
         expect(prompt).toContain('existing defects in the named scope are eligible findings');
         expect(prompt).toContain('newly introduced defects are not required');
         expect(prompt).toContain('For diff reviews, report defects, requirement mismatches');
         expect(prompt).toContain('leave out minor pre-existing issues');
         if (render === renderSimplicityReviewerPrompt) {
-          expect(prompt).toContain('The changed code (or named suite for an assigned audit) and current requirements support it');
+          expect(prompt).toContain('The changed code (or named scope for a named-roots audit) and current requirements support it');
           expect(prompt).toContain('behavior stays equivalent');
           expect(prompt).toContain('The simplification is more valuable than the churn');
         } else {
@@ -465,6 +474,7 @@ describe('Review follow-up contract', () => {
       'Re-review material fixes with fresh affected lenses',
       'recover invalidated coverage and missing required reviews; keep unaffected coverage with its reason',
       'Minor-only fixes get a direct diff check',
+      'Decide findings by evidence, not votes: do not adopt a finding merely because it was raised, or dismiss it because fixing it takes extra work.',
     ]) expect(REVIEW_FOLLOW_UP_PROMPT, phrase).toContain(phrase);
     // One reassessment rule, shared with the unbound /start-execution command.
     expect(REVIEW_REASSESSMENT_REQUIREMENT).toBe('When coupled failures recur, fixes conflict or scope expands, reassess the approach before patching again.');
@@ -711,7 +721,22 @@ describe('Review investigation contract', () => {
       'For a re-review, first confirm that each prior finding is closed',
       'then investigate the fix delta and what it can affect',
       'Leads cleared earlier stay cleared unless the fix diff reaches them',
+      'A documented compromise that names its ceiling is such a decision, not a finding, unless current requirements or operating scale already cross that ceiling',
+      'For a defect, name the concrete input or situation that produces the wrong result and what breaks if the fix is skipped',
     ]) expect(REVIEW_INVESTIGATION_PROMPT).toContain(phrase);
+  });
+
+  it('orients a named-roots audit on high-consequence flows instead of the narrow suite-only mode', () => {
+    for (const phrase of [
+      'For a named-roots audit (product code, complexity, or test suites under named directories)',
+      'map entry points and trace the high-consequence flows end to end (untrusted input, auth, money, state writes, background jobs, state shared across processes)',
+      'going deep where failure costs most instead of scanning file by file',
+      'For named-roots audits, existing defects in the named scope are eligible findings',
+      'including the roots or flows a named-roots audit did not trace',
+    ]) expect(REVIEW_INVESTIGATION_PROMPT).toContain(phrase);
+    for (const prompt of [REVIEW_INVESTIGATION_PROMPT, CODE_REVIEWER_PROMPT, SIMPLICITY_REVIEWER_PROMPT]) {
+      for (const stale of ['assigned suite audit', 'named suite', 'audited suite']) expect(prompt).not.toContain(stale);
+    }
   });
 
   it('exposes survived findings and cleared or uninspected leads in both output contracts', () => {
@@ -720,8 +745,9 @@ describe('Review investigation contract', () => {
       expect(output).toContain('Survived:');
       expect(output).toContain('### Coverage');
       expect(output).toContain('- Cleared: None | [anchor] - [lead] - [evidence that cleared it]');
+      // Findings are numbered continuously across sections.
       const findingLines = output.split('\n').filter((line) => line.includes('[file:line]'));
-      expect(findingLines.length).toBe(4);
+      expect(findingLines.map((line) => line.slice(0, 3))).toEqual(['1. ', '2. ', '3. ', '4. ']);
       for (const line of findingLines) expect(line).toContain('[file:line] `quoted line`');
       expect(output).toContain('- Not inspected: None |');
     }
@@ -730,6 +756,29 @@ describe('Review investigation contract', () => {
     expect(SIMPLICITY_REVIEWER_PROMPT).toContain('consumer, requirement, external constraint, or failure mode');
     expect(SIMPLICITY_REVIEWER_PROMPT).toContain('A simplification survives as a finding only when none does and required and pre-existing behavior stays equivalent; removing unrequested behavior that the reviewed change itself added stays a finding');
     expect(SIMPLICITY_REVIEWER_PROMPT).not.toContain('### Not Worth Changing');
+  });
+
+  it('numbers findings continuously, anchors code defects to a failing case, and leaves structural proposals unnumbered', () => {
+    const codeOutput = CODE_REVIEWER_PROMPT.slice(CODE_REVIEWER_PROMPT.indexOf('## Output Format'));
+    expect(codeOutput).toContain('Number findings continuously (1., 2., ...) across severity sections');
+    expect(codeOutput).toContain('A Critical or Major defect names the concrete input or situation that fails and what breaks if the fix is skipped');
+    expect(countOccurrences(codeOutput, '- Fails when (defects only): [concrete input or situation] -> [wrong result]; if skipped: [what breaks]')).toBe(2);
+    const simplicityOutput = SIMPLICITY_REVIEWER_PROMPT.slice(SIMPLICITY_REVIEWER_PROMPT.indexOf('## Output Format'));
+    expect(simplicityOutput).toContain('Structural Proposals stay unnumbered because they are not findings');
+    // Equivalence-preserving cuts carry no failing-input template.
+    expect(simplicityOutput).not.toContain('Fails when:');
+    expect(DASH_REVIEWER_PROMPT).toContain("Number merged findings continuously (1., 2., ...) across severity sections, renumbering child findings so parallel reviewers' numbers do not collide; structural proposals stay unnumbered.");
+    expect(DASH_REVIEWER_PROMPT).toContain('for a defect, the input or situation that fails and what breaks if the fix is skipped');
+  });
+
+  it('probes thresholds and operating-scale risks in code review without a duplicate simplicity rule list', () => {
+    expect(CODE_REVIEWER_PROMPT).not.toContain('## Simplicity Rules');
+    expect(CODE_REVIEWER_PROMPT).toContain("At each threshold or limit, probe values just below and just above it against the rule the code itself implements, not only the request's examples");
+    expect(CODE_REVIEWER_PROMPT).toContain("judged against the operating scale the repository's docs or deploy config imply; state that assumption in Review Basis");
+    for (const risk of ['check-then-write races', 'duplicate work across processes', 'unbounded memory or list growth', 'per-item queries', 'quadratic paths on large inputs', 'per-process state that must be shared']) {
+      expect(CODE_REVIEWER_PROMPT, risk).toContain(risk);
+    }
+    expect(SIMPLICITY_REVIEWER_PROMPT).toContain('Split a function only when it mixes unrelated jobs that impede reading or testing, never by line count or into pass-through helpers created just to shorten it');
   });
 });
 
@@ -826,7 +875,11 @@ describe('Worker assignment contract', () => {
     expect(WORKER_ASSIGNMENT_PROMPT).toContain(IMPLEMENTATION_PROOF_REQUIREMENT);
     for (const [name, prompt] of orchestrators) expect(countOccurrences(prompt, IMPLEMENTATION_PROOF_REQUIREMENT), name).toBe(1);
     expect(DIRECT_AD_HOC_WORK).toContain('Direct work owes the Worker Assignments proof.');
-    expect(FORAGER_BEE_PROMPT).toContain('when choosing checks, pick ones that would fail on a plausible fault and reach affected callers');
+    expect(countOccurrences(FORAGER_BEE_PROMPT, IMPLEMENTATION_PROOF_REQUIREMENT)).toBe(1);
+    const foragerVerify = FORAGER_BEE_PROMPT.split('\n').find((line) => line.startsWith('- Verify:')) ?? '';
+    expect(foragerVerify).toContain('Run the stated checks;');
+    expect(foragerVerify).toContain(IMPLEMENTATION_PROOF_REQUIREMENT);
+    expect(FORAGER_BEE_PROMPT).not.toContain('when choosing checks, pick ones that would fail on a plausible fault');
     expect(REVIEW_HANDOFF_PROMPT).toContain('Cite verification, break records and gaps');
     // The rule body stays in the verification skill; prompts point to it.
     for (const prompt of [WORKER_ASSIGNMENT_PROMPT, HIVE_BUILDER_PROMPT]) expect(prompt).not.toContain('Sharing a package or file with the change does not show that by itself');
@@ -1643,7 +1696,7 @@ describe('Forager verification and tool-scope clarity', () => {
   it('records observed output in verification step', () => {
     expect(FORAGER_BEE_PROMPT).toContain('Record observed output');
     expect(FORAGER_BEE_PROMPT).toContain('do not substitute explanation for execution');
-    expect(FORAGER_BEE_PROMPT).toContain('When implementation work adds or changes a behavior test, load the native skill "test-quality" and leave the recorded break it describes');
+    expect(FORAGER_BEE_PROMPT).not.toContain('load the native skill "test-quality"');
   });
 
   it('inspects what a check executes and lets a prohibition or exhausted limit outrank a required suite', () => {
