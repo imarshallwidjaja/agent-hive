@@ -87,9 +87,9 @@ describe('role prompt size ratchet', () => {
       'hive_worktree_inspect', 'hive_adhoc_worktree_inspect', 'hive_checkout_inspect']);
     const system = renderHiveSystemPrompt(v2) + renderRequestGuidance(v2, { child: false, tools: primaryTools, reads: CODEMODE_READ_TOOLS });
     const ceilings: Array<[string, string, number]> = [
-      ['hive-master', renderQueenBeePrompt(v2), 30_300],
-      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 29_500],
-      ['hive-builder', renderHiveBuilderPrompt(v2), 25_050],
+      ['hive-master', renderQueenBeePrompt(v2), 30_750],
+      ['swarm-orchestrator', renderSwarmBeePrompt(v2), 29_950],
+      ['hive-builder', renderHiveBuilderPrompt(v2), 25_550],
     ];
     for (const [name, body, ceiling] of ceilings) expect(Buffer.byteLength(body + system), name).toBeLessThanOrEqual(ceiling);
   });
@@ -2160,13 +2160,20 @@ describe('Specialized reviewer prompts', () => {
 });
 
 describe('Execution primary placement and verification', () => {
+  const REMOTE_REPOSITORY_GRANT = 'When the operator, directly or through a plan they approved, asks for a remote repository outcome such as a push, PR, PR update, reviewer change or PR merge, make the changes it needs once its conditions hold, within repository rules, and verify the result.';
+  const REMOTE_REPOSITORY_RULE = [
+    'Implementation and integration alone authorize no remote repository change, publication or deployment.',
+    REMOTE_REPOSITORY_GRANT,
+    "A PR's commits go to its head branch, pushed when needed, never directly to its base.",
+    'Ask before any other remote repository change, including rewriting pushed history.',
+  ];
   for (const [role, prompt] of [['Hive', QUEEN_BEE_PROMPT], ['Swarm', SWARM_BEE_PROMPT], ['Builder', HIVE_BUILDER_PROMPT]]) {
     it(`keeps ${role}'s placement, pin, review and cleanup obligations in the prefix`, () => {
       expect(countOccurrences(prompt, REPOSITORY_WORKTREE_POLICY_PROMPT)).toBe(1);
       for (const invariant of ['Isolate tracked writes', 'Verify the inspected path, ref and commit',
         'confirm the writer and its subprocesses have stopped', 'verified `sourceCommit`', 'complete composite `sourceCommits`',
         'unchanged target expectation', 'Squash private, rewritable history', '`preserve-source` for published ancestry',
-        "same-call `cleanup: 'worktree+branch'`", 'Inspect both merge and cleanup; retain blocked work', 'No push, PR or release authority',
+        "same-call `cleanup: 'worktree+branch'`", 'Inspect both merge and cleanup; retain blocked work',
         // Post-merge evidence is owed on every merge, including the primary's own direct work, and reuse goes through verification.
         'Run integrated checks on the actual destination, direct work included', '`verification` for unsettled check selection, ambiguous evidence or evidence reuse',
         'Before merging a removed, renamed or narrowed contract, require the caller search and run or gate every unrun caller check; otherwise report it unresolved',
@@ -2178,7 +2185,18 @@ describe('Execution primary placement and verification', () => {
       expect(prompt).toContain('references/experiments.md');
       expect(prompt).toContain(REVIEW_ROUTING_PROMPT);
     });
+
+    it(`lets ${role} perform requested remote repository operations without implying them from integration`, () => {
+      for (const clause of REMOTE_REPOSITORY_RULE) expect(countOccurrences(prompt, clause), clause).toBe(1);
+      expect(prompt).not.toContain('No push, PR or release authority');
+    });
   }
+
+  it('keeps the remote repository grant out of Architect and the Forager, which retains its narrower boundary', () => {
+    expect(FORAGER_BEE_PROMPT).toContain('this assignment grants no push, PR, publish, or release authority');
+    expect(FORAGER_BEE_PROMPT).not.toContain(REMOTE_REPOSITORY_GRANT);
+    expect(ARCHITECT_BEE_PROMPT).not.toContain(REMOTE_REPOSITORY_GRANT);
+  });
 
   it('preserves the detailed placement and drift contract off-prompt', () => {
     for (const invariant of ['On mismatch, stop before dispatch', 'Reinspect after each writing handoff',

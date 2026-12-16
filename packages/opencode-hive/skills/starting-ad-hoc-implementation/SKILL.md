@@ -20,7 +20,7 @@ Text after `/implement` is further context and natural-language steering. Read i
 
 ## Authority
 
-The operator's explicit request in this turn authorizes implementing the agreed outcome and the current additional instructions through the ad-hoc lifecycle. Loading this skill, earlier history, and a bare confirmation at the end of `/grill` authorize nothing by themselves. New scope, an external effect such as push, publish, or deploy, and any Hive feature, plan, or task need their own authority.
+The operator's explicit request in this turn authorizes implementing the agreed outcome and the current additional instructions through the ad-hoc lifecycle. Loading this skill, earlier history, and a bare confirmation at the end of `/grill` authorize nothing by themselves. New scope, an external effect such as push, publish, or deploy, and any Hive feature, plan, or task must be explicitly requested, in this request or a later one; a requested outcome includes the steps it needs.
 
 ## Rebuild the Scope
 

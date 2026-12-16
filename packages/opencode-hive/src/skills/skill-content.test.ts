@@ -1972,7 +1972,7 @@ describe('skill content', () => {
       // Authority: the explicit request, not loading, history or a bare alignment confirmation.
       "The operator's explicit request in this turn authorizes implementing the agreed outcome and the current additional instructions",
       'Loading this skill, earlier history, and a bare confirmation at the end of `/grill` authorize nothing by themselves',
-      'New scope, an external effect such as push, publish, or deploy, and any Hive feature, plan, or task need their own authority',
+      'New scope, an external effect such as push, publish, or deploy, and any Hive feature, plan, or task must be explicitly requested, in this request or a later one; a requested outcome includes the steps it needs',
       // Scope reconstruction and gap closing.
       'newer instructions overriding older ones',
       'Scope is what was agreed, not everything mentioned',
