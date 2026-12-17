@@ -25,25 +25,25 @@ The package loads through its synchronous `effect` entry. It registers every Hiv
 
 The current plugin manifest declares 50 Hive tools and 19 commands. The wiring run checks registration, schemas and Code Mode discovery of the 50 tools, the listing of every registered command, selected context and repository operations, the `/start-execution` command, and model and skill wiring. It does not exercise every tool and command at runtime. The v2.5.1 qualification run predates `/complexity-audit`, so it listed 18 commands.
 
-Until the next release ships, a 2.5.1 host installs a tarball packed from this checkout, as [Contributor build](#contributor-build) describes. The registry release `oc-arkive@7.0.0` was qualified on 2.4.2 and still carries the v1 entry. Install it with npm into a dedicated directory that the host can read when the host stays on 2.4.2:
+Install the release with npm into a dedicated directory that the host can read:
 
 ```bash
 mkdir -p /absolute/install
 cd /absolute/install
-npm install oc-arkive@7.0.0
+npm install oc-arkive@8.0.0
 ```
 
-A host that stays on 2.4.2 keeps `oc-arkive@7.0.0`, one that stays on 2.3.2 keeps `oc-arkive@6.0.0`, and, because 5.3.0 does not activate on 2.3.2, one that stays on 2.0.26 keeps `oc-arkive@5.3.0`.
+`oc-arkive@8.0.0` is the first release qualified on 2.5.1 and the first without a v1 entry. `oc-arkive@7.0.0` was qualified on 2.4.2 and still carries the v1 entry. A host that stays on 2.4.2 keeps `oc-arkive@7.0.0` (`npm install oc-arkive@7.0.0`), one that stays on 2.3.2 keeps `oc-arkive@6.0.0`, and, because 5.3.0 does not activate on 2.3.2, one that stays on 2.0.26 keeps `oc-arkive@5.3.0`.
 
 Point the `plugins` entry at the absolute installed **dist directory**, `/absolute/install/node_modules/oc-arkive/dist`, which contains `index.js`; the tested local-directory loader needs that entry at the directory root. The host then uses the installed package without another cold registry resolution at first prompt. Preserve server logs if first use stalls before the `loading plugin` event; the cause of that stall is still unknown, and a green retry does not explain it.
 
 #### Contributor build
 
-To load a checkout instead of a release, run `bun install && bun run build` at the checkout root. Create the artifact directory before packing: in `packages/opencode-hive`, run `mkdir -p /absolute/artifact-directory && npm pack --pack-destination /absolute/artifact-directory`. The tarball name carries the package version from `packages/opencode-hive/package.json`, for example `oc-arkive-7.0.0.tgz`; that tarball is this checkout, which can differ from the published version of the same number. In a clean installation directory, run `npm install /absolute/artifact-directory/oc-arkive-7.0.0.tgz`, then point the `plugins` entry at that installation's `node_modules/oc-arkive/dist` directory as above. A package-name file specifier such as `oc-arkive@file:/absolute/artifact-directory/oc-arkive-<version>.tgz` worked with the v2.0.26 host loader, which resolved its dependencies into the host's cache on first use. It has not been checked on 2.3.2 or later.
+To load a checkout instead of a release, run `bun install && bun run build` at the checkout root. Create the artifact directory before packing: in `packages/opencode-hive`, run `mkdir -p /absolute/artifact-directory && npm pack --pack-destination /absolute/artifact-directory`. The tarball name carries the package version from `packages/opencode-hive/package.json`, for example `oc-arkive-8.0.0.tgz`; that tarball is this checkout, which can differ from the published version of the same number. In a clean installation directory, run `npm install /absolute/artifact-directory/oc-arkive-8.0.0.tgz`, then point the `plugins` entry at that installation's `node_modules/oc-arkive/dist` directory as above. A package-name file specifier such as `oc-arkive@file:/absolute/artifact-directory/oc-arkive-<version>.tgz` worked with the v2.0.26 host loader, which resolved its dependencies into the host's cache on first use. It has not been checked on 2.3.2 or later.
 
 #### Upgrade
 
-Install the new version into the same directory (`npm install oc-arkive@<version>`), or install the new tarball, and then restart the long-lived host process that loaded the plugin. A restart reloads whatever the `plugins` entry points at, so restarting before the installed package changes keeps the old version running. When the host still runs 2.0.26, keep a copy of its native home before the first 2.3.2 start, because 2.3.2 migrates the native database in a way 2.0.26 cannot read back ([Moving a project from OpenCode v1](../../docs/OPERATOR-GUIDE.md#moving-a-project-from-opencode-v1)). Before the first 2.4.2 start on a 2.3.2 home, keep a copy of that home too: 2.4.2 adds a `machine` table to the native database, and starting 2.3.2 on a home that 2.4.2 has opened has not been tested. Keep a copy of a 2.4.2 home before its first 2.5.1 start as well; starting 2.4.2 on a home that 2.5.1 has opened has not been tested.
+Install the new version into the same directory (`npm install oc-arkive@<version>`), or install the new tarball, and then restart the long-lived host process that loaded the plugin. A restart reloads whatever the `plugins` entry points at, so restarting before the installed package changes keeps the old version running. When the host still runs 2.0.26, keep a copy of its native home before the first 2.3.2 start, because 2.3.2 migrates the native database in a way 2.0.26 cannot read back ([Upgrading OpenCode v2](../../docs/OPERATOR-GUIDE.md#upgrading-opencode-v2)). Before the first 2.4.2 start on a 2.3.2 home, keep a copy of that home too: 2.4.2 adds a `machine` table to the native database, and starting 2.3.2 on a home that 2.4.2 has opened has not been tested. Keep a copy of a 2.4.2 home before its first 2.5.1 start as well; starting 2.4.2 on a home that 2.5.1 has opened has not been tested.
 
 #### Options
 

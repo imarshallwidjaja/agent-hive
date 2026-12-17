@@ -101,11 +101,12 @@ describe('release documentation and runtime contract', () => {
     assert.match(plugin, /Releases through 4\.2\.0 were v1-only/);
     assert.doesNotMatch(plugin, /^### OpenCode v1$/m);
     assert.match(plugin, /^### OpenCode v2$/m);
-    // The registry release was qualified on 2.4.2; a 2.5.1 host installs a tarball packed from the checkout until the next release.
+    // 8.0.0 is the first registry release qualified on 2.5.1; 7.0.0 stays the install for a host that remains on 2.4.2.
     for (const [file, text] of [['packages/opencode-hive/README.md', plugin], ['README.md', read('README.md')]]) {
+      assert.match(text, /npm install oc-arkive@8\.0\.0/, file);
       assert.match(text, /npm install oc-arkive@7\.0\.0/, file);
       assert.match(text, /`oc-arkive@7\.0\.0` was qualified on 2\.4\.2/, file);
-      assert.match(text, /a 2\.5\.1 host installs a tarball packed from this checkout/i, file);
+      assert.doesNotMatch(text, /Until the next release ships|a 2\.5\.1 host installs a tarball/i, file);
     }
     assert.match(plugin, /host-side registry resolution at first use was not part of it/);
     assert.match(plugin, /"readTransport": "direct"/);
@@ -161,12 +162,14 @@ describe('release documentation and runtime contract', () => {
   it('pins v1 hosts to 7.0.0 and settles checkouts 7.0.0 cannot resolve before any rollback to it', () => {
     const guide = read('docs/OPERATOR-GUIDE.md');
     const releasing = read('docs/RELEASING.md');
-    // The next release has no v1 entry, so `@latest` would load a plugin a v1 host cannot activate.
+    // 8.0.0 has no v1 entry, so `@latest` would load a plugin a v1 host cannot activate.
     assert.doesNotMatch(releasing, /"plugin": \["oc-arkive@latest"\]/);
     assert.match(releasing, /"plugin": \["oc-arkive@7\.0\.0"\]/);
     assert.doesNotMatch(guide, /refresh `@latest`/);
     assert.match(guide, /An existing v1 configuration that names `oc-arkive@latest`.*change the entry to `oc-arkive@7\.0\.0`/);
-    assert.match(guide, /Until that release is published, install a tarball packed from this checkout/);
+    assert.match(guide, /An existing v1 configuration that names `oc-arkive@latest` resolves to 8\.0\.0, which has no v1 entry/);
+    assert.match(guide, /run `npm install oc-arkive@8\.0\.0`/);
+    assert.doesNotMatch(guide, /Until that release is published/);
     // 7.0.0 matches checkout repository IDs exactly; both rollback routes settle or retain what it cannot resolve first.
     const rollback = guide.split('### Rolling back to 7.0.0\n')[1].split('\n### ')[0];
     assert.match(rollback, /only when the repository part of its ID exactly matches a configured repository ID/);
